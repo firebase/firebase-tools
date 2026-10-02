@@ -561,6 +561,7 @@ export const FIREBASE_FUNCTION_METADTA_ANNOTATION = "firebase-functions-metadata
 export interface FirebaseFunctionMetadata {
   functionId: string;
   eventTrigger?: backend.EventTrigger;
+  scheduleTrigger?: backend.ScheduleTrigger;
 }
 
 function triggerFromService(
@@ -570,6 +571,9 @@ function triggerFromService(
 ): backend.Triggered {
   if (metadata.eventTrigger) {
     return { eventTrigger: metadata.eventTrigger };
+  }
+  if (metadata.scheduleTrigger) {
+    return { scheduleTrigger: metadata.scheduleTrigger };
   }
   const triggerType = service.annotations?.[TRIGGER_TYPE_ANNOTATION];
   if (signatureType !== "cloudevent" && (!triggerType || triggerType === "HTTP_TRIGGER")) {
@@ -705,6 +709,9 @@ export function serviceFromEndpoint(
     [FIREBASE_FUNCTION_METADTA_ANNOTATION]: JSON.stringify({
       functionId: endpoint.id,
       ...(backend.isEventTriggered(endpoint) ? { eventTrigger: endpoint.eventTrigger } : {}),
+      ...(backend.isScheduleTriggered(endpoint)
+        ? { scheduleTrigger: endpoint.scheduleTrigger }
+        : {}),
     }),
   };
 
