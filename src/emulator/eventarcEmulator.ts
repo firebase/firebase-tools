@@ -27,6 +27,76 @@ export interface EventarcEmulatorArgs {
 }
 const GOOGLE_CHANNEL = "google";
 
+/**
+ * Reads a CloudEvent attribute by name. Structured JSON CloudEvents carry
+ * extension attributes at the top level; proto-JSON CloudEvents carry them
+ * under `attributes` wrapped as `{ ceString }` / `{ ceTimestamp }`.
+ */
+function getEventAttribute(event: CloudEvent<any>, key: string): unknown {
+  let attr: unknown = event[key] ?? event.attributes?.[key];
+  if (attr && typeof attr === "object" && !Array.isArray(attr)) {
+    const wrapped = attr as { ceTimestamp?: unknown; ceString?: unknown };
+    attr = wrapped.ceTimestamp ?? wrapped.ceString;
+  }
+  return attr;
+}
+
+function escapeRegExp(s: string): string {
+  return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+/**
+ * Converts an Eventarc path pattern into a regular expression source string.
+ * Supports `*` (single segment), `**` (zero or more segments), `{name}` and
+ * `{name=pattern}` captures, per https://cloud.google.com/eventarc/docs/path-patterns.
+ */
+function pathPatternToRegExpSource(pattern: string): string {
+  let source = "";
+  let i = 0;
+  while (i < pattern.length) {
+    const c = pattern[i];
+    if (c === "{") {
+      const end = pattern.indexOf("}", i);
+      if (end === -1) {
+        source += escapeRegExp(c);
+        i++;
+        continue;
+      }
+      const inner = pattern.slice(i + 1, end);
+      const eq = inner.indexOf("=");
+      const sub = eq === -1 ? "*" : inner.slice(eq + 1);
+      source += `(${pathPatternToRegExpSource(sub)})`;
+      i = end + 1;
+    } else if (c === "*") {
+      if (pattern[i + 1] === "*") {
+        source += ".*";
+        i += 2;
+      } else {
+        source += "[^/]*";
+        i++;
+      }
+    } else {
+      source += escapeRegExp(c);
+      i++;
+    }
+  }
+  return source;
+}
+
+function trimSlashes(s: string): string {
+  return s.replace(/^\/+|\/+$/g, "");
+}
+
+/**
+ * Returns true if `value` matches the Eventarc path `pattern`. Leading and
+ * trailing slashes are ignored on both sides, matching how the Functions SDKs
+ * normalize paths before building `eventFilterPathPatterns`.
+ */
+export function matchesPathPattern(value: string, pattern: string): boolean {
+  const re = new RegExp(`^${pathPatternToRegExpSource(trimSlashes(pattern))}$`);
+  return re.test(trimSlashes(value));
+}
+
 export class EventarcEmulator implements EmulatorInstance {
   private destroyServer?: () => Promise<void>;
 
@@ -179,8 +249,8 @@ export class EventarcEmulator implements EmulatorInstance {
       triggers
         .filter(
           (trigger) =>
-            !trigger.eventTrigger.eventFilters ||
-            this.matchesAll(event, trigger.eventTrigger.eventFilters),
+            this.matchesAll(event, trigger.eventTrigger.eventFilters) &&
+            this.matchesAllPathPatterns(event, trigger.eventTrigger.eventFilterPathPatterns),
         )
         .map((trigger) => this.callFunctionTrigger(trigger, eventPayload)),
     );
@@ -210,13 +280,25 @@ export class EventarcEmulator implements EmulatorInstance {
       });
   }
 
-  private matchesAll(event: CloudEvent<any>, eventFilters: Record<string, string>): boolean {
-    return Object.entries(eventFilters).every(([key, value]) => {
-      let attr = event[key] ?? event.attributes[key];
-      if (typeof attr === "object" && !Array.isArray(attr)) {
-        attr = attr.ceTimestamp ?? attr.ceString;
-      }
-      return attr === value;
+  private matchesAll(event: CloudEvent<any>, eventFilters?: Record<string, string>): boolean {
+    if (!eventFilters) {
+      return true;
+    }
+    return Object.entries(eventFilters).every(
+      ([key, value]) => getEventAttribute(event, key) === value,
+    );
+  }
+
+  private matchesAllPathPatterns(
+    event: CloudEvent<any>,
+    eventFilterPathPatterns?: Record<string, string>,
+  ): boolean {
+    if (!eventFilterPathPatterns) {
+      return true;
+    }
+    return Object.entries(eventFilterPathPatterns).every(([key, pattern]) => {
+      const attr = getEventAttribute(event, key);
+      return typeof attr === "string" && matchesPathPattern(attr, pattern);
     });
   }
 
