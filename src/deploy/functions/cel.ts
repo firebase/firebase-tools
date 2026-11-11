@@ -380,7 +380,7 @@ function resolveDualComparison(
   const rhsVal = params[rhsName];
   if (!rhsVal) {
     throw new ExprParseError(
-      "CEL comparison expression '" + expr + "' references missing param " + lhsName,
+      "CEL comparison expression '" + expr + "' references missing param " + rhsName,
     );
   }
 
