@@ -1,0 +1,1 @@
+- Fixed an issue where own properties on bound `firebase-admin` namespace functions (such as `admin.firestore.FieldValue` and `admin.database.ServerValue`) were dropped in the Functions emulator runtime. (#11471)
