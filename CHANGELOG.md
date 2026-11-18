@@ -5,3 +5,4 @@
 - Updated the Firebase SQL Connect local toolkit to v3.4.29, which includes the following changes:
   - Updated the Golang dependency version to 1.26.11.
 - Added the uploaded release, including its URLs and updated release notes, to the `result` field of `appdistribution:distribute --json` output.
+- Fixed deleting a 2nd gen auth blocking function leaving it registered in Identity Platform after it was updated, which made every sign-up or sign-in fail.
