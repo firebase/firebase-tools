@@ -562,6 +562,7 @@ export interface FirebaseFunctionMetadata {
   functionId: string;
   eventTrigger?: backend.EventTrigger;
   scheduleTrigger?: backend.ScheduleTrigger;
+  blockingTrigger?: backend.BlockingTrigger;
 }
 
 function triggerFromService(
@@ -574,6 +575,9 @@ function triggerFromService(
   }
   if (metadata.scheduleTrigger) {
     return { scheduleTrigger: metadata.scheduleTrigger };
+  }
+  if (metadata.blockingTrigger) {
+    return { blockingTrigger: metadata.blockingTrigger };
   }
   const triggerType = service.annotations?.[TRIGGER_TYPE_ANNOTATION];
   if (signatureType !== "cloudevent" && (!triggerType || triggerType === "HTTP_TRIGGER")) {
@@ -651,6 +655,7 @@ export function endpointFromService(service: Omit<Service, ServiceOutputFields>)
     ...triggerFromService(service, metadata, signatureType),
   };
   endpoint.runServiceId = svcId;
+  proto.copyIfPresent(endpoint, service, "uri");
   proto.renameIfPresent(endpoint, service.template, "concurrency", "maxInstanceRequestConcurrency");
   proto.renameIfPresent(endpoint, service.labels || {}, "codebase", CODEBASE_LABEL);
   proto.renameIfPresent(endpoint, service.scaling || {}, "minInstances", "minInstanceCount");
@@ -711,6 +716,9 @@ export function serviceFromEndpoint(
       ...(backend.isEventTriggered(endpoint) ? { eventTrigger: endpoint.eventTrigger } : {}),
       ...(backend.isScheduleTriggered(endpoint)
         ? { scheduleTrigger: endpoint.scheduleTrigger }
+        : {}),
+      ...(backend.isBlockingTriggered(endpoint)
+        ? { blockingTrigger: endpoint.blockingTrigger }
         : {}),
     }),
   };
