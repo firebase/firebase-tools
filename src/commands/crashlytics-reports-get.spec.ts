@@ -26,6 +26,7 @@ function metrics(values: Partial<IntervalMetrics>): IntervalMetrics[] {
 
 describe("crashlytics:reports:get", () => {
   const appId = "1:1234567890:android:abcdef1234567890";
+  const iosAppId = "1:1234567890:ios:abcdef1234567890";
   const webAppId = "1:1234567890:web:abcdef1234567890";
   const topIssuesReport: Report = {
     name: `projects/1234567890/apps/${appId}/reports/topIssues`,
@@ -212,6 +213,204 @@ describe("crashlytics:reports:get", () => {
     expect(output).to.include("Key");
     expect(output).to.include("env");
     expect(output).to.include("prod");
+  });
+
+  it("should render topAppleDevices with device categories and Apple device subgroups", async () => {
+    const appleDevicesReport: Report = {
+      name: `projects/1234567890/apps/${iosAppId}/reports/topAppleDevices`,
+      displayName: "Top Apple Devices",
+      totalSize: 2,
+      groups: [
+        {
+          operatingSystem: { deviceType: "CATEGORY_MOBILE" },
+          metrics: metrics({ eventsCount: 68, impactedUsersCount: 53, impactedSessionsCount: 0 }),
+          subgroups: [
+            {
+              device: {
+                manufacturer: "Apple",
+                companyName: "Apple",
+                model: "iPhone16,1",
+                marketingName: "iPhone 15 Pro",
+                displayName: "Apple (iPhone16,1)",
+              },
+              metrics: metrics({
+                eventsCount: 40,
+                impactedUsersCount: 30,
+                impactedSessionsCount: 0,
+              }),
+              subgroups: [],
+            },
+            {
+              device: {
+                manufacturer: "Apple",
+                companyName: "Apple",
+                model: "iPhone14,7",
+                marketingName: "iPhone 14",
+                displayName: "Apple (iPhone14,7)",
+              },
+              metrics: metrics({
+                eventsCount: 28,
+                impactedUsersCount: 23,
+                impactedSessionsCount: 0,
+              }),
+              subgroups: [],
+            },
+          ],
+        },
+        {
+          operatingSystem: { deviceType: "CATEGORY_TABLET" },
+          metrics: metrics({ eventsCount: 6, impactedUsersCount: 6, impactedSessionsCount: 0 }),
+          subgroups: [
+            {
+              device: {
+                manufacturer: "Apple",
+                companyName: "Apple",
+                model: "iPad12,1",
+                marketingName: "iPad (9th generation)",
+                displayName: "Apple (iPad12,1)",
+              },
+              metrics: metrics({
+                eventsCount: 6,
+                impactedUsersCount: 6,
+                impactedSessionsCount: 0,
+              }),
+              subgroups: [],
+            },
+          ],
+        },
+      ],
+    };
+    getReportStub.resolves(appleDevicesReport);
+
+    const result = await command.runner()("topAppleDevices", { app: iosAppId });
+
+    const output = loggedOutput();
+    expect(output).to.include("Top Apple Devices");
+    expect(output).to.include("Device Category");
+    expect(output).to.include("Device");
+    expect(output).to.include("Marketing Name");
+    expect(output).to.not.include("Operating System");
+    expect(output).to.include("Mobile");
+    expect(output).to.include("Tablet");
+    expect(output).to.include("Apple (iPhone16,1)");
+    expect(output).to.include("iPhone 15 Pro");
+    expect(output).to.include("Apple (iPhone14,7)");
+    expect(output).to.include("iPhone 14");
+    expect(output).to.include("Apple (iPad12,1)");
+    expect(output).to.include("iPad (9th generation)");
+    expect(output).to.include("40");
+    expect(output).to.include("28");
+    expect(result).to.deep.equal(appleDevicesReport);
+  });
+
+  it("should render device category rows without Operating System header when subgroups are empty", async () => {
+    getReportStub.resolves({
+      displayName: "Top Apple Devices",
+      groups: [
+        {
+          operatingSystem: { deviceType: "CATEGORY_TV" },
+          metrics: metrics({ eventsCount: 12, impactedUsersCount: 8 }),
+          subgroups: [],
+        },
+        {
+          operatingSystem: { deviceType: "CATEGORY_VISION" },
+          metrics: metrics({ eventsCount: 3, impactedUsersCount: 2 }),
+          subgroups: [],
+        },
+      ],
+    });
+
+    await command.runner()("topAppleDevices", { app: iosAppId });
+
+    const output = loggedOutput();
+    expect(output).to.include("Device Category");
+    expect(output).to.not.include("Operating System");
+    expect(output).to.include("TV");
+    expect(output).to.include("Vision");
+    expect(output).to.include("12");
+  });
+
+  it("should handle mixed empty and populated subgroups without marketingName", async () => {
+    getReportStub.resolves({
+      displayName: "Top Apple Devices",
+      groups: [
+        {
+          operatingSystem: { deviceType: "CATEGORY_MOBILE" },
+          metrics: metrics({ eventsCount: 15, impactedUsersCount: 10 }),
+          subgroups: [
+            {
+              device: { displayName: "Apple (iPhone16,1)" },
+              metrics: metrics({ eventsCount: 15, impactedUsersCount: 10 }),
+              subgroups: [],
+            },
+          ],
+        },
+        {
+          operatingSystem: { deviceType: "CATEGORY_WEARABLE" },
+          metrics: metrics({ eventsCount: 2, impactedUsersCount: 2 }),
+          subgroups: [],
+        },
+      ],
+    });
+
+    await command.runner()("topAppleDevices", { app: iosAppId });
+
+    const output = loggedOutput();
+    expect(output).to.include("Device Category");
+    expect(output).to.include("Device");
+    expect(output).to.not.include("Marketing Name");
+    expect(output).to.not.include("Operating System");
+    expect(output).to.include("Mobile");
+    expect(output).to.include("Apple (iPhone16,1)");
+    expect(output).to.include("Wearable");
+  });
+
+  it("should still render topOperatingSystems with Operating System header", async () => {
+    getReportStub.resolves({
+      displayName: "Top Operating Systems",
+      groups: [
+        {
+          operatingSystem: {
+            os: "iOS",
+            displayVersion: "17.5",
+            displayName: "iOS (17.5)",
+          },
+          metrics: metrics({ eventsCount: 50, impactedUsersCount: 25 }),
+          subgroups: [],
+        },
+      ],
+    });
+
+    await command.runner()("topOperatingSystems", { app: iosAppId });
+
+    const output = loggedOutput();
+    expect(output).to.include("Operating System");
+    expect(output).to.not.include("Device Category");
+    expect(output).to.include("iOS (17.5)");
+  });
+
+  it("should render topAndroidDevices with Device and optional Marketing Name columns", async () => {
+    getReportStub.resolves({
+      displayName: "Top Android Devices",
+      groups: [
+        {
+          device: {
+            displayName: "samsung (SM-S921B)",
+            marketingName: "Galaxy S24",
+          },
+          metrics: metrics({ eventsCount: 90, impactedUsersCount: 40 }),
+          subgroups: [],
+        },
+      ],
+    });
+
+    await command.runner()("topAndroidDevices", { app: appId });
+
+    const output = loggedOutput();
+    expect(output).to.include("Device");
+    expect(output).to.include("Marketing Name");
+    expect(output).to.include("samsung (SM-S921B)");
+    expect(output).to.include("Galaxy S24");
   });
 
   it("should log an empty-state message when there are no groups", async () => {

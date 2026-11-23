@@ -53,6 +53,16 @@ const METRIC_COLUMNS: readonly MetricColumn[] = [
   { header: "Crash-Free Sessions", value: (m) => m.crashFreeSessionsPercentage, percent: true },
 ];
 
+const DEVICE_CATEGORY_LABELS: Readonly<Record<string, string>> = {
+  CATEGORY_MOBILE: "Mobile",
+  CATEGORY_TABLET: "Tablet",
+  CATEGORY_DESKTOP: "Desktop",
+  CATEGORY_TV: "TV",
+  CATEGORY_WEARABLE: "Wearable",
+  CATEGORY_UNKNOWN: "Unknown",
+  CATEGORY_UNSPECIFIED: "Unspecified",
+};
+
 function truncate(value?: string, max = MAX_CELL_LENGTH): string {
   if (!value) {
     return "";
@@ -65,7 +75,27 @@ function shortEventId(sampleEvent?: string): string {
   return sampleEvent?.split("/").pop()?.split("?")[0] || "";
 }
 
-function dimensionFor(group?: ReportGroup): Dimension {
+function formatDeviceCategory(deviceType?: string): string {
+  if (!deviceType) {
+    return "";
+  }
+  const mapped = DEVICE_CATEGORY_LABELS[deviceType];
+  if (mapped) {
+    return mapped;
+  }
+  const normalized = deviceType.replace(/^CATEGORY_/i, "").toLowerCase();
+  return normalized ? `${normalized[0].toUpperCase()}${normalized.slice(1)}` : deviceType;
+}
+
+function isDeviceCategoryDimension(sampleGroups: readonly ReportGroup[]): boolean {
+  return (
+    sampleGroups.some((g) => Boolean(g.operatingSystem?.deviceType)) &&
+    !sampleGroups.some((g) => Boolean(g.operatingSystem?.displayName || g.operatingSystem?.os))
+  );
+}
+
+function dimensionFor(sampleGroups: readonly ReportGroup[]): Dimension {
+  const group = sampleGroups[0];
   if (group?.issue) {
     return {
       headers: ["Issue ID", "Title", "Error Type", "Sample Event"],
@@ -96,10 +126,37 @@ function dimensionFor(group?: ReportGroup): Dimension {
     };
   }
   if (group?.operatingSystem) {
-    return { headers: ["Operating System"], cells: (g) => [g.operatingSystem?.displayName || ""] };
+    if (isDeviceCategoryDimension(sampleGroups)) {
+      return {
+        headers: ["Device Category"],
+        cells: (g) => [formatDeviceCategory(g.operatingSystem?.deviceType)],
+      };
+    }
+    return {
+      headers: ["Operating System"],
+      cells: (g) => [
+        g.operatingSystem?.displayName ||
+          g.operatingSystem?.os ||
+          g.operatingSystem?.type ||
+          formatDeviceCategory(g.operatingSystem?.deviceType),
+      ],
+    };
   }
   if (group?.device) {
-    return { headers: ["Device"], cells: (g) => [g.device?.displayName || ""] };
+    const hasMarketingName = sampleGroups.some((g) => Boolean(g.device?.marketingName));
+    if (hasMarketingName) {
+      return {
+        headers: ["Device", "Marketing Name"],
+        cells: (g) => [
+          g.device?.displayName || g.device?.model || "-",
+          truncate(g.device?.marketingName) || "-",
+        ],
+      };
+    }
+    return {
+      headers: ["Device"],
+      cells: (g) => [g.device?.displayName || g.device?.model || ""],
+    };
   }
   if (group?.browser) {
     return { headers: ["Browser"], cells: (g) => [g.browser?.displayName || ""] };
@@ -127,20 +184,45 @@ function formatMetric(column: MetricColumn, metrics?: IntervalMetrics): string {
 
 function logReport(report: Report, appId: string, limit: number): void {
   const groups = report.groups || [];
-  const dimension = dimensionFor(groups[0]);
+  const parentDimension = dimensionFor(groups);
+  const allSubgroups = groups.flatMap((g) => g.subgroups || []);
+  const subgroupDimension = allSubgroups.length > 0 ? dimensionFor(allSubgroups) : undefined;
+  const renderedMetricGroups = subgroupDimension
+    ? groups.flatMap((g) => (g.subgroups?.length ? g.subgroups : [g]))
+    : groups;
   const metricColumns = METRIC_COLUMNS.filter(
     (col) =>
       col.always ||
-      groups.some((g) => g.metrics?.[0] !== undefined && col.value(g.metrics[0]) !== undefined),
+      renderedMetricGroups.some(
+        (g) => g.metrics?.[0] !== undefined && col.value(g.metrics[0]) !== undefined,
+      ),
   );
 
   const table = new Table({
-    head: [...dimension.headers, ...metricColumns.map((c) => c.header)],
+    head: [
+      ...parentDimension.headers,
+      ...(subgroupDimension?.headers || []),
+      ...metricColumns.map((c) => c.header),
+    ],
     style: { head: ["green"] },
   });
   for (const group of groups) {
+    const subgroups = group.subgroups || [];
+    if (subgroupDimension && subgroups.length > 0) {
+      const parentCells = parentDimension.cells(group);
+      for (const subgroup of subgroups) {
+        table.push([
+          ...parentCells,
+          ...subgroupDimension.cells(subgroup),
+          ...metricColumns.map((c) => formatMetric(c, subgroup.metrics?.[0])),
+        ]);
+      }
+      continue;
+    }
+    const emptySubgroupCells = subgroupDimension ? subgroupDimension.headers.map(() => "-") : [];
     table.push([
-      ...dimension.cells(group),
+      ...parentDimension.cells(group),
+      ...emptySubgroupCells,
       ...metricColumns.map((c) => formatMetric(c, group.metrics?.[0])),
     ]);
   }
@@ -156,7 +238,7 @@ function logReport(report: Report, appId: string, limit: number): void {
       `Showing ${groups.length} of ${totalSize} groups. Use '--limit <number>' to show more (up to ${MAX_LIMIT}).`,
     );
   }
-  if (dimension.hasSampleEvents) {
+  if (parentDimension.hasSampleEvents || subgroupDimension?.hasSampleEvents) {
     logger.info(
       `Run 'firebase crashlytics:events:get --app ${appId} <sampleEvent>' to inspect a sample event.`,
     );
