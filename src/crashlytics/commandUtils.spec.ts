@@ -264,6 +264,13 @@ describe("crashlytics commandUtils", () => {
         FirebaseError,
         "--variant-id, --device-names, --device-form-factors are only supported for Android and Apple apps",
       );
+
+      expect(() =>
+        parseEventFilters(
+          { errorTypes: "FATAL" } as CrashlyticsFilterCommandOptions,
+          "1:1234567890:web:abcdef",
+        ),
+      ).to.throw(FirebaseError, "--error-types is only supported for Android and Apple apps");
     });
 
     it("should reject web-only flags for mobile apps", () => {
