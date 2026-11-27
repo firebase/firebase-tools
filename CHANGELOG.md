@@ -1,0 +1,1 @@
+- Fixed functions deploys reporting success when the managed service account for declarative security couldn't be deleted. (#11551)
