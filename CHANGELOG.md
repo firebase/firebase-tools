@@ -14,3 +14,4 @@
 - Fixed Crashlytics MCP tools failing with "requires a quota project" when signed in with user credentials, by sending the app's project as `x-goog-user-project`. (#11545)
 - Added `--location` option to `crashlytics:setup` and `crashlytics:sourcemap:upload` to specify the region for interactions with Crashlytics.
 - Updated the Firebase SQL Connect local toolkit to v3.4.30.
+- Fixed opting out of declarative security leaving the managed service account's IAM role bindings behind after the account is deleted. (#11550)
