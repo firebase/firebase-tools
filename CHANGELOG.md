@@ -1,0 +1,1 @@
+- Fixed opting out of declarative security leaving the managed service account's IAM role bindings behind after the account is deleted. (#11550)
