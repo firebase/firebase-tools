@@ -14,3 +14,4 @@
 - Fixed Crashlytics MCP tools failing with "requires a quota project" when signed in with user credentials, by sending the app's project as `x-goog-user-project`. (#11545)
 - Added `--location` option to `crashlytics:setup` and `crashlytics:sourcemap:upload` to specify the region for interactions with Crashlytics.
 - Updated the Firebase SQL Connect local toolkit to v3.4.30.
+- Fixed declarative security deciding which codebase owns a managed service account from the account's description, so a codebase no longer changes or deletes another codebase's account, and opting out cleans up the account even when the etag label is missing. (#11552, #11553)
