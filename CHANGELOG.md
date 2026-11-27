@@ -3,3 +3,4 @@
 - Fixed `firebase deploy --only` running `predeploy` and `postdeploy` hooks for all functions codebases when deploying multiple functions from the same codebase. (#11475)
 - Fixed an issue where clearing SQL Connect emulator data hung forever when `FIREBASE_DATACONNECT_POSTGRESQL_STRING` was set. (#10821)
 - Fixed `firebase deploy --non-interactive` failing for Functions params that have a default; non-interactive deploys now use the default. (#11523)
+- Fixed declarative security deciding which codebase owns a managed service account from the account's description, so a codebase no longer changes or deletes another codebase's account, and opting out cleans up the account even when the etag label is missing. (#11552, #11553)
