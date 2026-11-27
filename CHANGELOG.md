@@ -1,0 +1,1 @@
+- Fixed declarative security deciding which codebase owns a managed service account from the account's description, so a codebase no longer changes or deletes another codebase's account, and opting out cleans up the account even when the etag label is missing. (#11552, #11553)
