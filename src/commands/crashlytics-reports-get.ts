@@ -89,8 +89,8 @@ function formatDeviceCategory(deviceType?: string): string {
 
 function isDeviceCategoryDimension(sampleGroups: readonly ReportGroup[]): boolean {
   return (
-    sampleGroups.some((g) => Boolean(g.operatingSystem?.deviceType)) &&
-    !sampleGroups.some((g) => Boolean(g.operatingSystem?.displayName || g.operatingSystem?.os))
+    sampleGroups.some((g) => g.operatingSystem?.deviceType) &&
+    !sampleGroups.some((g) => g.operatingSystem?.displayName || g.operatingSystem?.os)
   );
 }
 
@@ -143,7 +143,7 @@ function dimensionFor(sampleGroups: readonly ReportGroup[]): Dimension {
     };
   }
   if (group?.device) {
-    const hasMarketingName = sampleGroups.some((g) => Boolean(g.device?.marketingName));
+    const hasMarketingName = sampleGroups.some((g) => g.device?.marketingName);
     if (hasMarketingName) {
       return {
         headers: ["Device", "Marketing Name"],
