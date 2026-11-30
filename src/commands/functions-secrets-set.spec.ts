@@ -121,6 +121,20 @@ describe("functions:secrets:set", () => {
     expect(destroySecretVersionStub).to.not.have.been.called;
   });
 
+  it("still adds the version and destroys nothing when latest cannot be read", async () => {
+    getSecretVersionStub
+      .withArgs(PROJECT, KEY, "latest")
+      .rejects(Object.assign(new Error("permission denied"), { status: 403 }));
+    backendLoads({ endpoints: [endpointUsing("latest")] }, { endpoints: [endpointUsing("5")] });
+    pruneSecretsStub.resolves([unused("4")]);
+
+    await expect(run()).to.be.fulfilled;
+
+    expect(secretManager.addVersion).to.have.been.calledOnce;
+    expect(secrets.updateEndpointSecret).to.have.been.calledOnce;
+    expect(destroySecretVersionStub).to.not.have.been.called;
+  });
+
   it("skips destroying, without failing, when a region is unreachable after the update", async () => {
     backendLoads(
       { endpoints: [endpointUsing("2")] },

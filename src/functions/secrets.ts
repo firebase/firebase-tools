@@ -289,7 +289,8 @@ export async function pruneSecrets(
 }
 
 /**
- * Returns the version id that "latest" currently resolves to, or undefined if the secret has no versions.
+ * Returns the version id that "latest" currently resolves to, or undefined if it cannot be read.
+ * Never throws: callers use it only to choose versions to clean up, which must not block a write.
  */
 export async function resolveLatestVersion(
   projectId: string,
@@ -298,10 +299,10 @@ export async function resolveLatestVersion(
   try {
     return (await getSecretVersion(projectId, name, "latest")).versionId;
   } catch (err: any) {
-    if (err?.status === 404) {
-      return undefined;
+    if (err?.status !== 404) {
+      logger.debug(`Could not resolve the latest version of secret ${name}: ${err?.message}`);
     }
-    throw err;
+    return undefined;
   }
 }
 
