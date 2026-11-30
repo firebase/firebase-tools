@@ -2188,5 +2188,39 @@ describe("prepare", () => {
       expect(failurePolicyPrompt).to.not.have.been.called;
       expect(minInstancesPrompt).to.not.have.been.called;
     });
+
+    describe("service account check ordering", () => {
+      const API = "runtimeconfig.googleapis.com";
+
+      beforeEach(() => {
+        const want = backend.empty();
+        want.requiredAPIs = [{ api: API }];
+        (build.resolveBackend as sinon.SinonStub).resolves({
+          backend: want,
+          envs: {},
+          secretRefs: {},
+        });
+      });
+
+      it("enables required APIs when the service account check passes", async () => {
+        sandbox.stub(checkIam, "checkServiceAccountIam").resolves();
+
+        await prepare.prepare({} as args.Context, createDeployOptions(), {} as args.Payload);
+
+        expect(ensureApiEnabled.ensure).to.have.been.calledWith(sinon.match.any, API);
+      });
+
+      it("does not enable APIs when the service account check fails", async () => {
+        sandbox
+          .stub(checkIam, "checkServiceAccountIam")
+          .rejects(new FirebaseError("Missing permissions"));
+
+        await expect(
+          prepare.prepare({} as args.Context, createDeployOptions(), {} as args.Payload),
+        ).to.be.rejectedWith(FirebaseError, "Missing permissions");
+
+        expect(ensureApiEnabled.ensure).to.not.have.been.calledWith(sinon.match.any, API);
+      });
+    });
   });
 });

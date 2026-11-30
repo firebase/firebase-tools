@@ -520,9 +520,19 @@ export async function prepare(
     inferBlockingDetails(wantBackend);
   }
 
-  // ===Phase 5. Enable APIs required by the deploying backends.
   const wantBackend = backend.merge(...Object.values(wantBackends));
   const haveBackend = backend.merge(...Object.values(haveBackends));
+
+  // Service accounts are final only after discoverSecurityDetails, and the check must
+  // run before API enablement and prompts so a doomed deploy changes nothing.
+  await checkServiceAccountIam(
+    projectId,
+    backend.matchingBackend(wantBackend, (endpoint) =>
+      endpointMatchesAnyFilter(endpoint, context.filters),
+    ),
+  );
+
+  // ===Phase 5. Enable APIs required by the deploying backends.
 
   await ensureAllRequiredAPIsEnabled(projectNumber, wantBackend, options);
   await warnIfNewGenkitFunctionIsMissingSecrets(wantBackend, haveBackend, options);
@@ -534,8 +544,6 @@ export async function prepare(
     return endpointMatchesAnyFilter(endpoint, context.filters);
   });
   await ensureScheduleRegionsSupported(projectId, matchingBackend);
-  // Runs before the prompts so the user is not asked questions for a deploy that will fail.
-  await checkServiceAccountIam(projectId, matchingBackend);
   await promptForFailurePolicies(options, matchingBackend, haveBackend);
   await promptForMinInstances(options, matchingBackend, haveBackend);
 
