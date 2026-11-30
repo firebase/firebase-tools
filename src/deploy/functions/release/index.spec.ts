@@ -4,7 +4,7 @@ import * as chaiAsPromised from "chai-as-promised";
 
 use(chaiAsPromised);
 
-import { release } from "./index";
+import { release, runDeployConcurrency, RUN_DEPLOY_CONCURRENCY_ENV } from "./index";
 import * as fabricator from "./fabricator";
 import * as reporter from "./reporter";
 import * as lifecycle from "./lifecycle";
@@ -277,5 +277,27 @@ describe("release/index", () => {
 
     // Assert that lifecycle hooks were NOT executed
     expect(executeLifecycleHooksStub).to.not.have.been.called;
+  });
+
+  describe("runDeployConcurrency", () => {
+    afterEach(() => {
+      delete process.env[RUN_DEPLOY_CONCURRENCY_ENV];
+    });
+
+    it("defaults to 20", () => {
+      expect(runDeployConcurrency()).to.equal(20);
+    });
+
+    it("reads the environment variable", () => {
+      process.env[RUN_DEPLOY_CONCURRENCY_ENV] = "40";
+      expect(runDeployConcurrency()).to.equal(40);
+    });
+
+    for (const value of ["0", "-1", "2.5", "abc"]) {
+      it(`rejects ${value}`, () => {
+        process.env[RUN_DEPLOY_CONCURRENCY_ENV] = value;
+        expect(() => runDeployConcurrency()).to.throw(FirebaseError);
+      });
+    }
   });
 });

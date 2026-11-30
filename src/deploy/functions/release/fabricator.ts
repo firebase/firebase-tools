@@ -61,6 +61,9 @@ const eventarcPollerOptions: Omit<poller.OperationPollerOptions, "operationResou
   maxBackoff: 10_000,
 };
 
+// Cloud Run rollouts slow down under parallel deploys; the poller's 30s default fails healthy deploys.
+const RUN_POLL_TIMEOUT_MS = 25 * 60 * 1_000;
+
 const CLOUD_RUN_RESOURCE_EXHAUSTED_CODE = 8;
 
 import * as iam from "../../../gcp/iam";
@@ -986,6 +989,7 @@ export class Fabricator {
             endpoint.region,
             endpoint.id,
             service,
+            { pollTimeoutMs: RUN_POLL_TIMEOUT_MS },
           );
           endpoint.uri = op.uri;
           endpoint.runServiceId = endpoint.id;
@@ -1031,7 +1035,7 @@ export class Fabricator {
 
     await this.runFunctionExecutor
       .run(async () => {
-        const op = await runV2.updateService(service);
+        const op = await runV2.updateService(service, { pollTimeoutMs: RUN_POLL_TIMEOUT_MS });
         endpoint.uri = op.uri;
         endpoint.runServiceId = endpoint.id;
       })

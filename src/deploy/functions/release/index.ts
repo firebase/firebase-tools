@@ -20,6 +20,28 @@ import { release as extRelease } from "../../extensions";
 import * as artifacts from "../../../functions/artifacts";
 import { determineLifecycleEvent, executeLifecycleHooks } from "./lifecycle";
 
+export const RUN_DEPLOY_CONCURRENCY_ENV = "FIREBASE_FUNCTIONS_RUN_DEPLOY_CONCURRENCY";
+export const DEFAULT_RUN_DEPLOY_CONCURRENCY = 20;
+
+/**
+ * Number of Cloud Run functions deployed in parallel. Each deploy is one Cloud Run write
+ * request and a rollout takes ~10s, so 20 stays under the default quota of 180 writes per
+ * minute per region. 429s are retried with backoff by the executor.
+ */
+export function runDeployConcurrency(): number {
+  const raw = process.env[RUN_DEPLOY_CONCURRENCY_ENV];
+  if (raw === undefined || raw.trim() === "") {
+    return DEFAULT_RUN_DEPLOY_CONCURRENCY;
+  }
+  const value = Number(raw);
+  if (!Number.isInteger(value) || value < 1) {
+    throw new FirebaseError(
+      `${RUN_DEPLOY_CONCURRENCY_ENV} must be a positive integer, got "${raw}".`,
+    );
+  }
+  return value;
+}
+
 /** Releases new versions of functions and extensions to prod. */
 export async function release(
   context: args.Context,
@@ -92,12 +114,9 @@ export async function release(
     maxBackoff: 100000,
   };
 
-  // N.B. THIS IS TEMPORARY
-  // This will limit concurrent deploys of run functions to two while zip deploy capacity
-  // is low.
   const runThrottlerOptions = {
     ...throttlerOptions,
-    concurrency: 2,
+    concurrency: runDeployConcurrency(),
   };
 
   const projectNumber = options.projectNumber || (await getProjectNumber(context.projectId));
