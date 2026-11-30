@@ -116,14 +116,37 @@ export async function writeOutputFileIfRequested(
   return true;
 }
 
+/**
+ * Splits a comma-separated CLI list while preserving commas inside parentheses
+ * (e.g. Apple device display names like `"Apple (iPhone16,2)"`).
+ */
 function splitCommaSeparatedList(raw?: string): string[] | undefined {
   if (!raw) {
     return undefined;
   }
-  const items = String(raw)
-    .split(",")
-    .map((item) => item.trim())
-    .filter(Boolean);
+  const items: string[] = [];
+  let current = "";
+  let parenDepth = 0;
+  for (const ch of raw) {
+    if (ch === "," && parenDepth === 0) {
+      const trimmed = current.trim();
+      if (trimmed) {
+        items.push(trimmed);
+      }
+      current = "";
+      continue;
+    }
+    if (ch === "(") {
+      parenDepth++;
+    } else if (ch === ")" && parenDepth > 0) {
+      parenDepth--;
+    }
+    current += ch;
+  }
+  const trimmed = current.trim();
+  if (trimmed) {
+    items.push(trimmed);
+  }
   return items.length > 0 ? items : undefined;
 }
 
@@ -192,7 +215,7 @@ export function withEventFilterOptions(command: Command): Command {
     )
     .option(
       "--device-names <list>",
-      'comma-separated device display names (e.g. "Google (Pixel 8)", mobile only)',
+      'comma-separated device display names (e.g. "Google (Pixel 8)", "Apple (iPhone16,2)", mobile only)',
     )
     .option(
       "--device-form-factors <list>",
