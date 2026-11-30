@@ -240,6 +240,7 @@ export async function deleteService(
   projectId: string,
   location: string,
   serviceId: string,
+  opts: { pollTimeoutMs?: number } = {},
 ): Promise<void> {
   const name = `projects/${projectId}/locations/${location}/services/${serviceId}`;
   const res = await client.delete<LongRunningOperation<Service>>(name);
@@ -247,6 +248,7 @@ export async function deleteService(
     apiOrigin: runOrigin(),
     apiVersion: API_VERSION,
     operationResourceName: res.body.name,
+    masterTimeout: opts.pollTimeoutMs,
   });
 }
 

@@ -20,12 +20,35 @@ import { release as extRelease } from "../../extensions";
 import * as artifacts from "../../../functions/artifacts";
 import { determineLifecycleEvent, executeLifecycleHooks } from "./lifecycle";
 
+export const RUN_DEPLOY_CONCURRENCY_ENV = "FIREBASE_FUNCTIONS_RUN_DEPLOY_CONCURRENCY";
+export const DEFAULT_RUN_DEPLOY_CONCURRENCY = 20;
+
+/**
+ * Number of Cloud Run functions deployed in parallel. Quota errors (HTTP 429 and
+ * RESOURCE_EXHAUSTED operations on update and delete) are retried with backoff.
+ */
+export function runDeployConcurrency(): number {
+  const raw = process.env[RUN_DEPLOY_CONCURRENCY_ENV];
+  if (raw === undefined || raw.trim() === "") {
+    return DEFAULT_RUN_DEPLOY_CONCURRENCY;
+  }
+  const value = Number(raw.trim());
+  if (!/^[1-9][0-9]*$/.test(raw.trim()) || !Number.isSafeInteger(value)) {
+    throw new FirebaseError(
+      `${RUN_DEPLOY_CONCURRENCY_ENV} must be a positive integer, got "${raw}".`,
+    );
+  }
+  return value;
+}
+
 /** Releases new versions of functions and extensions to prod. */
 export async function release(
   context: args.Context,
   options: Options,
   payload: args.Payload,
 ): Promise<void> {
+  const runConcurrency = runDeployConcurrency();
+
   // Release extensions if any
   if (context.extensions && payload.extensions) {
     await extRelease(context.extensions, options, payload.extensions);
@@ -92,12 +115,9 @@ export async function release(
     maxBackoff: 100000,
   };
 
-  // N.B. THIS IS TEMPORARY
-  // This will limit concurrent deploys of run functions to two while zip deploy capacity
-  // is low.
   const runThrottlerOptions = {
     ...throttlerOptions,
-    concurrency: 2,
+    concurrency: runConcurrency,
   };
 
   const projectNumber = options.projectNumber || (await getProjectNumber(context.projectId));

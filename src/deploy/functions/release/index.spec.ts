@@ -4,7 +4,7 @@ import * as chaiAsPromised from "chai-as-promised";
 
 use(chaiAsPromised);
 
-import { release } from "./index";
+import { release, runDeployConcurrency, RUN_DEPLOY_CONCURRENCY_ENV } from "./index";
 import * as fabricator from "./fabricator";
 import * as reporter from "./reporter";
 import * as lifecycle from "./lifecycle";
@@ -277,5 +277,36 @@ describe("release/index", () => {
 
     // Assert that lifecycle hooks were NOT executed
     expect(executeLifecycleHooksStub).to.not.have.been.called;
+  });
+
+  describe("runDeployConcurrency", () => {
+    let saved: string | undefined;
+    beforeEach(() => {
+      saved = process.env[RUN_DEPLOY_CONCURRENCY_ENV];
+      delete process.env[RUN_DEPLOY_CONCURRENCY_ENV];
+    });
+    afterEach(() => {
+      if (saved === undefined) {
+        delete process.env[RUN_DEPLOY_CONCURRENCY_ENV];
+      } else {
+        process.env[RUN_DEPLOY_CONCURRENCY_ENV] = saved;
+      }
+    });
+
+    it("defaults to 20", () => {
+      expect(runDeployConcurrency()).to.equal(20);
+    });
+
+    it("reads the environment variable", () => {
+      process.env[RUN_DEPLOY_CONCURRENCY_ENV] = " 40 ";
+      expect(runDeployConcurrency()).to.equal(40);
+    });
+
+    for (const value of ["0", "-1", "2.5", "abc", "1e2", "0x10", "+5", "5.0", "1e21"]) {
+      it(`rejects ${value}`, () => {
+        process.env[RUN_DEPLOY_CONCURRENCY_ENV] = value;
+        expect(() => runDeployConcurrency()).to.throw(FirebaseError);
+      });
+    }
   });
 });
