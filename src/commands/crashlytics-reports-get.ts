@@ -65,14 +65,17 @@ function shortEventId(sampleEvent?: string): string {
   return sampleEvent?.split("/").pop()?.split("?")[0] || "";
 }
 
-function dimensionFor(group?: ReportGroup): Dimension {
+function dimensionFor(groups: ReportGroup[]): Dimension {
+  const group = groups[0];
   if (group?.issue) {
+    // Web issues have no error type, so omit the column when no group has one.
+    const showErrorType = groups.some((g) => !!g.issue?.errorType);
     return {
-      headers: ["Issue ID", "Title", "Error Type", "Sample Event"],
+      headers: ["Issue ID", "Title", ...(showErrorType ? ["Error Type"] : []), "Sample Event"],
       cells: (g) => [
         g.issue?.id || "",
         truncate(g.issue?.title),
-        g.issue?.errorType || "",
+        ...(showErrorType ? [g.issue?.errorType || ""] : []),
         shortEventId(g.issue?.sampleEvent),
       ],
       hasSampleEvents: true,
@@ -127,7 +130,7 @@ function formatMetric(column: MetricColumn, metrics?: IntervalMetrics): string {
 
 function logReport(report: Report, appId: string, limit: number): void {
   const groups = report.groups || [];
-  const dimension = dimensionFor(groups[0]);
+  const dimension = dimensionFor(groups);
   const metricColumns = METRIC_COLUMNS.filter(
     (col) =>
       col.always ||
