@@ -9,7 +9,15 @@ import { authClientOptions } from "./requireAuth";
 
 describe("requireAuth", () => {
   describe("authClientOptions", () => {
-    const proxyVars = ["HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy"];
+    // NO_PROXY too: gaxios skips the proxy for hosts it lists.
+    const proxyVars = [
+      "HTTPS_PROXY",
+      "https_proxy",
+      "HTTP_PROXY",
+      "http_proxy",
+      "NO_PROXY",
+      "no_proxy",
+    ];
     let saved: Record<string, string | undefined>;
     beforeEach(() => {
       saved = {};
