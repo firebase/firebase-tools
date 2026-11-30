@@ -417,6 +417,14 @@ export class Fabricator {
     }
 
     for (const update of changes.endpointsToUpdate) {
+      if (update.serviceUnchanged) {
+        ops.push(
+          this.wrapOperation("skip", update.endpoint, () =>
+            this.updateEndpoint(update, scraperV1, scraperV2),
+          ),
+        );
+        continue;
+      }
       ops.push(
         this.wrapOperation("update", update.endpoint, () => {
           this.logOpStart("updating", update.endpoint);

@@ -1,4 +1,4 @@
-- Unchanged Cloud Run functions no longer get a new revision on deploy. Their IAM and triggers are still applied.
+- Unchanged Cloud Run functions no longer get a new revision on deploy; their invoker IAM and triggers are still applied. (#11608)
 - Fixed regression where Next.js config bundling failed with '"external" must be an array of strings' due to nested dependency arrays. (#11574)
 - Updated `hono` to 4.13.16 and `@hono/node-server` to 2.1.6 to resolve moderate severity security advisories.
 - Added defensive JVM flags (`-XX:+IgnoreUnrecognizedVMOptions -XX:UseAVX=2`) when starting Java-based emulators to mitigate CVE-2026-114938 on unpatched OpenJDK 17.0.6+ runtimes.

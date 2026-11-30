@@ -671,6 +671,9 @@ export function inferDetailsFromExisting(
 
     // Copy the service id over to the new endpoint.
     wantE.runServiceId = haveE.runServiceId;
+    if (wantE.platform === "run") {
+      wantE.uri = haveE.uri;
+    }
 
     // By default, preserve existing environment variables.
     // Only overwrite environment variables when there are user specified environment variables.

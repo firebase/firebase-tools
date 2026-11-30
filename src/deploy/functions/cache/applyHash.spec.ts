@@ -127,5 +127,32 @@ describe("applyHash", () => {
 
       expect(endpoint.hash).to.equal("source=dart_source");
     });
+
+    it("should add the endpoint spec hash for Cloud Run endpoints only", () => {
+      const run: backend.Endpoint = {
+        ...EMPTY_ENDPOINT,
+        id: "run",
+        platform: "run",
+        codebase: "c",
+      };
+      const v2: backend.Endpoint = {
+        ...EMPTY_ENDPOINT,
+        id: "v2",
+        platform: "gcfv2",
+        codebase: "c",
+      };
+      const getEndpointSpecHash = sinon.stub(hash, "getEndpointSpecHash").returns("spec");
+      const getEndpointHash = sinon.stub(hash, "getEndpointHash");
+      getEndpointHash.callsFake((...parts: Array<string | undefined>) => parts.join("&"));
+
+      applyBackendHashToBackends(
+        { c: backend.of(run, v2) },
+        { projectId: "p", sources: { c: { functionsSourceV2Hash: "src" } } },
+      );
+
+      expect(getEndpointSpecHash).to.have.been.calledOnceWith(run);
+      expect(run.hash?.endsWith("&spec")).to.be.true;
+      expect(v2.hash?.endsWith("&")).to.be.true;
+    });
   });
 });
