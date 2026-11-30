@@ -214,11 +214,18 @@ describe("runv2", () => {
   });
 
   describe("endpointFromService", () => {
+    const SERVING_LATEST: Partial<runv2.Service> = {
+      terminalCondition: { type: "Ready", state: "CONDITION_SUCCEEDED" },
+      latestReadyRevision: "rev-2",
+      latestCreatedRevision: "rev-2",
+      traffic: [{ type: "TRAFFIC_TARGET_ALLOCATION_TYPE_LATEST", percent: 100 }],
+    };
+
     it("should read the hash label and the service state", () => {
       const service: Omit<runv2.Service, runv2.ServiceOutputFields> = {
         ...BASE_RUN_SERVICE,
         labels: { ...BASE_RUN_SERVICE.labels, [HASH_LABEL]: "abc123" },
-        terminalCondition: { type: "Ready", state: "CONDITION_SUCCEEDED" },
+        ...SERVING_LATEST,
       };
       const result = runv2.endpointFromService(service);
       expect(result.hash).to.equal("abc123");
@@ -227,6 +234,16 @@ describe("runv2", () => {
 
     it("should map the service conditions to an endpoint state", () => {
       const cases: Array<[Partial<runv2.Service>, backend.EndpointState | undefined]> = [
+        [SERVING_LATEST, "ACTIVE"],
+        [{ ...SERVING_LATEST, latestReadyRevision: "rev-1" }, undefined],
+        [
+          {
+            ...SERVING_LATEST,
+            traffic: [{ type: "TRAFFIC_TARGET_ALLOCATION_TYPE_REVISION", revision: "rev-1" }],
+          },
+          undefined,
+        ],
+        [{ ...SERVING_LATEST, traffic: [] }, undefined],
         [{ terminalCondition: { state: "CONDITION_FAILED" } }, "FAILED"],
         [{ terminalCondition: { state: "CONDITION_RECONCILING" } }, "DEPLOYING"],
         [{ reconciling: true, terminalCondition: { state: "CONDITION_SUCCEEDED" } }, "DEPLOYING"],

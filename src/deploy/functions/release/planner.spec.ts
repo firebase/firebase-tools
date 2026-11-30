@@ -186,6 +186,35 @@ describe("planner", () => {
   });
 
   describe("toSkipPredicate", () => {
+    it("should keep the revision of unchanged Cloud Run functions but still update them", () => {
+      const wantFn: backend.Endpoint = { ...func("run", "region"), platform: "run", hash: "same" };
+      const haveFn: backend.Endpoint = {
+        ...func("run", "region"),
+        platform: "run",
+        hash: "same",
+        uri: "https://run.app",
+        runServiceId: "run-svc",
+      };
+
+      const result = planner.calculateChangesets({ run: wantFn }, { run: haveFn }, (e) => e.region);
+
+      expect(result.region.endpointsToSkip).to.have.lengthOf(0);
+      expect(result.region.endpointsToUpdate).to.have.lengthOf(1);
+      const update = result.region.endpointsToUpdate[0];
+      expect(update.serviceUnchanged).to.be.true;
+      expect(update.endpoint.uri).to.equal("https://run.app");
+      expect(update.endpoint.runServiceId).to.equal("run-svc");
+    });
+
+    it("should fully update Cloud Run functions whose hash changed", () => {
+      const wantFn: backend.Endpoint = { ...func("run", "region"), platform: "run", hash: "new" };
+      const haveFn: backend.Endpoint = { ...func("run", "region"), platform: "run", hash: "old" };
+
+      const result = planner.calculateChangesets({ run: wantFn }, { run: haveFn }, (e) => e.region);
+
+      expect(result.region.endpointsToUpdate[0].serviceUnchanged).to.be.undefined;
+    });
+
     it("should skip functions with matching hashes", () => {
       const wantFn = func("skip", "region");
       const haveFn = func("skip", "region");

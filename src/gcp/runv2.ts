@@ -150,6 +150,8 @@ export interface Service {
   uri?: string;
   reconciling?: boolean;
   terminalCondition?: Condition;
+  latestReadyRevision?: string;
+  latestCreatedRevision?: string;
 }
 
 export interface Condition {
@@ -163,6 +165,16 @@ export interface Condition {
   message?: string;
 }
 
+function servesLatestReadyRevision(service: Omit<Service, ServiceOutputFields>): boolean {
+  const traffic = service.traffic || [];
+  return (
+    !!service.latestReadyRevision &&
+    service.latestReadyRevision === service.latestCreatedRevision &&
+    traffic.length > 0 &&
+    traffic.every((t) => t.type === "TRAFFIC_TARGET_ALLOCATION_TYPE_LATEST")
+  );
+}
+
 function stateFromService(
   service: Omit<Service, ServiceOutputFields>,
 ): backend.EndpointState | undefined {
@@ -171,7 +183,7 @@ function stateFromService(
   }
   switch (service.terminalCondition?.state) {
     case "CONDITION_SUCCEEDED":
-      return "ACTIVE";
+      return servesLatestReadyRevision(service) ? "ACTIVE" : undefined;
     case "CONDITION_FAILED":
       return "FAILED";
     case "CONDITION_PENDING":
@@ -660,6 +672,7 @@ export function endpointFromService(service: Omit<Service, ServiceOutputFields>)
   proto.renameIfPresent(endpoint, service.template, "concurrency", "maxInstanceRequestConcurrency");
   proto.renameIfPresent(endpoint, service.labels || {}, "codebase", CODEBASE_LABEL);
   proto.renameIfPresent(endpoint, service.labels || {}, "hash", HASH_LABEL);
+  proto.copyIfPresent(endpoint, service, "uri");
   const state = stateFromService(service);
   if (state) {
     endpoint.state = state;

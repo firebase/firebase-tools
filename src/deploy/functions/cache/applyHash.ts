@@ -1,6 +1,14 @@
 import { Backend, allEndpoints } from "../backend";
 import * as args from "../args";
-import { getEndpointHash, getEnvironmentVariablesHash, getSecretsHash } from "./hash";
+import {
+  getEndpointHash,
+  getEndpointSpecHash,
+  getEnvironmentVariablesHash,
+  getSecretsHash,
+} from "./hash";
+
+// eslint-disable-next-line @typescript-eslint/no-var-requires
+const pkg = require("../../../../package.json");
 
 /**
  *
@@ -35,6 +43,8 @@ function applyBackendHashToEndpoints(
     const secretsHash = getSecretsHash(endpoint);
     const isV2 = endpoint.platform === "gcfv2" || endpoint.platform === "run";
     const sourceHash = isV2 ? sourceV2Hash : sourceV1Hash;
-    endpoint.hash = getEndpointHash(sourceHash, envHash, secretsHash);
+    const specHash =
+      endpoint.platform === "run" ? getEndpointSpecHash(endpoint, pkg.version) : undefined;
+    endpoint.hash = getEndpointHash(sourceHash, envHash, secretsHash, specHash);
   }
 }

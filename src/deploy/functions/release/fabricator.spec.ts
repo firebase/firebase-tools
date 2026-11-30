@@ -1606,6 +1606,23 @@ describe("Fabricator", () => {
     });
   });
 
+  describe("updateEndpoint", () => {
+    it("sets the trigger of an unchanged Cloud Run function", async () => {
+      const ep = endpoint({ httpsTrigger: {} }, { platform: "run" });
+      const setTrigger = sinon.stub(fab, "setTrigger").resolves();
+      const updateRunFunction = sinon.stub(fab, "updateRunFunction").resolves();
+
+      await fab.updateEndpoint(
+        { endpoint: ep, serviceUnchanged: true },
+        new scraper.SourceTokenScraper(),
+        new scraper.SourceTokenScraper(),
+      );
+
+      expect(updateRunFunction).is.calledOnce;
+      expect(setTrigger).is.calledAfter(updateRunFunction);
+    });
+  });
+
   describe("createEndpoint", () => {
     it("creates v1 functions", async () => {
       const ep = endpoint();
@@ -2279,6 +2296,23 @@ describe("Fabricator", () => {
   });
 
   describe("updateRunFunction", () => {
+    it("keeps the revision of an unchanged service but still sets the invoker", async () => {
+      run.setInvokerUpdate.resolves();
+      const ep = endpoint(
+        { httpsTrigger: { invoker: ["public"] } },
+        { platform: "run", runServiceId: "svc", project: "project" },
+      );
+
+      await fab.updateRunFunction({ endpoint: ep, serviceUnchanged: true });
+
+      expect(runv2.updateService).to.not.have.been.called;
+      expect(run.setInvokerUpdate).to.have.been.calledWith(
+        ep.project,
+        `projects/${ep.project}/locations/${ep.region}/services/svc`,
+        ["public"],
+      );
+    });
+
     it("updates a Cloud Run service with correct configuration", async () => {
       runv2.updateService.resolves({ uri: "https://service", name: "service" } as any);
       run.setInvokerUpdate.resolves();

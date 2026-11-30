@@ -2,6 +2,7 @@ import { expect } from "chai";
 import {
   getEnvironmentVariablesHash,
   getEndpointHash,
+  getEndpointSpecHash,
   getSecretsHash,
   getSourceHash,
 } from "./hash";
@@ -227,6 +228,37 @@ describe("getBackendHash", () => {
       const hash2 = getEndpointHash("hash1", "hash2", undefined);
 
       expect(hash1).to.equal(hash2);
+    });
+  });
+
+  describe("getEndpointSpecHash", () => {
+    const RUN_ENDPOINT: Endpoint = { ...EMPTY_ENDPOINT, platform: "run" };
+
+    it("should change when the endpoint config changes", () => {
+      const before = getEndpointSpecHash(RUN_ENDPOINT, "1.0.0");
+      const after = getEndpointSpecHash({ ...RUN_ENDPOINT, minInstances: 1 }, "1.0.0");
+      expect(after).to.not.equal(before);
+    });
+
+    it("should change when the CLI version changes", () => {
+      expect(getEndpointSpecHash(RUN_ENDPOINT, "1.0.1")).to.not.equal(
+        getEndpointSpecHash(RUN_ENDPOINT, "1.0.0"),
+      );
+    });
+
+    it("should ignore deployed state and key order", () => {
+      const reordered = Object.fromEntries(Object.entries(RUN_ENDPOINT).reverse()) as Endpoint;
+      const deployed: Endpoint = {
+        ...reordered,
+        hash: "h",
+        state: "ACTIVE",
+        uri: "https://run.app",
+        runServiceId: "svc",
+        targetedByOnly: false,
+      };
+      expect(getEndpointSpecHash(deployed, "1.0.0")).to.equal(
+        getEndpointSpecHash(RUN_ENDPOINT, "1.0.0"),
+      );
     });
   });
 });

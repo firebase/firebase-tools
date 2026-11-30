@@ -64,23 +64,31 @@ export async function addFilesToArchive(
   files: fsAsync.ReaddirRecursiveFile[],
   sourceDir: string,
   executablePaths?: string[],
+  hashPathsAndModes?: boolean,
 ): Promise<string[]> {
   const hashes: string[] = [];
   for (const file of files) {
     const name = path.relative(sourceDir, file.name);
     const normalizedName = name.split(path.sep).join("/");
     const fileHash = await getSourceHash(file.name);
-    hashes.push(fileHash);
     let mode = file.mode;
     if (executablePaths?.includes(normalizedName)) {
       mode = 0o755;
     }
+    hashes.push(hashPathsAndModes ? pathModeHash(normalizedName, mode, fileHash) : fileHash);
     archive.file(file.name, {
       name: normalizedName,
       mode,
     });
   }
   return hashes;
+}
+
+function pathModeHash(name: string, mode: number | undefined, contentHash: string): string {
+  return crypto
+    .createHash("sha1")
+    .update(`${name}\0${mode ?? ""}\0${contentHash}`)
+    .digest("hex");
 }
 
 async function packageSource(
@@ -114,7 +122,16 @@ async function packageSource(
   );
   try {
     const files = await fsAsync.readdirRecursive({ path: sourceDir, ignoreStrings: ignore });
-    hashes.push(...(await addFilesToArchive(archive, files, sourceDir, options?.executablePaths)));
+    const hashPathsAndModes = exportType === "tar.gz";
+    hashes.push(
+      ...(await addFilesToArchive(
+        archive,
+        files,
+        sourceDir,
+        options?.executablePaths,
+        hashPathsAndModes,
+      )),
+    );
     for (const name of additionalSources) {
       const absPath = utils.resolveWithin(projectDir, name);
       if (!fs.existsSync(absPath)) {
@@ -122,7 +139,7 @@ async function packageSource(
       }
       const mode = fs.statSync(absPath).mode;
       const fileHash = await getSourceHash(absPath);
-      hashes.push(fileHash);
+      hashes.push(hashPathsAndModes ? pathModeHash(name, mode, fileHash) : fileHash);
       archive.file(absPath, {
         name,
         mode,

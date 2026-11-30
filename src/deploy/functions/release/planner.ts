@@ -16,6 +16,8 @@ export interface EndpointUpdate {
   endpoint: backend.Endpoint;
   deleteAndRecreate?: backend.Endpoint;
   unsafe?: boolean;
+  // The Cloud Run service already runs this hash: keep its revision, reapply IAM and triggers.
+  serviceUnchanged?: boolean;
   // The existing function is left over from a create that failed before IAM was written.
   failedCreate?: boolean;
 }
@@ -97,8 +99,13 @@ export function calculateChangesets(
       want[id].hash === have[id].hash
     );
 
+  const unchangedRunIds = Object.keys(want).filter(
+    (id) => have[id] && want[id].platform === "run" && toSkipPredicate(id),
+  );
+
   const toSkipEndpointsMap = Object.keys(want)
     .filter((id) => have[id])
+    .filter((id) => want[id].platform !== "run")
     .filter((id) => toSkipPredicate(id))
     .reduce((memo: Record<string, backend.Endpoint>, id) => {
       memo[id] = want[id];
@@ -114,9 +121,23 @@ export function calculateChangesets(
     Object.keys(want)
       .filter((id) => have[id])
       .filter((id) => !toSkipEndpointsMap[id])
-      .map((id) => calculateUpdate(want[id], have[id])),
+      .map((id) => {
+        const update = calculateUpdate(want[id], have[id]);
+        if (unchangedRunIds.includes(id) && !update.deleteAndRecreate) {
+          update.serviceUnchanged = true;
+          update.endpoint.uri = have[id].uri;
+          update.endpoint.runServiceId = have[id].runServiceId;
+        }
+        return update;
+      }),
     (eu: EndpointUpdate) => keyFn(eu.endpoint),
   );
+  if (unchangedRunIds.length) {
+    utils.logLabeledBullet(
+      "functions",
+      "Keeping the revision of unchanged Cloud Run functions; reapplying their IAM and triggers.",
+    );
+  }
 
   const result: Record<string, Changeset> = {};
   const keys = new Set([
