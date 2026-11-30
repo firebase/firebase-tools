@@ -9,16 +9,16 @@ import { RESOURCE_CONTENT as forceAppIdGuide } from "../../resources/guides/app_
 
 const DUMP_OPTIONS: DumpOptions = { lineWidth: 200 };
 
-function toText(response: Report, filters: EventFilter): Record<string, string> {
-  const result: Record<string, string> = {
+function toText(response: Report, filters: EventFilter): Record<string, unknown> {
+  const result: Record<string, unknown> = {
     name: response.name || "", // So name is first in the output
-    filters: dump(filters, DUMP_OPTIONS),
+    filters,
   };
   for (const [key, value] of Object.entries(response)) {
     if (key === "name") {
       continue;
     }
-    result[key] = dump(value, DUMP_OPTIONS);
+    result[key] = value;
   }
   return result;
 }

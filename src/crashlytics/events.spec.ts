@@ -1,8 +1,10 @@
 import * as chai from "chai";
 import nock from "../test/helpers/nock";
 import * as chaiAsPromised from "chai-as-promised";
+import { dump, load } from "js-yaml";
 
 import {
+  EVENT_DUMP_OPTIONS,
   listEvents,
   batchGetEvents,
   normalizeEventResourceName,
@@ -215,14 +217,16 @@ describe("events", () => {
 
     it("should keep only the most recent 100 logs", () => {
       const text = toText(makeFatalEvent());
-      expect(text.logs.split("\n")).to.have.length(100);
+      expect(text.logs).to.be.a("string");
+      expect((text.logs as string).split("\n")).to.have.length(100);
       expect(text.logs).to.include("log-104");
       expect(text.logs).to.not.include("log-0\n");
     });
 
     it("should keep only the most recent 10 breadcrumbs", () => {
       const text = toText(makeFatalEvent());
-      expect(text.breadcrumbs.split("\n")).to.have.length(10);
+      expect(text.breadcrumbs).to.be.a("string");
+      expect((text.breadcrumbs as string).split("\n")).to.have.length(10);
       expect(text.breadcrumbs).to.include("crumb-11 { step: 11 }");
     });
 
@@ -230,8 +234,90 @@ describe("events", () => {
       const text = toText(makeFatalEvent(), { full: true });
       expect(text.threads).to.include("Thread: worker-1");
       expect(text.threads).to.not.include("... frames omitted ...");
-      expect(text.logs.split("\n")).to.have.length(105);
-      expect(text.breadcrumbs.split("\n")).to.have.length(12);
+      expect((text.logs as string).split("\n")).to.have.length(105);
+      expect((text.breadcrumbs as string).split("\n")).to.have.length(12);
+    });
+
+    it("should preserve scalar and nested object fields for clean single-pass YAML serialization", () => {
+      const eventName = "projects/894118895927/apps/1:894118895927:ios:abc/events/evt_1";
+      const event: Event = {
+        name: eventName,
+        platform: "IOS",
+        eventId: "evt_1",
+        eventTime: "2026-11-20T18:35:04Z",
+        device: { manufacturer: "Apple", model: "iPhone16,2" },
+        memory: { used: 1024, free: 2048 },
+        issue: { id: "iss_1", errorType: ErrorType.FATAL },
+        customKeys: { env: "prod" },
+        blameFrame: { symbol: "com.example.App.fn0", file: "App.kt", line: 1, blamed: true },
+        threads: [{ name: "main", crashed: true, frames: makeFrames(2) }],
+        exceptions: [
+          {
+            type: "java.lang.IllegalStateException",
+            exceptionMessage: "boom",
+            frames: makeFrames(2),
+          },
+        ],
+        errors: [{ title: "NSCocoaErrorDomain", frames: makeFrames(2) }],
+        logs: [
+          { logTime: "2026-11-20T18:35:00Z", message: "first log" },
+          { logTime: "2026-11-20T18:35:03Z", message: "second log" },
+        ],
+        breadcrumbs: [
+          {
+            eventTime: "2026-11-20T18:35:01Z",
+            title: "tap",
+            params: { button: "submit" },
+          },
+        ],
+      };
+
+      const formatted = toText(event);
+      expect(formatted.name).to.equal(eventName);
+      expect(formatted.platform).to.equal("IOS");
+      expect(formatted.device).to.deep.equal({ manufacturer: "Apple", model: "iPhone16,2" });
+      expect(formatted.memory).to.deep.equal({ used: 1024, free: 2048 });
+      expect(formatted.blameFrame).to.deep.equal(event.blameFrame);
+
+      const yamlText = dump([formatted], EVENT_DUMP_OPTIONS);
+      expect(yamlText).to.include(`- name: ${eventName}\n`);
+      expect(yamlText).to.include("  platform: IOS\n");
+      expect(yamlText).to.include("  device:\n    manufacturer: Apple\n    model: iPhone16,2\n");
+      expect(yamlText).to.not.include("name: |");
+      expect(yamlText).to.not.include("platform: |");
+      expect(yamlText).to.not.include("device: |");
+      expect(yamlText).to.not.include("issue: |");
+      expect(yamlText).to.not.include("blameFrame: |");
+
+      const parsed = load(yamlText) as Array<Record<string, unknown>>;
+      expect(parsed).to.have.length(1);
+      expect(parsed[0].name).to.equal(eventName);
+      expect(parsed[0].platform).to.equal("IOS");
+      expect(parsed[0].device).to.deep.equal({ manufacturer: "Apple", model: "iPhone16,2" });
+      expect(parsed[0].memory).to.deep.equal({ used: 1024, free: 2048 });
+      expect(parsed[0].issue).to.deep.equal({ id: "iss_1", errorType: ErrorType.FATAL });
+      expect(parsed[0].customKeys).to.deep.equal({ env: "prod" });
+      expect(parsed[0].blameFrame).to.deep.equal(event.blameFrame);
+      expect(parsed[0].threads).to.equal(
+        "Thread: main (crashed)\nat com.example.App.fn0 (App.kt:1)\nat com.example.App.fn1 (App.kt:2)",
+      );
+      expect(parsed[0].exceptions).to.equal(
+        "java.lang.IllegalStateException: boom\nat com.example.App.fn0 (App.kt:1)\nat com.example.App.fn1 (App.kt:2)",
+      );
+      expect(parsed[0].errors).to.equal(
+        "Error: NSCocoaErrorDomain\nat com.example.App.fn0 (App.kt:1)\nat com.example.App.fn1 (App.kt:2)",
+      );
+      expect(parsed[0].logs).to.equal(
+        "[2026-11-20T18:35:00Z] first log\n[2026-11-20T18:35:03Z] second log",
+      );
+      expect(parsed[0].breadcrumbs).to.equal("[2026-11-20T18:35:01Z] tap { button: submit }");
+    });
+
+    it("should serialize events with undefined optional fields cleanly", () => {
+      const event: Event = { eventId: "evt_1", device: undefined };
+      const yamlText = dump([toText(event)], EVENT_DUMP_OPTIONS);
+      const parsed = load(yamlText) as Array<Record<string, unknown>>;
+      expect(parsed).to.deep.equal([{ eventId: "evt_1" }]);
     });
   });
 

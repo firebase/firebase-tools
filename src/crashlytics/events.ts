@@ -1,4 +1,4 @@
-import { dump, DumpOptions } from "js-yaml";
+import { DumpOptions } from "js-yaml";
 import { logger } from "../logger";
 import { FirebaseError } from "../error";
 import { CRASHLYTICS_API_CLIENT, parseProjectNumber, TIMEOUT } from "./utils";
@@ -156,13 +156,13 @@ export function formatFrames(origFrames: Frame[], maxFrames = DEFAULT_MAX_FRAMES
 /**
  * Formats an event into legible, token-efficient text content sections.
  */
-export function toText(event: Event, options: EventFormatOptions = {}): Record<string, string> {
+export function toText(event: Event, options: EventFormatOptions = {}): Record<string, unknown> {
   if (!event) {
     return {};
   }
   const { maxFrames = DEFAULT_MAX_FRAMES, full = false } = options;
   const effectiveMaxFrames = full ? Infinity : maxFrames;
-  const result: Record<string, string> = {};
+  const result: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(event)) {
     if (key === "logs") {
       // [2025-01-01T00:00.000:00Z] Log message 1
@@ -229,9 +229,7 @@ export function toText(event: Event, options: EventFormatOptions = {}): Record<s
       });
       result["errors"] = errorStrings.join("\n\n");
     } else {
-      // field:
-      //   field: value
-      result[key] = dump(value, EVENT_DUMP_OPTIONS);
+      result[key] = value;
     }
   }
   return result;
