@@ -116,14 +116,37 @@ export async function writeOutputFileIfRequested(
   return true;
 }
 
+/**
+ * Splits a comma-separated CLI list while preserving commas inside parentheses
+ * (e.g. Apple device display names like `"Apple (iPhone16,2)"`).
+ */
 function splitCommaSeparatedList(raw?: string): string[] | undefined {
   if (!raw) {
     return undefined;
   }
-  const items = String(raw)
-    .split(",")
-    .map((item) => item.trim())
-    .filter(Boolean);
+  const items: string[] = [];
+  let current = "";
+  let parenDepth = 0;
+  for (const ch of raw) {
+    if (ch === "," && parenDepth === 0) {
+      const trimmed = current.trim();
+      if (trimmed) {
+        items.push(trimmed);
+      }
+      current = "";
+      continue;
+    }
+    if (ch === "(") {
+      parenDepth++;
+    } else if (ch === ")" && parenDepth > 0) {
+      parenDepth--;
+    }
+    current += ch;
+  }
+  const trimmed = current.trim();
+  if (trimmed) {
+    items.push(trimmed);
+  }
   return items.length > 0 ? items : undefined;
 }
 
@@ -181,7 +204,10 @@ export function withEventFilterOptions(command: Command): Command {
       "--versions <list>",
       'comma-separated version display names (mobile: "2.4.0 (240)", web: "2.4.0")',
     )
-    .option("--error-types <list>", "comma-separated error types: FATAL, NON_FATAL, ANR")
+    .option(
+      "--error-types <list>",
+      "comma-separated error types: FATAL, NON_FATAL, ANR (mobile only; ANR is Android only)",
+    )
     .option(
       "--signals <list>",
       "comma-separated issue signals: SIGNAL_EARLY, SIGNAL_FRESH, SIGNAL_REGRESSED, SIGNAL_REPETITIVE (mobile only)",
@@ -192,7 +218,7 @@ export function withEventFilterOptions(command: Command): Command {
     )
     .option(
       "--device-names <list>",
-      'comma-separated device display names (e.g. "Google (Pixel 8)", mobile only)',
+      'comma-separated device display names (e.g. "Google (Pixel 8)", "Apple (iPhone16,2)", mobile only)',
     )
     .option(
       "--device-form-factors <list>",
@@ -214,6 +240,7 @@ export function withEventFilterOptions(command: Command): Command {
 
 const MOBILE_ONLY_FLAGS: ReadonlyArray<[keyof CrashlyticsFilterCommandOptions, string]> = [
   ["variantId", "--variant-id"],
+  ["errorTypes", "--error-types"],
   ["signals", "--signals"],
   ["deviceNames", "--device-names"],
   ["deviceFormFactors", "--device-form-factors"],
