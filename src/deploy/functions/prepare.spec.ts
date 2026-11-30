@@ -1408,6 +1408,7 @@ describe("prepare", () => {
         sandbox.stub(serviceusage, "generateServiceIdentity").resolves();
         sandbox.stub(backend, "existingBackend").resolves(backend.empty());
         sandbox.stub(prepareFunctionsUpload, "prepareFunctionsUpload").resolves(undefined);
+        sandbox.stub(checkIam, "checkServiceAccountIam").resolves();
         promptForFailurePoliciesStub = sandbox.stub(prompts, "promptForFailurePolicies").resolves();
         sandbox.stub(runtimes, "getRuntimeDelegate").resolves({
           language: "nodejs",
