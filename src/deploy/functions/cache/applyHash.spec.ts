@@ -107,5 +107,25 @@ describe("applyHash", () => {
       expect(getEnvironmentVariablesHash).to.have.been.calledWith(backend1);
       expect(getEnvironmentVariablesHash).to.have.been.calledWith(backend2);
     });
+
+    it("should hash Cloud Run endpoints with the packaged source hash", () => {
+      const context = {
+        projectId: "projectId",
+        sources: {
+          dart: { functionsSourceV2Hash: "dart_source" },
+        },
+      };
+      const endpoint: backend.Endpoint = {
+        ...EMPTY_ENDPOINT,
+        platform: "run",
+        codebase: "dart",
+      };
+      const getEndpointHash = sinon.stub(hash, "getEndpointHash");
+      getEndpointHash.callsFake((source?: string) => `source=${String(source)}`);
+
+      applyBackendHashToBackends({ dart: backend.of(endpoint) }, context);
+
+      expect(endpoint.hash).to.equal("source=dart_source");
+    });
   });
 });

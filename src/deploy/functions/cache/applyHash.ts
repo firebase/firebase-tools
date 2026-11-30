@@ -33,7 +33,7 @@ function applyBackendHashToEndpoints(
 ): void {
   for (const endpoint of allEndpoints(wantBackend)) {
     const secretsHash = getSecretsHash(endpoint);
-    const isV2 = endpoint.platform === "gcfv2";
+    const isV2 = endpoint.platform === "gcfv2" || endpoint.platform === "run";
     const sourceHash = isV2 ? sourceV2Hash : sourceV1Hash;
     endpoint.hash = getEndpointHash(sourceHash, envHash, secretsHash);
   }

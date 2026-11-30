@@ -8,7 +8,7 @@ import * as proto from "./proto";
 import { assertImplements, RecursiveKeyOf } from "../metaprogramming";
 import { LongRunningOperation, pollOperation } from "../operation-poller";
 import * as backend from "../deploy/functions/backend";
-import { CODEBASE_LABEL } from "../functions/constants";
+import { CODEBASE_LABEL, HASH_LABEL } from "../functions/constants";
 import { EnvVar, mebibytes, PlaintextEnvVar, SecretEnvVar } from "./k8s";
 import { latest, Runtime } from "../deploy/functions/runtimes/supported";
 import { logger } from "../logger";
@@ -148,6 +148,38 @@ export interface Service {
   // Is this redundant with the Build API?
   buildConfig?: BuildConfig;
   uri?: string;
+  reconciling?: boolean;
+  terminalCondition?: Condition;
+}
+
+export interface Condition {
+  type?: string;
+  state?:
+    | "STATE_UNSPECIFIED"
+    | "CONDITION_PENDING"
+    | "CONDITION_RECONCILING"
+    | "CONDITION_FAILED"
+    | "CONDITION_SUCCEEDED";
+  message?: string;
+}
+
+function stateFromService(
+  service: Omit<Service, ServiceOutputFields>,
+): backend.EndpointState | undefined {
+  if (service.reconciling) {
+    return "DEPLOYING";
+  }
+  switch (service.terminalCondition?.state) {
+    case "CONDITION_SUCCEEDED":
+      return "ACTIVE";
+    case "CONDITION_FAILED":
+      return "FAILED";
+    case "CONDITION_PENDING":
+    case "CONDITION_RECONCILING":
+      return "DEPLOYING";
+    default:
+      return undefined;
+  }
 }
 
 export type ServiceOutputFields =
@@ -627,6 +659,11 @@ export function endpointFromService(service: Omit<Service, ServiceOutputFields>)
   };
   proto.renameIfPresent(endpoint, service.template, "concurrency", "maxInstanceRequestConcurrency");
   proto.renameIfPresent(endpoint, service.labels || {}, "codebase", CODEBASE_LABEL);
+  proto.renameIfPresent(endpoint, service.labels || {}, "hash", HASH_LABEL);
+  const state = stateFromService(service);
+  if (state) {
+    endpoint.state = state;
+  }
   proto.renameIfPresent(endpoint, service.scaling || {}, "minInstances", "minInstanceCount");
   proto.renameIfPresent(endpoint, service.scaling || {}, "maxInstances", "maxInstanceCount");
 
@@ -672,9 +709,11 @@ export function serviceFromEndpoint(
   // we delete it here.
   delete labels["deployment-tool"];
 
-  // TODO: hash
   if (endpoint.codebase) {
     labels[CODEBASE_LABEL] = endpoint.codebase;
+  }
+  if (endpoint.hash) {
+    labels[HASH_LABEL] = endpoint.hash;
   }
 
   const annotations: Record<string, string> = {
