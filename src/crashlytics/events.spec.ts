@@ -208,6 +208,41 @@ describe("events", () => {
       })),
     });
 
+    it("should format unnamed, whitespace, and threadId thread headers without extra spaces", () => {
+      const event: Event = {
+        eventId: "evt_threads",
+        threads: [
+          { crashed: true, frames: makeFrames(1) },
+          { name: "", crashed: true, frames: makeFrames(1) },
+          { name: "   ", crashed: true, frames: makeFrames(1) },
+          { name: "  main  ", crashed: true, frames: makeFrames(1) },
+          { crashed: false, frames: makeFrames(1) },
+          { threadId: 42, crashed: true, frames: makeFrames(1) },
+          { threadId: 0, crashed: true, frames: makeFrames(1) },
+          { name: "   ", threadId: 7, crashed: false, frames: makeFrames(1) },
+          { name: "worker-1", threadId: 99, crashed: false, frames: makeFrames(1) },
+          { title: "EXC_BAD_ACCESS", crashed: true, frames: makeFrames(1) },
+        ],
+      };
+
+      const text = toText(event, { full: true });
+      const frame = "at com.example.App.fn0 (App.kt:1)";
+      expect(text.threads).to.equal(
+        [
+          `Thread: (crashed)\n${frame}`,
+          `Thread: (crashed)\n${frame}`,
+          `Thread: (crashed)\n${frame}`,
+          `Thread: main (crashed)\n${frame}`,
+          `Thread:\n${frame}`,
+          `Thread: 42 (crashed)\n${frame}`,
+          `Thread: 0 (crashed)\n${frame}`,
+          `Thread: 7\n${frame}`,
+          `Thread: worker-1\n${frame}`,
+          `Thread: (crashed)\n${frame}`,
+        ].join("\n\n"),
+      );
+    });
+
     it("should only include crashed or blamed threads for FATAL events", () => {
       const text = toText(makeFatalEvent());
       expect(text.threads).to.include("Thread: main (crashed)");

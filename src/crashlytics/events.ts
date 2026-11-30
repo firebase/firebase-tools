@@ -200,7 +200,10 @@ export function toText(event: Event, options: EventFormatOptions = {}): Record<s
         threads = threads.filter((t) => t.crashed || t.blamed);
       }
       const threadStrings = threads.map((thread) => {
-        const header = `Thread: ${thread.name || thread.threadId || ""}${thread.crashed ? " (crashed)" : ""}`;
+        const threadName = thread.name?.trim() || String(thread.threadId ?? "").trim();
+        const header = ["Thread:", threadName, thread.crashed ? "(crashed)" : ""]
+          .filter(Boolean)
+          .join(" ");
         const frameStrings = formatFrames(thread.frames || [], effectiveMaxFrames);
         return [header, ...frameStrings].join("\n");
       });
