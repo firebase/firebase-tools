@@ -127,7 +127,7 @@ function splitCommaSeparatedList(raw?: string): string[] | undefined {
   const items: string[] = [];
   let current = "";
   let parenDepth = 0;
-  for (const ch of String(raw)) {
+  for (const ch of raw) {
     if (ch === "," && parenDepth === 0) {
       const trimmed = current.trim();
       if (trimmed) {
