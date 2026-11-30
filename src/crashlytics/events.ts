@@ -130,9 +130,9 @@ export async function batchGetEvents(
  */
 export function formatFrames(origFrames: Frame[], maxFrames = DEFAULT_MAX_FRAMES): string[] {
   const frames: Frame[] = origFrames || [];
-  const shouldTruncate = frames.length > maxFrames;
-  const sliceCount = maxFrames > 1 ? maxFrames - 1 : 1;
-  const framesToFormat = shouldTruncate ? frames.slice(0, sliceCount) : frames;
+  const limit = Math.max(0, maxFrames);
+  const shouldTruncate = frames.length > limit;
+  const framesToFormat = shouldTruncate ? frames.slice(0, limit) : frames;
   const formatted = framesToFormat.map((frame) => {
     let line = `at`;
     if (frame.symbol) {
