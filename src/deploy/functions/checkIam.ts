@@ -77,7 +77,7 @@ export async function checkServiceAccountIam(
     .join("\n");
   throw new FirebaseError(
     `Missing permissions required for functions deploy. You must have permission ${bold(
-      "iam.serviceAccounts.ActAs",
+      "iam.serviceAccounts.actAs",
     )} on the following service accounts:\n\n${list}\n\n` +
       `To address this error, ask a project Owner to assign your account the "Service Account User" role on these service accounts from this URL:\n\n` +
       `https://console.cloud.google.com/iam-admin/serviceaccounts?project=${projectId}`,

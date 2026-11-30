@@ -534,6 +534,8 @@ export async function prepare(
     return endpointMatchesAnyFilter(endpoint, context.filters);
   });
   await ensureScheduleRegionsSupported(projectId, matchingBackend);
+  // Runs before the prompts so the user is not asked questions for a deploy that will fail.
+  await checkServiceAccountIam(projectId, matchingBackend);
   await promptForFailurePolicies(options, matchingBackend, haveBackend);
   await promptForMinInstances(options, matchingBackend, haveBackend);
 
@@ -541,7 +543,6 @@ export async function prepare(
   // We limit the scope endpoints being deployed.
   await backend.checkAvailability(context, matchingBackend);
   await validate.secretsAreValid(projectId, matchingBackend);
-  await checkServiceAccountIam(projectId, matchingBackend);
   await ensureServiceAgentRoles(
     projectId,
     projectNumber,

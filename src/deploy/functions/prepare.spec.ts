@@ -34,6 +34,7 @@ import * as args from "./args";
 import * as projectUtils from "../../projectUtils";
 import * as prepareFunctionsUpload from "./prepareFunctionsUpload";
 import * as prompts from "./prompts";
+import * as checkIam from "./checkIam";
 import { DeployOptions } from "..";
 
 describe("partition env helper", () => {
@@ -2171,6 +2172,21 @@ describe("prepare", () => {
       await prepare.prepare({} as args.Context, createDeployOptions(), {} as args.Payload);
 
       expect(writeResolvedSecretRefsStub).to.not.have.been.called;
+    });
+
+    it("checks service account permissions before prompting the user", async () => {
+      sandbox
+        .stub(checkIam, "checkServiceAccountIam")
+        .rejects(new FirebaseError("Missing permissions"));
+      const failurePolicyPrompt = sandbox.stub(prompts, "promptForFailurePolicies").resolves();
+      const minInstancesPrompt = sandbox.stub(prompts, "promptForMinInstances").resolves();
+
+      await expect(
+        prepare.prepare({} as args.Context, createDeployOptions(), {} as args.Payload),
+      ).to.be.rejectedWith(FirebaseError, "Missing permissions");
+
+      expect(failurePolicyPrompt).to.not.have.been.called;
+      expect(minInstancesPrompt).to.not.have.been.called;
     });
   });
 });

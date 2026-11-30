@@ -206,6 +206,7 @@ describe("checkIam", () => {
         );
 
       expect(err).to.be.instanceOf(Error);
+      expect(err?.message).to.include("iam.serviceAccounts.actAs");
       expect(err?.message).to.include(`${COMPUTE_SA}`);
       expect(err?.message).to.include("(used by: a, b)");
       expect(err?.message).to.not.include(CUSTOM_SA);
