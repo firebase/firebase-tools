@@ -41,12 +41,7 @@ import { promptForFailurePolicies, promptForMinInstances } from "./prompts";
 import { needProjectId, needProjectNumber } from "../../projectUtils";
 import { logger } from "../../logger";
 import { ensureTriggerRegions } from "./triggerRegionHelper";
-import {
-  ensureServiceAgentRoles,
-  ensureGenkitMonitoringRoles,
-  isGenkitEndpoint,
-  GENKIT_MONITORING_ROLES,
-} from "./checkIam";
+import { ensureServiceAgentRoles, ensureGenkitMonitoringRoles } from "./checkIam";
 import { FirebaseError, getErrMsg, getErrStack } from "../../error";
 
 import {
@@ -75,7 +70,7 @@ import * as scheduler from "../../gcp/cloudscheduler";
 import * as resourcemanager from "../../gcp/resourceManager";
 
 export const EVENTARC_SOURCE_ENV = "EVENTARC_CLOUD_EVENT_SOURCE";
-export const DECLARATIVE_SECURITY_ETAG_LABEL = backend.DECLARATIVE_SECURITY_ETAG_LABEL;
+export const DECLARATIVE_SECURITY_ETAG_LABEL = "firebase-declarative-security-etag";
 
 /**
  * Discovers and coordinates declarative security details for a codebase.
@@ -100,12 +95,6 @@ export async function discoverSecurityDetails(
   managedSA?: string;
   newEtag?: string;
 }> {
-  // Genkit Monitoring needs these roles on whichever account runs a Genkit function. Folding
-  // them into requiredRoles keeps them in the etag and the plan, so the fabricator grants them
-  // once the managed service account exists and later deploys do not revoke them.
-  if (want.requiredRoles && backend.someEndpoint(want, isGenkitEndpoint)) {
-    want.requiredRoles = Array.from(new Set([...want.requiredRoles, ...GENKIT_MONITORING_ROLES]));
-  }
   const requiredRoles = want.requiredRoles;
   // Note: On partial first rollouts (where at least one function successfully deployed),
   // haveBackend contains all active endpoints in GCP from list calls. firstHave.serviceAccount
@@ -555,12 +544,19 @@ export async function prepare(
     haveBackend,
     options.dryRun,
   );
+  const managedAccountRoles: Record<string, string[]> = {};
+  for (const { managedSA, wantBackend } of Object.values(payload.functions)) {
+    if (managedSA) {
+      managedAccountRoles[managedSA] = wantBackend.requiredRoles ?? [];
+    }
+  }
   await ensureGenkitMonitoringRoles(
     projectId,
     projectNumber,
     matchingBackend,
     haveBackend,
     options.dryRun,
+    managedAccountRoles,
   );
   // Actual granting of secret access permissions has been moved to the fabricator in release because declarative security may mean that the desired service account hasn't been created
   if (options.dryRun) {

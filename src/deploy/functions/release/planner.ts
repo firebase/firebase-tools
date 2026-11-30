@@ -87,9 +87,15 @@ export function calculateChangesets(
     keyFn,
   );
 
-  // A function whose deployed copy already matches is left alone, unless --only named it.
+  // If the hashes are matching, that means the local function is the same as the server copy.
   const toSkipPredicate = (id: string): boolean =>
-    !want[id].targetedByOnly && backend.endpointUpToDate(want[id], have[id]);
+    !!(
+      !want[id].targetedByOnly && // Don't skip the function if its --only targeted.
+      have[id].state === "ACTIVE" && // Only skip the function if its in a known good state
+      have[id].hash &&
+      want[id].hash &&
+      want[id].hash === have[id].hash
+    );
 
   const toSkipEndpointsMap = Object.keys(want)
     .filter((id) => have[id])

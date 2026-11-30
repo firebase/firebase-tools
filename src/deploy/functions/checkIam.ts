@@ -9,6 +9,7 @@ import * as iam from "../../gcp/iam";
 import * as gce from "../../gcp/computeEngine";
 import * as args from "./args";
 import * as backend from "./backend";
+import * as proto from "../../gcp/proto";
 import { trackGA4 } from "../../track";
 import * as utils from "../../utils";
 
@@ -141,17 +142,9 @@ function reduceEventsToServices(services: Array<Service>, endpoint: backend.Endp
 }
 
 /** Checks whether the given endpoint is a Genkit callable function. */
-export function isGenkitEndpoint(endpoint: backend.Endpoint): boolean {
+function isGenkitEndpoint(endpoint: backend.Endpoint): boolean {
   return (
     backend.isCallableTriggered(endpoint) && endpoint.callableTrigger.genkitAction !== undefined
-  );
-}
-
-/** Checks whether the endpoint runs as a service account managed by declarative security. */
-function usesManagedServiceAccount(endpoint: backend.Endpoint): boolean {
-  return (
-    typeof endpoint.serviceAccount === "string" &&
-    endpoint.serviceAccount.startsWith("firebase-fn-")
   );
 }
 
@@ -193,10 +186,14 @@ export async function obtainDefaultComputeServiceAgentBindings(
 /**
  * Checks and sets the roles for any genkit deployed functions that are required
  * for Firebase Genkit Monitoring.
+ * Declarative security accounts only get the roles their codebase declares, so they are told
+ * to declare the Genkit Monitoring roles instead.
  * @param projectId human readable project id
  * @param projectNumber project number
  * @param want backend that we want to deploy
  * @param have backend that we have currently deployed
+ * @param dryRun if true, report the roles that would be granted without granting them
+ * @param managedAccountRoles roles each declarative security account's codebase declares
  */
 export async function ensureGenkitMonitoringRoles(
   projectId: string,
@@ -204,13 +201,33 @@ export async function ensureGenkitMonitoringRoles(
   want: backend.Backend,
   have: backend.Backend,
   dryRun?: boolean,
+  managedAccountRoles: Record<string, string[]> = {},
 ): Promise<void> {
-  // A managed service account may not exist until release, so its Genkit roles are part of the
-  // codebase's required roles and are granted with them in the fabricator.
-  const wantEndpoints = backend
-    .allEndpoints(want)
-    .filter(isGenkitEndpoint)
-    .filter((endpoint) => !usesManagedServiceAccount(endpoint));
+  const genkitEndpoints = backend.allEndpoints(want).filter(isGenkitEndpoint);
+  const managedAccountOf = (endpoint: backend.Endpoint): string | undefined => {
+    if (!endpoint.serviceAccount) {
+      return undefined;
+    }
+    const account = proto.formatServiceAccount(endpoint.serviceAccount, projectId, true);
+    return managedAccountRoles[account] ? account : undefined;
+  };
+
+  const managedAccounts = new Set(genkitEndpoints.flatMap((e) => managedAccountOf(e) ?? []));
+  for (const account of managedAccounts) {
+    const missing = GENKIT_MONITORING_ROLES.filter(
+      (role) => !managedAccountRoles[account].includes(role),
+    );
+    if (missing.length > 0) {
+      utils.logLabeledWarning(
+        "functions",
+        `Genkit Monitoring needs roles that the codebase using ${account} does not declare. ` +
+          `It is managed by declarative security, so add: ` +
+          missing.map((role) => `requiresRole("${role}")`).join(", "),
+      );
+    }
+  }
+
+  const wantEndpoints = genkitEndpoints.filter((endpoint) => !managedAccountOf(endpoint));
   const newEndpoints = wantEndpoints.filter(backend.missingEndpoint(have));
 
   if (newEndpoints.length === 0) {
