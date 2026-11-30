@@ -48,11 +48,6 @@ export const command = new Command("functions:secrets:prune")
         pruned.map((sv) => `${sv.secret}@${sv.version}`).join("\n\t"),
     );
 
-    if (options.nonInteractive && !options.force) {
-      throw new FirebaseError(
-        "Refusing to destroy secret versions in non-interactive mode. Pass --force to destroy them without confirmation.",
-      );
-    }
     const confirmed = await confirm({
       message: `Do you want to destroy unused secret versions?`,
       default: true,

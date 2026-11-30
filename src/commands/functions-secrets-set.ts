@@ -71,6 +71,10 @@ export const command = new Command("functions:secrets:set <KEY>")
     if (format === "json") {
       validateJsonSecret(key, secretValue);
     }
+    // Functions pinned to "latest" run this version until they are moved onto the new one.
+    const previousLatest = isFunctionsManaged(secret)
+      ? await secrets.resolveLatestVersion(projectId, key)
+      : undefined;
     const secretVersion = await addVersion(projectId, key, secretValue);
     logSuccess(`Created a new secret version ${toSecretVersionResourceName(secretVersion)}`);
 
@@ -95,6 +99,13 @@ export const command = new Command("functions:secrets:set <KEY>")
 
     const context = { projectId } as args.Context;
     let haveBackend = await backend.existingBackend(context);
+    const unreachableBeforeUpdate = backend.unreachableRegions(context);
+    if (unreachableBeforeUpdate.length) {
+      logWarning(
+        `Could not check functions in ${unreachableBeforeUpdate.join(", ")}. ` +
+          "Functions in those regions will not be updated to the new secret version.",
+      );
+    }
     const endpointsToUpdate = backend
       .allEndpoints(haveBackend)
       .filter((e) => secrets.inUse({ projectId, projectNumber }, secret, e));
@@ -113,8 +124,9 @@ export const command = new Command("functions:secrets:set <KEY>")
     const staleVersions = new Set(
       secrets
         .of(endpointsToUpdate)
-        .filter((sev) => sev.secret === secret.name && sev.version && sev.version !== "latest")
-        .map((sev) => sev.version),
+        .filter((sev) => sev.secret === secret.name)
+        .map((sev) => (sev.version === "latest" ? previousLatest : sev.version))
+        .filter((version): version is string => !!version),
     );
 
     const redeploy = options.nonInteractive
@@ -146,7 +158,6 @@ export const command = new Command("functions:secrets:set <KEY>")
 
     // Double check that old secrets versions are unused.
     haveBackend = await backend.existingBackend(context, true);
-    backend.assertAllRegionsReachable(context);
     const staleEndpoints = backend.allEndpoints(
       backend.matchingBackend(haveBackend, (e) => {
         const pInfo = { projectId, projectNumber };
@@ -162,6 +173,16 @@ export const command = new Command("functions:secrets:set <KEY>")
         "Please deploy your functions manually for the change to take effect by running:\n\t" +
           clc.bold("firebase deploy --only functions"),
       );
+    }
+
+    // A version only looks unused if every function that might use it was checked.
+    const unreachable = backend.unreachableRegions(context);
+    if (unreachable.length) {
+      logWarning(
+        `Could not check functions in ${unreachable.join(", ")}, so no secret versions were destroyed. ` +
+          `Try again in a few minutes with ${clc.bold("firebase functions:secrets:prune")}.`,
+      );
+      return;
     }
 
     const secretsToPrune = (

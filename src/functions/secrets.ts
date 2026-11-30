@@ -288,6 +288,23 @@ export async function pruneSecrets(
     .map(([secret, version]) => ({ projectId, version, secret, key: secret }));
 }
 
+/**
+ * Returns the version id that "latest" currently resolves to, or undefined if the secret has no versions.
+ */
+export async function resolveLatestVersion(
+  projectId: string,
+  name: string,
+): Promise<string | undefined> {
+  try {
+    return (await getSecretVersion(projectId, name, "latest")).versionId;
+  } catch (err: any) {
+    if (err?.status === 404) {
+      return undefined;
+    }
+    throw err;
+  }
+}
+
 export type PruneResult = {
   destroyed: backend.SecretEnvVar[];
   erred: { message: string }[];
