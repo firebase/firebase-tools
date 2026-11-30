@@ -9,6 +9,7 @@ import * as iam from "../../gcp/iam";
 import * as gce from "../../gcp/computeEngine";
 import * as args from "./args";
 import * as backend from "./backend";
+import { getFunctionLabel } from "./functionsDeployHelper";
 import * as ensure from "./ensure";
 import * as proto from "../../gcp/proto";
 import { trackGA4 } from "../../track";
@@ -43,7 +44,7 @@ export async function checkServiceAccountIam(
       ? proto.formatServiceAccount(endpoint.serviceAccount, endpoint.project, true)
       : await ensure.defaultServiceAccount(endpoint);
     const ids = endpointsBySa.get(sa) ?? new Set<string>();
-    ids.add(endpoint.id);
+    ids.add(getFunctionLabel(endpoint));
     endpointsBySa.set(sa, ids);
   }
 

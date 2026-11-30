@@ -208,11 +208,30 @@ describe("checkIam", () => {
       expect(err).to.be.instanceOf(Error);
       expect(err?.message).to.include("iam.serviceAccounts.actAs");
       expect(err?.message).to.include(`${COMPUTE_SA}`);
-      expect(err?.message).to.include("(used by: a, b)");
+      expect(err?.message).to.include("(used by: a(us-central1), b(us-central1))");
       expect(err?.message).to.not.include(CUSTOM_SA);
       expect(err?.message).to.include(
         `https://console.cloud.google.com/iam-admin/serviceaccounts?project=${projectId}`,
       );
+    });
+
+    it("lists a function deployed to several regions once per region", async () => {
+      allow();
+
+      const err = await checkIam
+        .checkServiceAccountIam(
+          projectId,
+          backend.of(endpoint("api", "gcfv2"), {
+            ...endpoint("api", "gcfv2"),
+            region: "europe-west1",
+          }),
+        )
+        .then(
+          () => undefined,
+          (e: Error) => e,
+        );
+
+      expect(err?.message).to.include("(used by: api(us-central1), api(europe-west1))");
     });
 
     it("does not throw when the permission check itself errors", async () => {
