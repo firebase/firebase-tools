@@ -523,8 +523,8 @@ export async function prepare(
   const wantBackend = backend.merge(...Object.values(wantBackends));
   const haveBackend = backend.merge(...Object.values(haveBackends));
 
-  // Service accounts are final only after discoverSecurityDetails, and the check must
-  // run before API enablement and prompts so a doomed deploy changes nothing.
+  // Service accounts are final only after discoverSecurityDetails; check before Phase 5
+  // API enablement and the prompts.
   await checkServiceAccountIam(
     projectId,
     backend.matchingBackend(wantBackend, (endpoint) =>
