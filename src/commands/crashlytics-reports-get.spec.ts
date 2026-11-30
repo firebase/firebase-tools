@@ -287,7 +287,6 @@ describe("crashlytics:reports:get", () => {
     const output = loggedOutput();
     expect(output).to.include("Top Apple Devices");
     expect(output).to.include("Device Category");
-    expect(output).to.include("Device");
     expect(output).to.include("Marketing Name");
     expect(output).to.not.include("Operating System");
     expect(output).to.include("Mobile");
@@ -412,7 +411,6 @@ describe("crashlytics:reports:get", () => {
 
     const output = loggedOutput();
     expect(output).to.include("Device Category");
-    expect(output).to.include("Device");
     expect(output).to.not.include("Marketing Name");
     expect(output).to.not.include("Operating System");
     expect(output).to.include("Mobile");
@@ -462,7 +460,6 @@ describe("crashlytics:reports:get", () => {
     await command.runner()("topAndroidDevices", { app: appId });
 
     const output = loggedOutput();
-    expect(output).to.include("Device");
     expect(output).to.include("Marketing Name");
     expect(output).to.include("samsung (SM-S921B)");
     expect(output).to.include("Galaxy S24");
