@@ -382,21 +382,60 @@ describe("functions/secret", () => {
       expect(pruned).to.have.length(2);
     });
 
-    it("resolves 'latest' secrets and properly prunes it", async () => {
+    it("keeps the highest enabled version for functions on 'latest' without looking it up", async () => {
+      const secretVersion110: secretManager.SecretVersion = { ...secretVersion11, versionId: "10" };
       listSecretsStub.resolves([secret1, secret2]);
-      listSecretVersionsStub.onFirstCall().resolves([secretVersion11, secretVersion12]);
-      listSecretVersionsStub.onSecondCall().resolves([secretVersion21]);
-      getSecretVersionStub.resolves(secretVersion12);
+      // Listed out of order, and "10" sorts below "2" as a string.
+      listSecretVersionsStub
+        .withArgs("project", secret1.name)
+        .resolves([secretVersion110, secretVersion11, secretVersion12]);
+      listSecretVersionsStub.withArgs("project", secret2.name).resolves([secretVersion21]);
 
       const pruned = await secrets.pruneSecrets({ projectId: "project", projectNumber: "12345" }, [
         {
           ...ENDPOINT,
-          secretEnvironmentVariables: [{ ...toSecretEnvVar(secretVersion12), version: "latest" }],
+          secretEnvironmentVariables: [{ ...toSecretEnvVar(secretVersion11), version: "latest" }],
         },
       ]);
 
-      expect(pruned).to.have.deep.members([secretVersion11, secretVersion21].map(toSecretEnvVar));
-      expect(pruned).to.have.length(2);
+      expect(pruned).to.have.deep.members(
+        [secretVersion11, secretVersion12, secretVersion21].map(toSecretEnvVar),
+      );
+      expect(pruned).to.have.length(3);
+      expect(getSecretVersionStub).to.not.have.been.called;
+    });
+
+    it("ignores secrets in use that are not managed, deleted, or in another project", async () => {
+      listSecretsStub.resolves([secret1]);
+      listSecretVersionsStub.withArgs("project", secret1.name).resolves([secretVersion11]);
+
+      const pruned = await secrets.pruneSecrets({ projectId: "project", projectNumber: "12345" }, [
+        {
+          ...ENDPOINT,
+          secretEnvironmentVariables: [
+            { projectId: "project", key: "A", secret: "DELETED", version: "latest" },
+            { projectId: "project", key: "B", secret: unmanagedSecret.name, version: "" },
+            { projectId: "other", key: "C", secret: secret1.name, version: "1" },
+          ],
+        },
+      ]);
+
+      expect(pruned).to.deep.equal([toSecretEnvVar(secretVersion11)]);
+      expect(getSecretVersionStub).to.not.have.been.called;
+    });
+
+    it("still throws on an empty version of a managed secret", async () => {
+      listSecretsStub.resolves([secret1]);
+      listSecretVersionsStub.withArgs("project", secret1.name).resolves([secretVersion11]);
+
+      await expect(
+        secrets.pruneSecrets({ projectId: "project", projectNumber: "12345" }, [
+          {
+            ...ENDPOINT,
+            secretEnvironmentVariables: [{ ...toSecretEnvVar(secretVersion11), version: "" }],
+          },
+        ]),
+      ).to.be.rejectedWith(/unexpectedly empty/);
     });
   });
 

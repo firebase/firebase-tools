@@ -239,47 +239,42 @@ export async function pruneSecrets(
 
   // A server-side label filter matches one value; isFunctionsManaged accepts both managed values.
   const haveSecrets = (await listSecrets(projectId)).filter(isFunctionsManaged);
+  const enabledVersions = new Map<string, string[]>();
   for (const secret of haveSecrets) {
     // Disabled versions are a user's recoverable safety net; only functions:secrets:destroy removes them.
     const versions = await listSecretVersions(projectId, secret.name, `state: ENABLED`);
+    enabledVersions.set(
+      secret.name,
+      versions.map((v) => v.versionId),
+    );
     for (const version of versions) {
       prunedSecrets.add(pruneKey(secret.name, version.versionId));
     }
   }
 
-  // Prune all project-scoped secrets in use.
-  const secrets: SecretForPruning[] = [];
-  for (const secret of of(endpoints)) {
-    if (!secret.version) {
-      // All bets are off if secret version isn't available in the endpoint definition.
-      // This should never happen for GCFv1 instances.
-      throw new FirebaseError(`Secret ${secret.secret} version is unexpectedly empty.`);
+  for (const sev of of(endpoints)) {
+    if (sev.projectId !== projectId && sev.projectId !== projectNumber) {
+      continue;
     }
-    if (secret.projectId === projectId || secret.projectId === projectNumber) {
-      // We already know that secret.version isn't empty, but TS can't figure it out for some reason.
-      if (secret.version) {
-        secrets.push({
-          ...secret,
-          version: secret.version,
-        });
-      }
+    const name = sev.secret.includes("/") ? parseSecretResourceName(sev.secret).name : sev.secret;
+    // Only managed secrets have prunable versions. Skipping the rest also skips secrets
+    // that were deleted or that the caller cannot read.
+    const candidates = enabledVersions.get(name);
+    if (!candidates) {
+      continue;
     }
-  }
-
-  for (const sev of secrets) {
-    let name = sev.secret;
-    if (name.includes("/")) {
-      const secret = parseSecretResourceName(name);
-      name = secret.name;
+    if (!sev.version) {
+      throw new FirebaseError(`Secret ${sev.secret} version is unexpectedly empty.`);
     }
-
     let version = sev.version;
     if (version === "latest") {
-      // We need to figure out what "latest" resolves to.
-      const resolved = await getSecretVersion(projectId, name, version);
-      version = resolved.versionId;
+      // Version ids increase in creation order, so "latest" is the highest id. If "latest" is
+      // disabled, this keeps the highest enabled version too, which errs toward keeping.
+      if (!candidates.length) {
+        continue;
+      }
+      version = String(Math.max(...candidates.map(Number)));
     }
-
     prunedSecrets.delete(pruneKey(name, version));
   }
 
