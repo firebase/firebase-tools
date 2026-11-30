@@ -4,7 +4,7 @@ import * as sinon from "sinon";
 import * as runv2 from "./runv2";
 import * as backend from "../deploy/functions/backend";
 import { latest } from "../deploy/functions/runtimes/supported";
-import { CODEBASE_LABEL } from "../functions/constants";
+import { CODEBASE_LABEL, HASH_LABEL } from "../functions/constants";
 import { Client } from "../apiv2";
 import { FirebaseError } from "../error";
 import * as poller from "../operation-poller";
@@ -201,9 +201,60 @@ describe("runv2", () => {
       expect(result.labels?.["deployment-tool"]).to.be.undefined;
       expect(result.labels?.[runv2.CLIENT_NAME_LABEL]).to.equal("firebase-functions");
     });
+
+    it("should store the endpoint hash as a label", () => {
+      const endpoint: backend.Endpoint = {
+        ...BASE_ENDPOINT_RUN,
+        httpsTrigger: {},
+        hash: "abc123",
+      };
+      const result = runv2.serviceFromEndpoint(endpoint, IMAGE_URI);
+      expect(result.labels?.[HASH_LABEL]).to.equal("abc123");
+    });
   });
 
   describe("endpointFromService", () => {
+    const SERVING_LATEST: Partial<runv2.Service> = {
+      terminalCondition: { type: "Ready", state: "CONDITION_SUCCEEDED" },
+      latestReadyRevision: "rev-2",
+      latestCreatedRevision: "rev-2",
+      traffic: [{ type: "TRAFFIC_TARGET_ALLOCATION_TYPE_LATEST", percent: 100 }],
+    };
+
+    it("should read the hash label and the service state", () => {
+      const service: Omit<runv2.Service, runv2.ServiceOutputFields> = {
+        ...BASE_RUN_SERVICE,
+        labels: { ...BASE_RUN_SERVICE.labels, [HASH_LABEL]: "abc123" },
+        ...SERVING_LATEST,
+      };
+      const result = runv2.endpointFromService(service);
+      expect(result.hash).to.equal("abc123");
+      expect(result.state).to.equal("ACTIVE");
+    });
+
+    it("should map the service conditions to an endpoint state", () => {
+      const cases: Array<[Partial<runv2.Service>, backend.EndpointState | undefined]> = [
+        [SERVING_LATEST, "ACTIVE"],
+        [{ ...SERVING_LATEST, latestReadyRevision: "rev-1" }, undefined],
+        [
+          {
+            ...SERVING_LATEST,
+            traffic: [{ type: "TRAFFIC_TARGET_ALLOCATION_TYPE_REVISION", revision: "rev-1" }],
+          },
+          undefined,
+        ],
+        [{ ...SERVING_LATEST, traffic: [] }, undefined],
+        [{ terminalCondition: { state: "CONDITION_FAILED" } }, "FAILED"],
+        [{ terminalCondition: { state: "CONDITION_RECONCILING" } }, "DEPLOYING"],
+        [{ reconciling: true, terminalCondition: { state: "CONDITION_SUCCEEDED" } }, "DEPLOYING"],
+        [{}, undefined],
+      ];
+      for (const [fields, state] of cases) {
+        const result = runv2.endpointFromService({ ...BASE_RUN_SERVICE, ...fields });
+        expect(result.state).to.equal(state);
+      }
+    });
+
     it("should copy a minimal service", () => {
       const service: Omit<runv2.Service, runv2.ServiceOutputFields> = {
         ...BASE_RUN_SERVICE,

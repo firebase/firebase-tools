@@ -122,5 +122,29 @@ describe("prepareFunctionsUpload", () => {
 
       getSourceHashStub.restore();
     });
+
+    it("should hash file paths and modes when asked to", async () => {
+      const archive = { file: sinon.stub() } as unknown as archiver.Archiver;
+      const getSourceHashStub = sinon.stub(hashModule, "getSourceHash").resolves("hash");
+      const original = [{ name: path.join("src", "a.txt"), mode: 0o644 }];
+      const renamed = [{ name: path.join("src", "b.txt"), mode: 0o644 }];
+      const chmoded = [{ name: path.join("src", "a.txt"), mode: 0o755 }];
+
+      const hashes = await Promise.all(
+        [original, renamed, chmoded].map((files) =>
+          prepareFunctionsUpload.addFilesToArchive(archive, files, "src", [], true),
+        ),
+      );
+      const contentOnly = await prepareFunctionsUpload.addFilesToArchive(
+        archive,
+        renamed,
+        "src",
+        [],
+      );
+
+      expect(new Set(hashes.flat()).size).to.equal(3);
+      expect(contentOnly).to.deep.equal(["hash"]);
+      getSourceHashStub.restore();
+    });
   });
 });

@@ -417,6 +417,14 @@ export class Fabricator {
     }
 
     for (const update of changes.endpointsToUpdate) {
+      if (update.serviceUnchanged) {
+        ops.push(
+          this.wrapOperation("skip", update.endpoint, () =>
+            this.updateEndpoint(update, scraperV1, scraperV2),
+          ),
+        );
+        continue;
+      }
       ops.push(
         this.wrapOperation("update", update.endpoint, () => {
           this.logOpStart("updating", update.endpoint);
@@ -502,6 +510,33 @@ export class Fabricator {
     }
 
     await this.setTrigger(update.endpoint);
+  }
+
+  private async updateRunService(endpoint: backend.Endpoint): Promise<void> {
+    const storageSource = this.sources[endpoint.codebase!]?.storage;
+    if (!storageSource) {
+      logger.debug("Precondition failed. Cannot update a Cloud Run function without storage");
+      throw new Error("Precondition failed");
+    }
+
+    const service = runV2.serviceFromEndpoint(endpoint, "scratch");
+    const container = service.template.containers![0];
+
+    container.sourceCode = {
+      cloudStorageSource: {
+        bucket: storageSource.bucket,
+        object: storageSource.object,
+        generation: storageSource.generation ? String(storageSource.generation) : undefined,
+      },
+    };
+
+    await this.runFunctionExecutor
+      .run(async () => {
+        const op = await runV2.updateService(service);
+        endpoint.uri = op.uri;
+        endpoint.runServiceId = endpoint.id;
+      })
+      .catch(rethrowAs(endpoint, "update"));
   }
 
   async deleteEndpoint(endpoint: backend.Endpoint): Promise<void> {
@@ -1012,30 +1047,11 @@ export class Fabricator {
 
   async updateRunFunction(update: planner.EndpointUpdate): Promise<void> {
     const endpoint = update.endpoint;
-    const storageSource = this.sources[endpoint.codebase!]?.storage;
-    if (!storageSource) {
-      logger.debug("Precondition failed. Cannot update a Cloud Run function without storage");
-      throw new Error("Precondition failed");
+    if (update.serviceUnchanged) {
+      endpoint.runServiceId = endpoint.runServiceId ?? endpoint.id;
+    } else {
+      await this.updateRunService(endpoint);
     }
-
-    const service = runV2.serviceFromEndpoint(endpoint, "scratch");
-    const container = service.template.containers![0];
-
-    container.sourceCode = {
-      cloudStorageSource: {
-        bucket: storageSource.bucket,
-        object: storageSource.object,
-        generation: storageSource.generation ? String(storageSource.generation) : undefined,
-      },
-    };
-
-    await this.runFunctionExecutor
-      .run(async () => {
-        const op = await runV2.updateService(service);
-        endpoint.uri = op.uri;
-        endpoint.runServiceId = endpoint.id;
-      })
-      .catch(rethrowAs(endpoint, "update"));
 
     const serviceName = `projects/${endpoint.project}/locations/${endpoint.region}/services/${endpoint.runServiceId}`;
     // We check for null vs undefined to respect settings people make on the Google Console.

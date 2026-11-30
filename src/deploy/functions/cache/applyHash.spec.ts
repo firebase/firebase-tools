@@ -107,5 +107,52 @@ describe("applyHash", () => {
       expect(getEnvironmentVariablesHash).to.have.been.calledWith(backend1);
       expect(getEnvironmentVariablesHash).to.have.been.calledWith(backend2);
     });
+
+    it("should hash Cloud Run endpoints with the packaged source hash", () => {
+      const context = {
+        projectId: "projectId",
+        sources: {
+          dart: { functionsSourceV2Hash: "dart_source" },
+        },
+      };
+      const endpoint: backend.Endpoint = {
+        ...EMPTY_ENDPOINT,
+        platform: "run",
+        codebase: "dart",
+      };
+      const getEndpointHash = sinon.stub(hash, "getEndpointHash");
+      getEndpointHash.callsFake((source?: string) => `source=${String(source)}`);
+
+      applyBackendHashToBackends({ dart: backend.of(endpoint) }, context);
+
+      expect(endpoint.hash).to.equal("source=dart_source");
+    });
+
+    it("should add the endpoint spec hash for Cloud Run endpoints only", () => {
+      const run: backend.Endpoint = {
+        ...EMPTY_ENDPOINT,
+        id: "run",
+        platform: "run",
+        codebase: "c",
+      };
+      const v2: backend.Endpoint = {
+        ...EMPTY_ENDPOINT,
+        id: "v2",
+        platform: "gcfv2",
+        codebase: "c",
+      };
+      const getEndpointSpecHash = sinon.stub(hash, "getEndpointSpecHash").returns("spec");
+      const getEndpointHash = sinon.stub(hash, "getEndpointHash");
+      getEndpointHash.callsFake((...parts: Array<string | undefined>) => parts.join("&"));
+
+      applyBackendHashToBackends(
+        { c: backend.of(run, v2) },
+        { projectId: "p", sources: { c: { functionsSourceV2Hash: "src" } } },
+      );
+
+      expect(getEndpointSpecHash).to.have.been.calledOnceWith(run);
+      expect(run.hash?.endsWith("&spec")).to.be.true;
+      expect(v2.hash?.endsWith("&")).to.be.true;
+    });
   });
 });

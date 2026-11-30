@@ -46,8 +46,9 @@ export function getEndpointHash(
   sourceHash?: string,
   envHash?: string,
   secretsHash?: string,
+  specHash?: string,
 ): string {
-  const combined = [sourceHash, envHash, secretsHash].filter((hash) => !!hash).join("");
+  const combined = [sourceHash, envHash, secretsHash, specHash].filter((hash) => !!hash).join("");
   return createHash(combined);
 }
 
@@ -56,4 +57,39 @@ function createHash(data: BinaryLike, algorithm = "sha1") {
   const hash = crypto.createHash(algorithm);
   hash.update(data);
   return hash.digest("hex");
+}
+
+// Fields that describe the deployed state or this CLI run, not what gets deployed.
+const VOLATILE_ENDPOINT_FIELDS = new Set([
+  "hash",
+  "targetedByOnly",
+  "state",
+  "uri",
+  "runServiceId",
+]);
+
+/**
+ * Hashes the resolved endpoint configuration together with the CLI version, so that a
+ * config change or a CLI upgrade that changes the deployed resources is never skipped.
+ * @param endpoint Endpoint after all deploy-time resolution
+ * @param cliVersion Version of the CLI building the deployment
+ */
+export function getEndpointSpecHash(endpoint: Endpoint, cliVersion: string): string {
+  const spec = Object.fromEntries(
+    Object.entries(endpoint).filter(([key]) => !VOLATILE_ENDPOINT_FIELDS.has(key)),
+  );
+  return createHash(stableStringify({ cliVersion, spec }));
+}
+
+function stableStringify(value: unknown): string {
+  if (Array.isArray(value)) {
+    return `[${value.map(stableStringify).join(",")}]`;
+  }
+  if (value && typeof value === "object") {
+    const entries = Object.entries(value as Record<string, unknown>)
+      .filter(([, v]) => v !== undefined)
+      .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+    return `{${entries.map(([k, v]) => `${JSON.stringify(k)}:${stableStringify(v)}`).join(",")}}`;
+  }
+  return JSON.stringify(value) ?? "null";
 }

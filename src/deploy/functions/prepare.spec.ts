@@ -1009,6 +1009,15 @@ describe("prepare", () => {
   });
 
   describe("inferDetailsFromExisting", () => {
+    it("copies the URI of an existing Cloud Run function", () => {
+      const oldE: backend.Endpoint = { ...ENDPOINT, platform: "run", uri: "https://run.app" };
+      const newE: backend.Endpoint = { ...ENDPOINT, platform: "run" };
+
+      prepare.inferDetailsFromExisting(backend.of(newE), backend.of(oldE), /* usedDotenv= */ false);
+
+      expect(newE.uri).to.equal("https://run.app");
+    });
+
     it("merges env vars if .env is not used", () => {
       const oldE = {
         ...ENDPOINT,

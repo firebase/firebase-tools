@@ -186,6 +186,51 @@ describe("planner", () => {
   });
 
   describe("toSkipPredicate", () => {
+    function runFn(id: string, hash: string, extra: Partial<backend.Endpoint> = {}) {
+      return { ...func(id, "region"), platform: "run", hash, ...extra } as backend.Endpoint;
+    }
+
+    it("should keep the revision of unchanged Cloud Run functions but still update them", () => {
+      const result = planner.calculateChangesets(
+        { run: runFn("run", "same") },
+        { run: runFn("run", "same") },
+        (e) => e.region,
+      );
+
+      expect(result.region.endpointsToSkip).to.have.lengthOf(0);
+      expect(result.region.endpointsToUpdate).to.have.lengthOf(1);
+      expect(result.region.endpointsToUpdate[0].serviceUnchanged).to.be.true;
+    });
+
+    it("should fully update an unchanged Cloud Run function that is not ACTIVE", () => {
+      const result = planner.calculateChangesets(
+        { run: runFn("run", "same") },
+        { run: runFn("run", "same", { state: "FAILED" }) },
+        (e) => e.region,
+      );
+
+      expect(result.region.endpointsToUpdate[0].serviceUnchanged).to.be.undefined;
+    });
+
+    it("should fully update an unchanged Cloud Run function targeted by --only", () => {
+      const result = planner.calculateChangesets(
+        { run: runFn("run", "same", { targetedByOnly: true }) },
+        { run: runFn("run", "same") },
+        (e) => e.region,
+      );
+
+      expect(result.region.endpointsToUpdate[0].serviceUnchanged).to.be.undefined;
+    });
+
+    it("should fully update Cloud Run functions whose hash changed", () => {
+      const wantFn: backend.Endpoint = { ...func("run", "region"), platform: "run", hash: "new" };
+      const haveFn: backend.Endpoint = { ...func("run", "region"), platform: "run", hash: "old" };
+
+      const result = planner.calculateChangesets({ run: wantFn }, { run: haveFn }, (e) => e.region);
+
+      expect(result.region.endpointsToUpdate[0].serviceUnchanged).to.be.undefined;
+    });
+
     it("should skip functions with matching hashes", () => {
       const wantFn = func("skip", "region");
       const haveFn = func("skip", "region");
