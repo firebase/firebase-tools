@@ -5,7 +5,7 @@ import * as sinon from "sinon";
 import { command, REPORTS_REQUIRING_ISSUE_ID } from "./crashlytics-reports-get";
 import * as commandUtils from "../crashlytics/commandUtils";
 import * as reports from "../crashlytics/reports";
-import { ErrorType, IntervalMetrics, Report } from "../crashlytics/types";
+import { ErrorType, IntervalMetrics, Report, ReportGroup } from "../crashlytics/types";
 import { FirebaseError } from "../error";
 import { logger } from "../logger";
 
@@ -300,7 +300,62 @@ describe("crashlytics:reports:get", () => {
     expect(output).to.include("iPad (9th generation)");
     expect(output).to.include("40");
     expect(output).to.include("28");
+    expect(output).to.not.include("per category");
     expect(result).to.deep.equal(appleDevicesReport);
+  });
+
+  describe("topAppleDevices with more devices than --limit", () => {
+    function appleDevices(count: number): ReportGroup[] {
+      return Array.from({ length: count }, (_, i) => ({
+        device: { displayName: `Apple (iPhone${i + 1},1)` },
+        metrics: metrics({ eventsCount: count - i, impactedUsersCount: 1 }),
+        subgroups: [],
+      }));
+    }
+
+    function categoryReport(mobileCount: number): Report {
+      return {
+        displayName: "Top Apple Devices",
+        groups: [
+          {
+            operatingSystem: { deviceType: "CATEGORY_MOBILE" },
+            metrics: metrics({ eventsCount: 500, impactedUsersCount: 90 }),
+            subgroups: appleDevices(mobileCount),
+          },
+          {
+            operatingSystem: { deviceType: "CATEGORY_TABLET" },
+            metrics: metrics({ eventsCount: 6, impactedUsersCount: 3 }),
+            subgroups: appleDevices(3),
+          },
+        ],
+      };
+    }
+
+    it("should cap devices per category and name the truncated categories", async () => {
+      const report = categoryReport(12);
+      getReportStub.resolves(report);
+
+      const result = await command.runner()("topAppleDevices", { app: iosAppId, limit: "5" });
+
+      const output = loggedOutput();
+      expect(output).to.include("Apple (iPhone5,1)");
+      expect(output).to.not.include("Apple (iPhone6,1)");
+      expect(output).to.include(
+        "Showing the top 5 devices per category (Mobile: 5 of 12). Use '--limit <number>' to show more (up to 100).",
+      );
+      // --json and --output still receive every device.
+      expect(result).to.deep.equal(report);
+    });
+
+    it("should mark the total as a lower bound when the API's subgroup cap is reached", async () => {
+      getReportStub.resolves(categoryReport(100));
+
+      await command.runner()("topAppleDevices", { app: iosAppId });
+
+      expect(loggedOutput()).to.include(
+        "Showing the top 10 devices per category (Mobile: 10 of 100+).",
+      );
+    });
   });
 
   it("should render device category rows without Operating System header when subgroups are empty", async () => {

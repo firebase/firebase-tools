@@ -18,6 +18,8 @@ import { requireAuth } from "../requireAuth";
 const DEFAULT_LIMIT = 10;
 const MAX_LIMIT = 100;
 const MAX_CELL_LENGTH = 60;
+// The API returns at most this many subgroups per group, so a list this long may be incomplete.
+const MAX_SUBGROUPS_PER_GROUP = 100;
 
 /** Reports that are always scoped to a single issue and require `--issue-id`. */
 export const REPORTS_REQUIRING_ISSUE_ID: readonly string[] = [
@@ -34,6 +36,8 @@ interface Dimension {
   headers: string[];
   cells: (group: ReportGroup) => string[];
   hasSampleEvents?: boolean;
+  /** Lowercase noun for the truncation hint, e.g. "devices" per "category". */
+  noun?: string;
 }
 
 interface MetricColumn {
@@ -130,6 +134,7 @@ function dimensionFor(sampleGroups: readonly ReportGroup[]): Dimension {
       return {
         headers: ["Device Category"],
         cells: (g) => [formatDeviceCategory(g.operatingSystem?.deviceType)],
+        noun: "category",
       };
     }
     return {
@@ -151,11 +156,13 @@ function dimensionFor(sampleGroups: readonly ReportGroup[]): Dimension {
           g.device?.displayName || g.device?.model || "-",
           truncate(g.device?.marketingName) || "-",
         ],
+        noun: "devices",
       };
     }
     return {
       headers: ["Device"],
       cells: (g) => [g.device?.displayName || g.device?.model || ""],
+      noun: "devices",
     };
   }
   if (group?.browser) {
@@ -187,8 +194,10 @@ function logReport(report: Report, appId: string, limit: number): void {
   const parentDimension = dimensionFor(groups);
   const allSubgroups = groups.flatMap((g) => g.subgroups || []);
   const subgroupDimension = allSubgroups.length > 0 ? dimensionFor(allSubgroups) : undefined;
+  // The API's page size only bounds top-level groups, so cap each group's subgroups here.
+  const shownSubgroups = groups.map((g) => (g.subgroups || []).slice(0, limit));
   const renderedMetricGroups = subgroupDimension
-    ? groups.flatMap((g) => (g.subgroups?.length ? g.subgroups : [g]))
+    ? groups.flatMap((g, i) => (shownSubgroups[i].length ? shownSubgroups[i] : [g]))
     : groups;
   const metricColumns = METRIC_COLUMNS.filter(
     (col) =>
@@ -206,8 +215,9 @@ function logReport(report: Report, appId: string, limit: number): void {
     ],
     style: { head: ["green"] },
   });
-  for (const group of groups) {
-    const subgroups = group.subgroups || [];
+  const truncatedGroups: string[] = [];
+  for (const [i, group] of groups.entries()) {
+    const subgroups = shownSubgroups[i];
     if (subgroupDimension && subgroups.length > 0) {
       const parentCells = parentDimension.cells(group);
       for (const subgroup of subgroups) {
@@ -216,6 +226,11 @@ function logReport(report: Report, appId: string, limit: number): void {
           ...subgroupDimension.cells(subgroup),
           ...metricColumns.map((c) => formatMetric(c, subgroup.metrics?.[0])),
         ]);
+      }
+      const total = group.subgroups.length;
+      if (total > subgroups.length) {
+        const totalLabel = total >= MAX_SUBGROUPS_PER_GROUP ? `${total}+` : `${total}`;
+        truncatedGroups.push(`${parentCells[0]}: ${subgroups.length} of ${totalLabel}`);
       }
       continue;
     }
@@ -236,6 +251,12 @@ function logReport(report: Report, appId: string, limit: number): void {
   if (totalSize > groups.length && limit < MAX_LIMIT) {
     logger.info(
       `Showing ${groups.length} of ${totalSize} groups. Use '--limit <number>' to show more (up to ${MAX_LIMIT}).`,
+    );
+  }
+  if (truncatedGroups.length > 0) {
+    const what = `${subgroupDimension?.noun || "rows"} per ${parentDimension.noun || "group"}`;
+    logger.info(
+      `Showing the top ${limit} ${what} (${truncatedGroups.join(", ")}). Use '--limit <number>' to show more (up to ${MAX_LIMIT}).`,
     );
   }
   if (parentDimension.hasSampleEvents || subgroupDimension?.hasSampleEvents) {
