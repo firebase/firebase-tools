@@ -24,17 +24,16 @@ export const RUN_DEPLOY_CONCURRENCY_ENV = "FIREBASE_FUNCTIONS_RUN_DEPLOY_CONCURR
 export const DEFAULT_RUN_DEPLOY_CONCURRENCY = 20;
 
 /**
- * Number of Cloud Run functions deployed in parallel. Each deploy is one Cloud Run write
- * request and a rollout takes ~10s, so 20 stays under the default quota of 180 writes per
- * minute per region. 429s are retried with backoff by the executor.
+ * Number of Cloud Run functions deployed in parallel. Quota errors (HTTP 429 and
+ * RESOURCE_EXHAUSTED operations on update and delete) are retried with backoff.
  */
 export function runDeployConcurrency(): number {
   const raw = process.env[RUN_DEPLOY_CONCURRENCY_ENV];
   if (raw === undefined || raw.trim() === "") {
     return DEFAULT_RUN_DEPLOY_CONCURRENCY;
   }
-  const value = Number(raw);
-  if (!Number.isInteger(value) || value < 1) {
+  const value = Number(raw.trim());
+  if (!/^[1-9][0-9]*$/.test(raw.trim()) || !Number.isSafeInteger(value)) {
     throw new FirebaseError(
       `${RUN_DEPLOY_CONCURRENCY_ENV} must be a positive integer, got "${raw}".`,
     );
@@ -48,6 +47,8 @@ export async function release(
   options: Options,
   payload: args.Payload,
 ): Promise<void> {
+  const runConcurrency = runDeployConcurrency();
+
   // Release extensions if any
   if (context.extensions && payload.extensions) {
     await extRelease(context.extensions, options, payload.extensions);
@@ -116,7 +117,7 @@ export async function release(
 
   const runThrottlerOptions = {
     ...throttlerOptions,
-    concurrency: runDeployConcurrency(),
+    concurrency: runConcurrency,
   };
 
   const projectNumber = options.projectNumber || (await getProjectNumber(context.projectId));

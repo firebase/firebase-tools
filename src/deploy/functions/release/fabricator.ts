@@ -61,7 +61,7 @@ const eventarcPollerOptions: Omit<poller.OperationPollerOptions, "operationResou
   maxBackoff: 10_000,
 };
 
-// Cloud Run rollouts slow down under parallel deploys; the poller's 30s default fails healthy deploys.
+// Cloud Run operations slow down under parallel deploys; the poller's 30s default fails healthy ones.
 const RUN_POLL_TIMEOUT_MS = 25 * 60 * 1_000;
 
 const CLOUD_RUN_RESOURCE_EXHAUSTED_CODE = 8;
@@ -1034,11 +1034,14 @@ export class Fabricator {
     };
 
     await this.runFunctionExecutor
-      .run(async () => {
-        const op = await runV2.updateService(service, { pollTimeoutMs: RUN_POLL_TIMEOUT_MS });
-        endpoint.uri = op.uri;
-        endpoint.runServiceId = endpoint.id;
-      })
+      .run(
+        async () => {
+          const op = await runV2.updateService(service, { pollTimeoutMs: RUN_POLL_TIMEOUT_MS });
+          endpoint.uri = op.uri;
+          endpoint.runServiceId = endpoint.id;
+        },
+        { retryPredicates: [isTransientError, isCloudRunResourceExhausted] },
+      )
       .catch(rethrowAs(endpoint, "update"));
 
     const serviceName = `projects/${endpoint.project}/locations/${endpoint.region}/services/${endpoint.runServiceId}`;
@@ -1059,16 +1062,21 @@ export class Fabricator {
 
   async deleteRunFunction(endpoint: backend.Endpoint): Promise<void> {
     await this.runFunctionExecutor
-      .run(async () => {
-        try {
-          await runV2.deleteService(endpoint.project, endpoint.region, endpoint.id);
-        } catch (err: any) {
-          if (err.status === 404) {
-            return;
+      .run(
+        async () => {
+          try {
+            await runV2.deleteService(endpoint.project, endpoint.region, endpoint.id, {
+              pollTimeoutMs: RUN_POLL_TIMEOUT_MS,
+            });
+          } catch (err: any) {
+            if (err.status === 404) {
+              return;
+            }
+            throw err;
           }
-          throw err;
-        }
-      })
+        },
+        { retryPredicates: [isTransientError, isCloudRunResourceExhausted] },
+      )
       .catch(rethrowAs(endpoint, "delete"));
   }
 

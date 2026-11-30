@@ -280,8 +280,17 @@ describe("release/index", () => {
   });
 
   describe("runDeployConcurrency", () => {
-    afterEach(() => {
+    let saved: string | undefined;
+    beforeEach(() => {
+      saved = process.env[RUN_DEPLOY_CONCURRENCY_ENV];
       delete process.env[RUN_DEPLOY_CONCURRENCY_ENV];
+    });
+    afterEach(() => {
+      if (saved === undefined) {
+        delete process.env[RUN_DEPLOY_CONCURRENCY_ENV];
+      } else {
+        process.env[RUN_DEPLOY_CONCURRENCY_ENV] = saved;
+      }
     });
 
     it("defaults to 20", () => {
@@ -289,11 +298,11 @@ describe("release/index", () => {
     });
 
     it("reads the environment variable", () => {
-      process.env[RUN_DEPLOY_CONCURRENCY_ENV] = "40";
+      process.env[RUN_DEPLOY_CONCURRENCY_ENV] = " 40 ";
       expect(runDeployConcurrency()).to.equal(40);
     });
 
-    for (const value of ["0", "-1", "2.5", "abc"]) {
+    for (const value of ["0", "-1", "2.5", "abc", "1e2", "0x10", "+5", "5.0", "1e21"]) {
       it(`rejects ${value}`, () => {
         process.env[RUN_DEPLOY_CONCURRENCY_ENV] = value;
         expect(() => runDeployConcurrency()).to.throw(FirebaseError);

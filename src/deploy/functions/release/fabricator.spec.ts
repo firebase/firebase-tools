@@ -2393,6 +2393,17 @@ describe("Fabricator", () => {
   });
 
   describe("deleteRunFunction", () => {
+    it("waits up to 25 minutes for the Cloud Run deletion", async () => {
+      runv2.deleteService.resolves();
+      const ep = endpoint({ httpsTrigger: {} }, { platform: "run" });
+
+      await fab.deleteRunFunction(ep);
+
+      expect(runv2.deleteService).to.have.been.calledWith(ep.project, ep.region, ep.id, {
+        pollTimeoutMs: 25 * 60 * 1_000,
+      });
+    });
+
     it("deletes the Cloud Run service", async () => {
       runv2.deleteService.resolves();
       const ep = endpoint({ httpsTrigger: {} }, { platform: "run" });
