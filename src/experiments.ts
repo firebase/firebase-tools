@@ -269,7 +269,7 @@ export const ALL_EXPERIMENTS = experiments({
     default: false,
     public: false,
   },
-  fdcpostgrest: {
+  fdcsqlconnect: {
     shortDescription: "Enable SQL Connect PostgREST and SQL migrations emulator support.",
     default: false,
     public: false,
