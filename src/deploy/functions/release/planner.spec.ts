@@ -751,7 +751,7 @@ describe("planner", () => {
         expect(plan.rolesToAdd).to.deep.equal(["roles/datastore.user"]);
       });
 
-      it("does not grant them again to an existing managed service account", async () => {
+      it("does not grant them to an existing managed service account when the declared roles are unchanged", async () => {
         const wantBackend = backend.of(genkitFn());
         wantBackend.requiredRoles = ["roles/datastore.user"];
 
@@ -789,6 +789,28 @@ describe("planner", () => {
         });
 
         expect(plan.rolesToAdd).to.deep.equal(["roles/bigquery.dataViewer"]);
+        expect(plan.rolesToRemove).to.deep.equal(["roles/datastore.user"]);
+      });
+
+      it("grants missing ones to an existing managed service account when the declared roles change", async () => {
+        const wantBackend = backend.of(genkitFn());
+        wantBackend.requiredRoles = ["roles/bigquery.dataViewer"];
+
+        const plan = await planner.createDeploymentPlan({
+          wantBackend,
+          haveBackend: backend.of(genkitFn()),
+          codebase,
+          projectId: "my-project",
+          haveRoles: ["roles/datastore.user", "roles/logging.logWriter"],
+          existingManagedSA: managedSA,
+          managedSA,
+        });
+
+        expect(plan.rolesToAdd).to.have.members([
+          "roles/bigquery.dataViewer",
+          "roles/monitoring.metricWriter",
+          "roles/cloudtrace.agent",
+        ]);
         expect(plan.rolesToRemove).to.deep.equal(["roles/datastore.user"]);
       });
 

@@ -192,8 +192,8 @@ export async function createDeploymentPlan(args: PlanArgs): Promise<CodebasePlan
 
   if (requiredRoles && hasWantEndpoints) {
     // Genkit Monitoring roles are implied by Genkit functions rather than declared, so they stay
-    // out of the etag. They are granted here only when the account is created; once it exists,
-    // ensureGenkitMonitoringRoles grants them in prepare.
+    // out of the etag. They are only added when roles are already changing: when the etag matches,
+    // haveRoles is the declared list rather than the account's real roles.
     const genkitRoles = backend.someEndpoint(wantBackend, isGenkitEndpoint)
       ? GENKIT_MONITORING_ROLES
       : [];
@@ -201,7 +201,10 @@ export async function createDeploymentPlan(args: PlanArgs): Promise<CodebasePlan
     rolesToRemove = roles.filter((r) => !requiredRoles.includes(r) && !genkitRoles.includes(r));
     if (!existingManagedSA && managedSA) {
       serviceAccountToCreate = managedSA;
-      rolesToAdd = [...new Set([...rolesToAdd, ...genkitRoles])];
+    }
+    if (serviceAccountToCreate || rolesToAdd.length || rolesToRemove.length) {
+      const missingGenkitRoles = genkitRoles.filter((r) => !roles.includes(r));
+      rolesToAdd = [...new Set([...rolesToAdd, ...missingGenkitRoles])];
     }
   } else if (existingManagedSA && (!isPartiallyFiltered || deleteAll)) {
     serviceAccountToDelete = existingManagedSA;
