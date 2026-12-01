@@ -1,3 +1,4 @@
+- Fixed OAuth token requests ignoring `HTTPS_PROXY` since v15.22.3, which made commands hang behind a proxy. (#11595)
 - Fixed the first deploy of a codebase using `requiresRole` failing when it contains a Genkit function. The Genkit Monitoring roles are now granted after the managed service account is created, and kept on later deploys. (#11123)
 - Fixed regression where Next.js config bundling failed with '"external" must be an array of strings' due to nested dependency arrays. (#11574)
 - Updated `hono` to 4.13.16 and `@hono/node-server` to 2.1.6 to resolve moderate severity security advisories.
