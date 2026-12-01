@@ -102,7 +102,7 @@ function dimensionFor(sampleGroups: readonly ReportGroup[]): Dimension {
   const group = sampleGroups[0];
   if (group?.issue) {
     // Web issues have no error type, so omit the column when no group has one.
-    const showErrorType = groups.some((g) => !!g.issue?.errorType);
+    const showErrorType = sampleGroups.some((g) => !!g.issue?.errorType);
     return {
       headers: ["Issue ID", "Title", ...(showErrorType ? ["Error Type"] : []), "Sample Event"],
       cells: (g) => [
