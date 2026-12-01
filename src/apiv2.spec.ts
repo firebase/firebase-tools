@@ -711,6 +711,8 @@ describe("apiv2", () => {
       ["https://firebase.googleapis.com/", ".googleapis.com", true],
       ["https://firebase.googleapis.com/", "*.googleapis.com", true],
       ["https://firebase.googleapis.com/", "googleapis.com", false],
+      ["https://googleapis.com/", ".googleapis.com", false],
+      ["https://googleapis.com/", "*.googleapis.com", false],
       ["https://notgoogleapis.com/", ".googleapis.com", false],
       ["http://127.0.0.1:8080/", "127.0.0.1:8080", true],
       ["http://127.0.0.1:9000/", "127.0.0.1:8080", false],
@@ -720,6 +722,12 @@ describe("apiv2", () => {
       ["http://[::1]:8080/", "[::1]", true],
       ["http://[::1]:8080/", "[::1]:8080", true],
       ["http://[::1]:8080/", "[::1]:9000", false],
+      ["http://127.0.0.1:8080/", "127.0.0.1:abc", false],
+      ["http://127.0.0.1:8080/", "127.0.0.1:", false],
+      ["http://127.0.0.1:8080/", "127.0.0.1:0", false],
+      ["http://[::1]:8080/", "[::1]:abc", false],
+      ["http://[::1]:8080/", "[::1]:0", false],
+      ["http://127.0.0.1:8080/", "127.0.0.1:abc,127.0.0.1", true],
     ];
     for (const [url, noProxy, expected] of cases) {
       it(`should return ${String(expected)} for ${url} with NO_PROXY=${JSON.stringify(noProxy)}`, () => {

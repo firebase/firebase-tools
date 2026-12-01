@@ -160,7 +160,7 @@ function proxyURIFromEnv(): string | undefined {
   return uri;
 }
 
-const DEFAULT_PORTS: Record<string, number> = { "http:": 80, "https:": 443 };
+const DEFAULT_PORTS: Readonly<Record<string, number>> = { "http:": 80, "https:": 443 };
 
 /** Removes the brackets around an IPv6 address, e.g. "[::1]" -> "::1". */
 function unbracket(host: string): string {
@@ -173,8 +173,10 @@ function unbracket(host: string): string {
  * undici's EnvHttpProxyAgent matches them:
  *   - "*" bypasses the proxy for every host.
  *   - "example.com" matches that host exactly.
- *   - ".example.com" or "*.example.com" matches any subdomain of example.com.
- *   - A ":port" suffix limits the entry to that port.
+ *   - ".example.com" or "*.example.com" matches any subdomain of example.com,
+ *     but not example.com itself (unlike curl).
+ *   - A ":port" suffix limits the entry to that port. Entries with a malformed,
+ *     empty or zero port are ignored.
  *   - IPv6 addresses may be written with or without brackets ("[::1]:8080", "::1").
  */
 export function bypassesProxy(
@@ -196,19 +198,24 @@ export function bypassesProxy(
       return true;
     }
 
-    let entryPort = 0;
-    const bracketed = /^\[([^\]]+)\](?::(\d+))?$/.exec(entry);
+    let entryPort: string | undefined;
+    const bracketed = /^\[([^\]]+)\](?::(.*))?$/.exec(entry);
     if (bracketed) {
       entry = bracketed[1];
-      entryPort = bracketed[2] ? Number(bracketed[2]) : 0;
+      entryPort = bracketed[2];
     } else if ((entry.match(/:/g) || []).length === 1) {
       // A single colon separates a port. More than one means a bare IPv6 address.
-      const [host, p] = entry.split(":");
-      entry = host;
-      entryPort = Number(p) || 0;
+      [entry, entryPort] = entry.split(":");
     }
-    if (entryPort && entryPort !== port) {
-      continue;
+    if (entryPort !== undefined) {
+      // Skip entries with a malformed, empty or zero port rather than letting
+      // them match every port on the host.
+      if (!/^\d+$/.test(entryPort) || Number(entryPort) === 0) {
+        continue;
+      }
+      if (Number(entryPort) !== port) {
+        continue;
+      }
     }
 
     entry = entry.replace(/^\*/, "");
