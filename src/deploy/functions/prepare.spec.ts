@@ -34,6 +34,7 @@ import * as args from "./args";
 import * as projectUtils from "../../projectUtils";
 import * as prepareFunctionsUpload from "./prepareFunctionsUpload";
 import * as prompts from "./prompts";
+import * as elf from "./elf";
 import { DeployOptions } from "..";
 
 describe("partition env helper", () => {
@@ -1451,6 +1452,72 @@ describe("prepare", () => {
         expect(listLocationsStub).to.have.been.calledOnceWithExactly("project");
         expect(promptForFailurePoliciesStub).to.not.have.been.called;
       });
+    });
+  });
+
+  describe("prepare with a Dart codebase", () => {
+    let sandbox: sinon.SinonSandbox;
+    let prepareFunctionsUploadStub: sinon.SinonStub;
+
+    beforeEach(() => {
+      sandbox = sinon.createSandbox();
+      sandbox.stub(projectUtils, "needProjectNumber").resolves("123");
+      sandbox.stub(ensureApiEnabled, "ensure").resolves();
+      sandbox
+        .stub(ensureApiEnabled, "check")
+        .callsFake((_, apiOrigin) => Promise.resolve(!apiOrigin.includes("runtimeconfig")));
+      sandbox.stub(ensure, "cloudBuildEnabled").resolves();
+      sandbox.stub(functionsConfig, "getFirebaseConfig").resolves({ projectId: "project" });
+      sandbox.stub(serviceusage, "generateServiceIdentity").resolves();
+      sandbox.stub(backend, "existingBackend").resolves(backend.empty());
+      prepareFunctionsUploadStub = sandbox
+        .stub(prepareFunctionsUpload, "prepareFunctionsUpload")
+        .resolves(undefined);
+      sandbox.stub(runtimes, "getRuntimeDelegate").resolves({
+        language: "dart",
+        runtime: latest("dart"),
+        bin: "dart",
+        validate: sandbox.stub().resolves(),
+        build: sandbox.stub().resolves(),
+        watch: sandbox.stub().resolves(() => Promise.resolve()),
+        discoverBuild: sandbox.stub().resolves(
+          build.of({
+            hello: {
+              platform: "run",
+              region: ["us-central1"],
+              entryPoint: "hello",
+              project: "project",
+              runtime: latest("dart"),
+              httpsTrigger: {},
+            },
+          }),
+        ),
+      });
+    });
+
+    afterEach(() => {
+      sandbox.restore();
+    });
+
+    it("stops before packaging when the executable cannot run on Cloud Run", async () => {
+      const checkStub = sandbox
+        .stub(elf, "assertExecutableCanRunOnCloudRun")
+        .rejects(new FirebaseError("cannot run on Cloud Run"));
+      const options = {
+        config: {
+          src: { functions: { source: "functions", runtime: latest("dart") } },
+          path: (p: string) => path.join("/project", p),
+          projectDir: "/project",
+        },
+        projectId: "project",
+        nonInteractive: true,
+      } as unknown as DeployOptions;
+
+      await expect(
+        prepare.prepare({ projectId: "project" } as args.Context, options, {} as args.Payload),
+      ).to.be.rejectedWith(FirebaseError, "cannot run on Cloud Run");
+      expect(checkStub).to.have.been.calledOnceWithExactly("/project/functions", "bin/server");
+      expect(prepareFunctionsUploadStub).to.not.have.been.called;
     });
   });
 
