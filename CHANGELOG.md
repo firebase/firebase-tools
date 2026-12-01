@@ -5,4 +5,4 @@
 - Updated the Firebase SQL Connect local toolkit to v3.4.29, which includes the following changes:
   - Updated the Golang dependency version to 1.26.11.
 - Added the uploaded release, including its URLs and updated release notes, to the `result` field of `appdistribution:distribute --json` output.
-- Fixed `functions:secrets:set` and `functions:secrets:prune` not destroying unused versions of secrets created with v13.6.1 or later. (#11066)
+- Fixed `functions:secrets:set` and `functions:secrets:prune` not destroying unused versions of secrets created with v13.6.1 or later. In non-interactive mode, `functions:secrets:prune` now destroys versions only with `--force`. (#11066)

@@ -7,6 +7,7 @@ import * as secrets from "../functions/secrets";
 import * as gcf from "../gcp/cloudfunctions";
 import * as gcfV2 from "../gcp/cloudfunctionsv2";
 import * as secretManager from "../gcp/secretManager";
+import * as prompt from "../prompt";
 import * as utils from "../utils";
 import { command } from "./functions-secrets-prune";
 
@@ -43,8 +44,25 @@ describe("functions:secrets:prune", () => {
     sandbox.restore();
   });
 
-  it("destroys unused versions in non-interactive mode without --force", async () => {
+  it("destroys nothing in non-interactive mode without --force", async () => {
     await run({ nonInteractive: true });
+
+    expect(destroySecretVersionStub).to.not.have.been.called;
+    expect(utils.logBullet).to.have.been.calledWithMatch(
+      /firebase functions:secrets:destroy MY_SECRET@1/,
+    );
+  });
+
+  it("destroys nothing without a terminal and without --force", async () => {
+    sandbox.stub(prompt, "isNonInteractive").returns(true);
+
+    await run({});
+
+    expect(destroySecretVersionStub).to.not.have.been.called;
+  });
+
+  it("destroys unused versions in non-interactive mode with --force", async () => {
+    await run({ nonInteractive: true, force: true });
 
     expect(destroySecretVersionStub.args).to.deep.equal([[PROJECT, "MY_SECRET", "1"]]);
   });

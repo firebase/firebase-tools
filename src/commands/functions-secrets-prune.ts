@@ -8,7 +8,7 @@ import { Options } from "../options";
 import { needProjectId, needProjectNumber } from "../projectUtils";
 import { requirePermissions } from "../requirePermissions";
 import { logBullet, logSuccess } from "../utils";
-import { confirm } from "../prompt";
+import { confirm, isNonInteractive } from "../prompt";
 import { requireAuth } from "../requireAuth";
 import { FirebaseError } from "../error";
 
@@ -48,12 +48,15 @@ export const command = new Command("functions:secrets:prune")
         pruned.map((sv) => `${sv.secret}@${sv.version}`).join("\n\t"),
     );
 
-    const confirmed = await confirm({
-      message: `Do you want to destroy unused secret versions?`,
-      default: true,
-      force: options.force,
-      nonInteractive: options.nonInteractive,
-    });
+    // Without a person to confirm, destroying needs an explicit --force.
+    const confirmed =
+      !options.force && (options.nonInteractive || isNonInteractive())
+        ? false
+        : await confirm({
+            message: `Do you want to destroy unused secret versions?`,
+            default: true,
+            force: options.force,
+          });
     if (!confirmed) {
       logBullet(
         "Run the following commands to destroy each unused secret version:\n\t" +
