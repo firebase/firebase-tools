@@ -34,6 +34,7 @@ import * as args from "./args";
 import * as projectUtils from "../../projectUtils";
 import * as prepareFunctionsUpload from "./prepareFunctionsUpload";
 import * as prompts from "./prompts";
+import * as checkIam from "./checkIam";
 import { DeployOptions } from "..";
 
 describe("partition env helper", () => {
@@ -2171,6 +2172,78 @@ describe("prepare", () => {
       await prepare.prepare({} as args.Context, createDeployOptions(), {} as args.Payload);
 
       expect(writeResolvedSecretRefsStub).to.not.have.been.called;
+    });
+  });
+
+  describe("Genkit Monitoring roles for declarative security", () => {
+    let sandbox: sinon.SinonSandbox;
+    let ensureGenkitMonitoringRolesStub: sinon.SinonStub;
+    const managedSA = "firebase-fn-123@test-project.iam.gserviceaccount.com";
+
+    beforeEach(() => {
+      sandbox = sinon.createSandbox();
+      sandbox.stub(ensureApiEnabled, "ensure").resolves();
+      sandbox.stub(ensureApiEnabled, "check").resolves(false);
+      sandbox.stub(ensure, "cloudBuildEnabled").resolves();
+      sandbox.stub(ensure, "checkDeclarativeSecurityApisEnabled").resolves();
+      sandbox.stub(functionsConfig, "getFirebaseConfig").resolves({ projectId: "test-project" });
+      sandbox.stub(backend, "existingBackend").resolves(backend.empty());
+      sandbox.stub(backend, "checkAvailability").resolves();
+      sandbox.stub(runtimes, "getRuntimeDelegate").resolves({
+        language: "nodejs",
+        runtime: latest("nodejs"),
+        bin: "node",
+        validate: sandbox.stub().resolves(),
+        build: sandbox.stub().resolves(),
+        watch: sandbox.stub().resolves(() => Promise.resolve()),
+        discoverBuild: sandbox.stub().resolves(build.empty()),
+      });
+      sandbox.stub(functionsEnv, "loadUserEnvs").returns({});
+      sandbox.stub(functionsEnv, "writeResolvedParams");
+      sandbox.stub(functionsEnv, "hasUserEnvs").returns(false);
+      sandbox.stub(iam, "generateManagedServiceAccountName").resolves("firebase-fn-123");
+      sandbox.stub(iam, "testIamPermissions").resolves({ passed: true, allowed: [], missing: [] });
+      sandbox.stub(checkIam, "ensureServiceAgentRoles").resolves();
+      sandbox.stub(prepareFunctionsUpload, "prepareFunctionsUpload").resolves(undefined);
+      sandbox.stub(serviceusage, "generateServiceIdentity").resolves();
+      ensureGenkitMonitoringRolesStub = sandbox
+        .stub(checkIam, "ensureGenkitMonitoringRoles")
+        .resolves();
+      const want = backend.of({
+        ...ENDPOINT_BASE,
+        id: "genkitFn",
+        entryPoint: "genkitFn",
+        callableTrigger: { genkitAction: "action" },
+      });
+      want.requiredRoles = ["roles/viewer"];
+      sandbox.stub(build, "resolveBackend").resolves({
+        backend: want,
+        envs: {},
+        secretRefs: {},
+      });
+    });
+
+    afterEach(() => {
+      sandbox.restore();
+    });
+
+    it("passes the managed service account it will create to ensureGenkitMonitoringRoles", async () => {
+      const options = {
+        project: "test-project",
+        projectNumber: "123456789",
+        config: {
+          src: { functions: [{ source: "functions", codebase: "default" }] },
+          path: (p: string) => `/mock/project/${p}`,
+          projectDir: "/mock/project",
+        },
+      } as unknown as Options;
+      const payload = {} as args.Payload;
+
+      await prepare.prepare({} as args.Context, options, payload);
+
+      expect(payload.functions?.default.managedSA).to.equal(managedSA);
+      expect(ensureGenkitMonitoringRolesStub).to.have.been.calledOnce;
+      expect(ensureGenkitMonitoringRolesStub.firstCall.args[5]).to.deep.equal([managedSA]);
     });
   });
 });
