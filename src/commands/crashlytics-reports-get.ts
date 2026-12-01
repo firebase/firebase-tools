@@ -101,12 +101,14 @@ function isDeviceCategoryDimension(sampleGroups: readonly ReportGroup[]): boolea
 function dimensionFor(sampleGroups: readonly ReportGroup[]): Dimension {
   const group = sampleGroups[0];
   if (group?.issue) {
+    // Web issues have no error type, so omit the column when no group has one.
+    const showErrorType = groups.some((g) => !!g.issue?.errorType);
     return {
-      headers: ["Issue ID", "Title", "Error Type", "Sample Event"],
+      headers: ["Issue ID", "Title", ...(showErrorType ? ["Error Type"] : []), "Sample Event"],
       cells: (g) => [
         g.issue?.id || "",
         truncate(g.issue?.title),
-        g.issue?.errorType || "",
+        ...(showErrorType ? [g.issue?.errorType || ""] : []),
         shortEventId(g.issue?.sampleEvent),
       ],
       hasSampleEvents: true,
