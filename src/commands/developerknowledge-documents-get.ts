@@ -1,11 +1,9 @@
-import * as clc from "colorette";
-
 import { Command } from "../command";
+import { formatDocument } from "../developerknowledge/utils";
 import { FirebaseError } from "../error";
 import {
   batchGetDocuments,
   BatchGetDocumentsResponse,
-  Document,
   MAX_BATCH_GET_DOCUMENTS,
   normalizeDocumentName,
   parseDocumentView,
@@ -18,31 +16,6 @@ import { logWarning } from "../utils";
 
 export interface DeveloperKnowledgeGetOptions extends Options {
   view?: string;
-}
-
-function formatDocument(doc: Document): string {
-  const lines: string[] = [];
-  if (doc.title) {
-    lines.push(clc.bold(doc.title));
-  }
-  lines.push(`${clc.dim("Name:")} ${doc.name}`);
-  if (doc.uri) {
-    lines.push(`${clc.dim("URI:")} ${doc.uri}`);
-  }
-  if (doc.dataSource) {
-    lines.push(`${clc.dim("Data Source:")} ${doc.dataSource}`);
-  }
-  if (doc.updateTime) {
-    lines.push(`${clc.dim("Updated:")} ${doc.updateTime}`);
-  }
-  if (doc.description && !doc.content) {
-    lines.push(`${clc.dim("Description:")} ${doc.description}`);
-  }
-  if (doc.content) {
-    lines.push("");
-    lines.push(doc.content.trim());
-  }
-  return lines.join("\n");
 }
 
 export const command = new Command("developerknowledge:documents:get <names...>")
@@ -87,7 +60,7 @@ Examples:
       const projectId = getProjectId(options);
 
       const response = await batchGetDocuments(normalizedNames, { view, projectId });
-      const documents = response.documents || [];
+      const documents = response?.documents || [];
 
       if (documents.length === 0) {
         throw new FirebaseError(`Document not found: ${normalizedNames.join(", ")}`, { exit: 1 });

@@ -116,8 +116,8 @@ export function normalizeDocumentName(input: string): string {
     throw new FirebaseError("Document name must not be empty.", { exit: 1 });
   }
 
-  // Strip URL scheme and fragment if a full URL was supplied.
-  normalized = normalized.replace(/^https?:\/\//i, "").replace(/#.*$/, "");
+  // Strip URL scheme, query parameters, and fragment if a full URL was supplied.
+  normalized = normalized.replace(/^https?:\/\//i, "").replace(/[?#].*$/, "");
 
   if (!normalized.startsWith("documents/")) {
     normalized = `documents/${normalized}`;
@@ -246,13 +246,13 @@ export async function searchDocumentChunks(
         },
       );
 
-      const pageResults = res.body.results || [];
+      const pageResults = res.body?.results || [];
       results.push(...pageResults);
 
-      if (!res.body.nextPageToken || pageResults.length === 0) {
+      if (!res.body?.nextPageToken || pageResults.length === 0) {
         break;
       }
-      pageToken = res.body.nextPageToken;
+      pageToken = res.body?.nextPageToken;
     }
   } catch (err: unknown) {
     throw wrapApiError(err, "Failed to search developer knowledge documents", options.projectId);
@@ -295,7 +295,7 @@ export async function batchGetDocuments(
       queryParams,
       headers,
     });
-    return res.body;
+    return res.body || {};
   } catch (err: unknown) {
     throw wrapApiError(err, "Failed to retrieve developer knowledge documents", options.projectId);
   }
@@ -332,7 +332,7 @@ export async function answerQuery(
     const res = await client.post<typeof body, AnswerQueryResponse>("/v1:answerQuery", body, {
       headers,
     });
-    return res.body;
+    return res.body || {};
   } catch (err: unknown) {
     throw wrapApiError(err, "Failed to answer developer knowledge query", options.projectId);
   }

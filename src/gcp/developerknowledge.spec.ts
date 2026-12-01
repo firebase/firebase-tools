@@ -32,10 +32,16 @@ describe("gcp/developerknowledge", () => {
       );
     });
 
-    it("normalizes https URLs and strips fragments", () => {
+    it("normalizes https URLs and strips query parameters and fragments", () => {
       expect(
         normalizeDocumentName("https://firebase.google.com/docs/cli#install-cli-mac-linux"),
       ).to.equal("documents/firebase.google.com/docs/cli");
+      expect(
+        normalizeDocumentName("https://firebase.google.com/docs/cli?hl=en#install-cli-mac-linux"),
+      ).to.equal("documents/firebase.google.com/docs/cli");
+      expect(normalizeDocumentName("https://firebase.google.com/docs/cli?hl=ja")).to.equal(
+        "documents/firebase.google.com/docs/cli",
+      );
     });
 
     it("prefixes bare host/path strings with documents/", () => {

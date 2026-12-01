@@ -1,12 +1,8 @@
 import * as clc from "colorette";
 
 import { Command } from "../command";
-import { FirebaseError } from "../error";
-import {
-  DEFAULT_SEARCH_LIMIT,
-  DocumentChunk,
-  searchDocumentChunks,
-} from "../gcp/developerknowledge";
+import { formatChunk, parseLimit } from "../developerknowledge/utils";
+import { DEFAULT_SEARCH_LIMIT, searchDocumentChunks } from "../gcp/developerknowledge";
 import { logger } from "../logger";
 import { Options } from "../options";
 import { getProjectId } from "../projectUtils";
@@ -14,43 +10,7 @@ import { requireAuth } from "../requireAuth";
 
 export interface DeveloperKnowledgeSearchOptions extends Options {
   filter?: string;
-  limit?: string;
-}
-
-function parseLimit(limitOpt?: string): number {
-  if (limitOpt === undefined) {
-    return DEFAULT_SEARCH_LIMIT;
-  }
-  const trimmed = limitOpt.trim();
-  if (!/^\d+$/.test(trimmed)) {
-    throw new FirebaseError(`Invalid --limit value "${limitOpt}". Must be a positive integer.`, {
-      exit: 1,
-    });
-  }
-  const parsed = Number.parseInt(trimmed, 10);
-  if (!Number.isSafeInteger(parsed) || parsed < 1) {
-    throw new FirebaseError(`Invalid --limit value "${limitOpt}". Must be a positive integer.`, {
-      exit: 1,
-    });
-  }
-  return parsed;
-}
-
-function formatChunk(chunk: DocumentChunk, index: number): string {
-  const lines: string[] = [];
-  const title = chunk.document?.title || chunk.parent;
-  const score =
-    chunk.relevanceScore !== undefined ? ` (score: ${chunk.relevanceScore.toFixed(2)})` : "";
-  lines.push(`${clc.bold(`${index + 1}. ${title}`)}${clc.dim(score)}`);
-  lines.push(`   ${clc.dim("Document:")} ${chunk.parent}`);
-  if (chunk.document?.uri) {
-    lines.push(`   ${clc.dim("URI:")} ${chunk.document.uri}`);
-  }
-  if (chunk.content) {
-    lines.push("");
-    lines.push(chunk.content.trim());
-  }
-  return lines.join("\n");
+  limit?: string | number;
 }
 
 export const command = new Command("developerknowledge:documents:search <query>")

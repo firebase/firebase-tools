@@ -1,6 +1,7 @@
 import * as clc from "colorette";
 
 import { Command } from "../command";
+import { extractUniqueSources } from "../developerknowledge/utils";
 import { answerQuery, AnswerQueryResponse } from "../gcp/developerknowledge";
 import { logger } from "../logger";
 import { Options } from "../options";
@@ -9,33 +10,6 @@ import { requireAuth } from "../requireAuth";
 
 export interface DeveloperKnowledgeAnswerOptions extends Options {
   filter?: string;
-}
-
-interface SourceInfo {
-  parent: string;
-  title?: string;
-  uri?: string;
-}
-
-function extractUniqueSources(response: AnswerQueryResponse): SourceInfo[] {
-  const seen = new Set<string>();
-  const sources: SourceInfo[] = [];
-
-  for (const ref of response.answer?.references || []) {
-    const chunk = ref.documentReference?.documentChunk;
-    const parent = chunk?.parent || chunk?.document?.name;
-    if (!parent || seen.has(parent)) {
-      continue;
-    }
-    seen.add(parent);
-    sources.push({
-      parent,
-      title: chunk?.document?.title,
-      uri: chunk?.document?.uri,
-    });
-  }
-
-  return sources;
 }
 
 export const command = new Command("developerknowledge:answer <query>")
@@ -69,7 +43,7 @@ Examples:
         projectId,
       });
 
-      const answerText = response.answer?.answerText?.trim();
+      const answerText = response?.answer?.answerText?.trim();
       if (!answerText) {
         logger.info("No answer could be generated for this query.");
         return response;
