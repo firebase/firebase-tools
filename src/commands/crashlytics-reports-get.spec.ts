@@ -125,6 +125,35 @@ describe("crashlytics:reports:get", () => {
     expect(getReportStub.firstCall.args[3]).to.equal(10);
   });
 
+  it("should show the Error Type column when issues have an error type", async () => {
+    await command.runner()("topIssues", { app: appId });
+
+    expect(loggedOutput()).to.include("Error Type");
+    expect(loggedOutput()).to.include("FATAL");
+  });
+
+  it("should omit the empty Error Type column for web issues", async () => {
+    getReportStub.resolves({
+      displayName: "Top Issues",
+      groups: [
+        {
+          issue: {
+            id: "web_issue_1",
+            title: "TypeError: x is undefined",
+            sampleEvent: `projects/my-project/apps/${webAppId}/events/evt1`,
+          },
+          metrics: metrics({ eventsCount: 10, impactedUsersCount: 5 }),
+          subgroups: [],
+        },
+      ],
+    } as Report);
+
+    await command.runner()("topIssues", { app: webAppId });
+
+    expect(loggedOutput()).to.include("web_issue_1");
+    expect(loggedOutput()).to.not.include("Error Type");
+  });
+
   it("should add a reports:list hint when the report name is invalid", async () => {
     getReportStub.rejects(
       new FirebaseError("Invalid Crashlytics report: topissue. Valid reports are:\n  * topIssues"),
