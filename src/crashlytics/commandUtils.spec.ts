@@ -23,6 +23,7 @@ const expect = chai.expect;
 
 describe("crashlytics commandUtils", () => {
   const androidAppId = "1:1234567890:android:abcdef1234567890";
+  const iosAppId = "1:1234567890:ios:abcdef1234567890";
   const webAppId = "1:1234567890:web:abcdef1234567890";
 
   afterEach(() => {
@@ -203,6 +204,42 @@ describe("crashlytics commandUtils", () => {
       expect(filter?.browserFilterDisplayNames).to.deep.equal(["Chrome (123)", "Firefox (120)"]);
     });
 
+    it("should preserve commas inside parentheses for Apple device names", () => {
+      const single = parseEventFilters(
+        { deviceNames: "Apple (iPhone16,2)" } as CrashlyticsFilterCommandOptions,
+        iosAppId,
+      );
+      expect(single?.deviceDisplayNames).to.deep.equal(["Apple (iPhone16,2)"]);
+
+      const multiple = parseEventFilters(
+        {
+          deviceNames: "Apple (iPhone16,2), Apple (iPad12,1),Apple (Watch7,5), ",
+        } as CrashlyticsFilterCommandOptions,
+        iosAppId,
+      );
+      expect(multiple?.deviceDisplayNames).to.deep.equal([
+        "Apple (iPhone16,2)",
+        "Apple (iPad12,1)",
+        "Apple (Watch7,5)",
+      ]);
+    });
+
+    it("should still reject malformed device names with unbalanced parentheses", () => {
+      expect(() =>
+        parseEventFilters(
+          { deviceNames: "Apple (iPhone16,2" } as CrashlyticsFilterCommandOptions,
+          iosAppId,
+        ),
+      ).to.throw(FirebaseError, "--device-names must match pattern 'manufacturer (device)'");
+
+      expect(() =>
+        parseEventFilters(
+          { deviceNames: "bad), Apple (iPhone16,2)" } as CrashlyticsFilterCommandOptions,
+          iosAppId,
+        ),
+      ).to.throw(FirebaseError, "--device-names must match pattern 'manufacturer (device)'");
+    });
+
     it("should throw FirebaseError on invalid enum values", () => {
       expect(() =>
         parseEventFilters(
@@ -264,6 +301,13 @@ describe("crashlytics commandUtils", () => {
         FirebaseError,
         "--variant-id, --device-names, --device-form-factors are only supported for Android and Apple apps",
       );
+
+      expect(() =>
+        parseEventFilters(
+          { errorTypes: "FATAL" } as CrashlyticsFilterCommandOptions,
+          "1:1234567890:web:abcdef",
+        ),
+      ).to.throw(FirebaseError, "--error-types is only supported for Android and Apple apps");
     });
 
     it("should reject web-only flags for mobile apps", () => {
