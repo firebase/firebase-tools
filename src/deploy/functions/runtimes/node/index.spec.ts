@@ -142,6 +142,8 @@ describe("NodeDelegate", () => {
     const BIN_ENTRY = path.join("lib", "bin", "firebase-functions.js");
     let projectDir: string;
     let sourceDir: string;
+    let successStub: sinon.SinonStub;
+    let warnStub: sinon.SinonStub;
 
     function installSdk(storeDir: string, binShims: string[], bin: unknown): string {
       const nodeModules = path.join(sourceDir, "node_modules");
@@ -177,9 +179,13 @@ describe("NodeDelegate", () => {
       projectDir = fs.mkdtempSync(path.join(os.tmpdir(), "functions-binary-"));
       sourceDir = path.join(projectDir, "functions");
       fs.mkdirSync(sourceDir);
+      successStub = sinon.stub(utils, "logLabeledSuccess");
+      warnStub = sinon.stub(utils, "logLabeledWarning");
     });
 
     afterEach(() => {
+      successStub.restore();
+      warnStub.restore();
       fs.rmSync(projectDir, { recursive: true, force: true });
     });
 
@@ -221,7 +227,11 @@ describe("NodeDelegate", () => {
       const child = delegate["spawnFunctionsProcess"]({}, {});
       let stdout = "";
       child.stdout?.on("data", (chunk: Buffer) => (stdout += chunk.toString("utf8")));
-      await new Promise((resolve) => child.on("close", resolve));
+      const exitCode = await new Promise((resolve, reject) => {
+        child.on("error", reject);
+        child.on("close", resolve);
+      });
+      expect(exitCode).to.equal(0);
       expect(stdout).to.equal(JSON.stringify([sourceDir]));
     });
 
