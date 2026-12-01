@@ -1,4 +1,4 @@
-- Fixed the first deploy of a codebase using `requiresRole` failing when it contains a Genkit function. The CLI no longer grants Genkit Monitoring roles to the managed service account, and instead prints the `requiresRole` calls to add. (#11123)
+- Fixed the first deploy of a codebase using `requiresRole` failing when it contains a Genkit function. The Genkit Monitoring roles are now granted after the managed service account is created, and kept on later deploys. (#11123)
 - Fixed regression where Next.js config bundling failed with '"external" must be an array of strings' due to nested dependency arrays. (#11574)
 - Updated `hono` to 4.13.16 and `@hono/node-server` to 2.1.6 to resolve moderate severity security advisories.
 - Added defensive JVM flags (`-XX:+IgnoreUnrecognizedVMOptions -XX:UseAVX=2`) when starting Java-based emulators to mitigate CVE-2026-114938 on unpatched OpenJDK 17.0.6+ runtimes.

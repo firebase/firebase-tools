@@ -544,19 +544,16 @@ export async function prepare(
     haveBackend,
     options.dryRun,
   );
-  const managedAccountRoles: Record<string, string[]> = {};
-  for (const { managedSA, wantBackend } of Object.values(payload.functions)) {
-    if (managedSA) {
-      managedAccountRoles[managedSA] = wantBackend.requiredRoles ?? [];
-    }
-  }
+  const accountsToCreate = Object.values(payload.functions).flatMap(
+    ({ managedSA, existingManagedSA }) => (managedSA && !existingManagedSA ? [managedSA] : []),
+  );
   await ensureGenkitMonitoringRoles(
     projectId,
     projectNumber,
     matchingBackend,
     haveBackend,
     options.dryRun,
-    managedAccountRoles,
+    accountsToCreate,
   );
   // Actual granting of secret access permissions has been moved to the fabricator in release because declarative security may mean that the desired service account hasn't been created
   if (options.dryRun) {
