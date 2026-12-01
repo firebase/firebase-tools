@@ -4,9 +4,16 @@ import * as sinon from "sinon";
 import * as FormData from "form-data";
 import * as auth from "./auth";
 import nock from "./test/helpers/nock";
+import { fetch as undiciFetch } from "undici";
 const proxySetup = require("proxy");
 
-import { authTransporterAgent, Client, CLI_OAUTH_PROJECT_NUMBER, noKeepAliveAgent } from "./apiv2";
+import {
+  authTransporterAgent,
+  bypassesProxy,
+  Client,
+  CLI_OAUTH_PROJECT_NUMBER,
+  noKeepAliveAgent,
+} from "./apiv2";
 import { FirebaseError } from "./error";
 import { streamToString, stringToStream } from "./utils";
 
@@ -597,8 +604,13 @@ describe("apiv2", () => {
       let proxyServer: Server;
       let targetServer: Server;
       let oldProxy: string | undefined;
+      let oldNoProxy: { NO_PROXY?: string; no_proxy?: string };
+      let proxiedRequests = 0;
       before(async () => {
         proxyServer = proxySetup(createServer());
+        // undici tunnels through the proxy with CONNECT; count those and plain proxied requests.
+        proxyServer.on("connect", () => proxiedRequests++);
+        proxyServer.on("request", () => proxiedRequests++);
         targetServer = createServer((req, res) => {
           res.writeHead(200, { "content-type": "application/json" });
           res.end(JSON.stringify({ proxied: true }));
@@ -613,6 +625,26 @@ describe("apiv2", () => {
         ]);
         oldProxy = process.env.HTTP_PROXY;
         process.env.HTTP_PROXY = "http://127.0.0.1:52672";
+        oldNoProxy = { NO_PROXY: process.env.NO_PROXY, no_proxy: process.env.no_proxy };
+      });
+
+      // The Mocha bootstrap swaps global fetch for node-fetch, which ignores the
+      // undici dispatcher apiv2 uses for proxying. Use undici's fetch here, like
+      // Node.js does, so requests really go through (or around) the proxy.
+      let originalFetch: typeof globalThis.fetch;
+      beforeEach(() => {
+        proxiedRequests = 0;
+        delete process.env.NO_PROXY;
+        delete process.env.no_proxy;
+        originalFetch = globalThis.fetch;
+        globalThis.fetch = undiciFetch as unknown as typeof globalThis.fetch;
+        // Requests that skip the proxy use undici's global dispatcher, which the
+        // nock helper blocks from making real connections.
+        nock.enableNetConnect("127.0.0.1:52673");
+      });
+
+      afterEach(() => {
+        globalThis.fetch = originalFetch;
       });
 
       after(async () => {
@@ -625,6 +657,13 @@ describe("apiv2", () => {
         } else {
           process.env.HTTP_PROXY = oldProxy;
         }
+        for (const [name, value] of Object.entries(oldNoProxy)) {
+          if (value === undefined) {
+            delete process.env[name];
+          } else {
+            process.env[name] = value;
+          }
+        }
       });
 
       it("should be able to make a basic GET request", async () => {
@@ -636,9 +675,57 @@ describe("apiv2", () => {
           path: "/path/to/foo",
         });
         expect(r.body).to.deep.equal({ proxied: true });
+        expect(proxiedRequests).to.equal(1);
         expect(nock.isDone()).to.be.true;
       });
+
+      for (const name of ["NO_PROXY", "no_proxy"]) {
+        it(`should connect directly to hosts listed in ${name}`, async () => {
+          process.env[name] = "localhost,127.0.0.1";
+          const c = new Client({ urlPrefix: "http://127.0.0.1:52673" });
+          const r = await c.request({ method: "GET", path: "/path/to/foo" });
+          expect(r.body).to.deep.equal({ proxied: true });
+          expect(proxiedRequests).to.equal(0);
+        });
+      }
+
+      it("should still proxy hosts NO_PROXY does not list", async () => {
+        process.env.NO_PROXY = "example.com,127.0.0.1:1234";
+        const c = new Client({ urlPrefix: "http://127.0.0.1:52673" });
+        await c.request({ method: "GET", path: "/path/to/foo" });
+        expect(proxiedRequests).to.equal(1);
+      });
     });
+  });
+
+  describe("bypassesProxy", () => {
+    const cases: Array<[string, string | undefined, boolean]> = [
+      ["http://127.0.0.1:8080/", undefined, false],
+      ["http://127.0.0.1:8080/", "", false],
+      ["http://127.0.0.1:8080/", "localhost,127.0.0.1", true],
+      ["http://127.0.0.1:8080/", "localhost 127.0.0.1", true],
+      ["http://localhost:9099/", " LOCALHOST , 127.0.0.1", true],
+      ["https://firebase.googleapis.com/", "localhost,127.0.0.1", false],
+      ["https://firebase.googleapis.com/", "*", true],
+      ["https://firebase.googleapis.com/", "localhost,*", true],
+      ["https://firebase.googleapis.com/", ".googleapis.com", true],
+      ["https://firebase.googleapis.com/", "*.googleapis.com", true],
+      ["https://firebase.googleapis.com/", "googleapis.com", false],
+      ["https://notgoogleapis.com/", ".googleapis.com", false],
+      ["http://127.0.0.1:8080/", "127.0.0.1:8080", true],
+      ["http://127.0.0.1:9000/", "127.0.0.1:8080", false],
+      ["https://example.com/", "example.com:443", true],
+      ["http://example.com/", "example.com:443", false],
+      ["http://[::1]:8080/", "::1", true],
+      ["http://[::1]:8080/", "[::1]", true],
+      ["http://[::1]:8080/", "[::1]:8080", true],
+      ["http://[::1]:8080/", "[::1]:9000", false],
+    ];
+    for (const [url, noProxy, expected] of cases) {
+      it(`should return ${String(expected)} for ${url} with NO_PROXY=${JSON.stringify(noProxy)}`, () => {
+        expect(bypassesProxy(new URL(url), noProxy)).to.equal(expected);
+      });
+    }
   });
 
   describe("authTransporterAgent", () => {
