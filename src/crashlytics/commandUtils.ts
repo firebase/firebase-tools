@@ -204,7 +204,10 @@ export function withEventFilterOptions(command: Command): Command {
       "--versions <list>",
       'comma-separated version display names (mobile: "2.4.0 (240)", web: "2.4.0")',
     )
-    .option("--error-types <list>", "comma-separated error types: FATAL, NON_FATAL, ANR")
+    .option(
+      "--error-types <list>",
+      "comma-separated error types: FATAL, NON_FATAL, ANR (mobile only; ANR is Android only)",
+    )
     .option(
       "--signals <list>",
       "comma-separated issue signals: SIGNAL_EARLY, SIGNAL_FRESH, SIGNAL_REGRESSED, SIGNAL_REPETITIVE (mobile only)",
@@ -237,6 +240,7 @@ export function withEventFilterOptions(command: Command): Command {
 
 const MOBILE_ONLY_FLAGS: ReadonlyArray<[keyof CrashlyticsFilterCommandOptions, string]> = [
   ["variantId", "--variant-id"],
+  ["errorTypes", "--error-types"],
   ["signals", "--signals"],
   ["deviceNames", "--device-names"],
   ["deviceFormFactors", "--device-form-factors"],
