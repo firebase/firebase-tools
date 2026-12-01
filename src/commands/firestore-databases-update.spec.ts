@@ -94,6 +94,8 @@ describe("firestore:databases:update", () => {
       deleteProtectionState: types.DatabaseDeleteProtectionState.ENABLED,
       pointInTimeRecoveryEnablement: undefined,
       realtimeUpdatesMode: undefined,
+      firestoreDataAccessMode: undefined,
+      mongodbCompatibleDataAccessMode: undefined,
     });
   });
 
@@ -115,6 +117,8 @@ describe("firestore:databases:update", () => {
       deleteProtectionState: undefined,
       pointInTimeRecoveryEnablement: types.PointInTimeRecoveryEnablement.ENABLED,
       realtimeUpdatesMode: undefined,
+      firestoreDataAccessMode: undefined,
+      mongodbCompatibleDataAccessMode: undefined,
     });
   });
 
@@ -183,9 +187,6 @@ describe("firestore:databases:update", () => {
     );
   });
 
-  // The firestorewatchmutability experiment only controls whether --realtime-updates is
-  // registered when the module loads (Commander rejects the flag when the experiment is off).
-  // The action never reads the experiment, so these tests don't toggle it.
   describe("with --realtime-updates", () => {
     it("should update realtimeUpdates to ENABLED", async () => {
       const options = {
@@ -203,6 +204,8 @@ describe("firestore:databases:update", () => {
         deleteProtectionState: undefined,
         pointInTimeRecoveryEnablement: undefined,
         realtimeUpdatesMode: types.RealtimeUpdatesMode.ENABLED,
+        firestoreDataAccessMode: undefined,
+        mongodbCompatibleDataAccessMode: undefined,
       });
     });
 
@@ -224,6 +227,8 @@ describe("firestore:databases:update", () => {
         deleteProtectionState: undefined,
         pointInTimeRecoveryEnablement: undefined,
         realtimeUpdatesMode: types.RealtimeUpdatesMode.DISABLED,
+        firestoreDataAccessMode: undefined,
+        mongodbCompatibleDataAccessMode: undefined,
       });
     });
 
@@ -249,6 +254,8 @@ describe("firestore:databases:update", () => {
         deleteProtectionState: types.DatabaseDeleteProtectionState.ENABLED,
         pointInTimeRecoveryEnablement: types.PointInTimeRecoveryEnablement.DISABLED,
         realtimeUpdatesMode: types.RealtimeUpdatesMode.DISABLED,
+        firestoreDataAccessMode: undefined,
+        mongodbCompatibleDataAccessMode: undefined,
       });
     });
 
@@ -261,6 +268,155 @@ describe("firestore:databases:update", () => {
       await expect(command.runner()(DATABASE, options)).to.be.rejectedWith(
         FirebaseError,
         "Invalid value for flag --realtime-updates",
+      );
+    });
+  });
+
+  describe("with data access modes", () => {
+    it("should update firestoreDataAccess to ENABLED", async () => {
+      const options = {
+        project: PROJECT,
+        firestoreDataAccess: "ENABLED",
+        json: true,
+      };
+      const expectedDatabase = mockDatabaseResp({
+        databaseEdition: types.DatabaseEdition.ENTERPRISE,
+        firestoreDataAccessMode: types.DataAccessMode.ENABLED,
+      });
+      firestoreApiStub.updateDatabase.resolves(mockOperation({ response: expectedDatabase }));
+
+      const result = (await command.runner()(DATABASE, options)) as types.DatabaseResp;
+
+      expect(result).to.deep.equal(expectedDatabase);
+      sinon.assert.calledOnceWithExactly(firestoreApiStub.updateDatabase, PROJECT, DATABASE, {
+        deleteProtectionState: undefined,
+        pointInTimeRecoveryEnablement: undefined,
+        realtimeUpdatesMode: undefined,
+        firestoreDataAccessMode: types.DataAccessMode.ENABLED,
+        mongodbCompatibleDataAccessMode: undefined,
+      });
+    });
+
+    it("should update firestoreDataAccess to DISABLED", async () => {
+      const options = {
+        project: PROJECT,
+        firestoreDataAccess: "DISABLED",
+        json: true,
+      };
+      const expectedDatabase = mockDatabaseResp({
+        databaseEdition: types.DatabaseEdition.ENTERPRISE,
+        firestoreDataAccessMode: types.DataAccessMode.DISABLED,
+      });
+      firestoreApiStub.updateDatabase.resolves(mockOperation({ response: expectedDatabase }));
+
+      const result = (await command.runner()(DATABASE, options)) as types.DatabaseResp;
+
+      expect(result).to.deep.equal(expectedDatabase);
+      sinon.assert.calledOnceWithExactly(firestoreApiStub.updateDatabase, PROJECT, DATABASE, {
+        deleteProtectionState: undefined,
+        pointInTimeRecoveryEnablement: undefined,
+        realtimeUpdatesMode: undefined,
+        firestoreDataAccessMode: types.DataAccessMode.DISABLED,
+        mongodbCompatibleDataAccessMode: undefined,
+      });
+    });
+
+    it("should update mongodbCompatibleDataAccess to ENABLED", async () => {
+      const options = {
+        project: PROJECT,
+        mongodbCompatibleDataAccess: "ENABLED",
+        json: true,
+      };
+      const expectedDatabase = mockDatabaseResp({
+        databaseEdition: types.DatabaseEdition.ENTERPRISE,
+        mongodbCompatibleDataAccessMode: types.DataAccessMode.ENABLED,
+      });
+      firestoreApiStub.updateDatabase.resolves(mockOperation({ response: expectedDatabase }));
+
+      const result = (await command.runner()(DATABASE, options)) as types.DatabaseResp;
+
+      expect(result).to.deep.equal(expectedDatabase);
+      sinon.assert.calledOnceWithExactly(firestoreApiStub.updateDatabase, PROJECT, DATABASE, {
+        deleteProtectionState: undefined,
+        pointInTimeRecoveryEnablement: undefined,
+        realtimeUpdatesMode: undefined,
+        firestoreDataAccessMode: undefined,
+        mongodbCompatibleDataAccessMode: types.DataAccessMode.ENABLED,
+      });
+    });
+
+    it("should update mongodbCompatibleDataAccess to DISABLED", async () => {
+      const options = {
+        project: PROJECT,
+        mongodbCompatibleDataAccess: "DISABLED",
+        json: true,
+      };
+      const expectedDatabase = mockDatabaseResp({
+        databaseEdition: types.DatabaseEdition.ENTERPRISE,
+        mongodbCompatibleDataAccessMode: types.DataAccessMode.DISABLED,
+      });
+      firestoreApiStub.updateDatabase.resolves(mockOperation({ response: expectedDatabase }));
+
+      const result = (await command.runner()(DATABASE, options)) as types.DatabaseResp;
+
+      expect(result).to.deep.equal(expectedDatabase);
+      sinon.assert.calledOnceWithExactly(firestoreApiStub.updateDatabase, PROJECT, DATABASE, {
+        deleteProtectionState: undefined,
+        pointInTimeRecoveryEnablement: undefined,
+        realtimeUpdatesMode: undefined,
+        firestoreDataAccessMode: undefined,
+        mongodbCompatibleDataAccessMode: types.DataAccessMode.DISABLED,
+      });
+    });
+
+    it("should update both data access modes and realtimeUpdates together", async () => {
+      const options = {
+        project: PROJECT,
+        firestoreDataAccess: "ENABLED",
+        mongodbCompatibleDataAccess: "ENABLED",
+        realtimeUpdates: "ENABLED",
+        json: true,
+      };
+      const inProgressOperation = mockOperation({ done: false });
+      firestoreApiStub.updateDatabase.resolves(inProgressOperation);
+
+      const result = (await command.runner()(DATABASE, options)) as types.Operation;
+
+      expect(result).to.deep.equal(inProgressOperation);
+      sinon.assert.calledOnceWithExactly(firestoreApiStub.updateDatabase, PROJECT, DATABASE, {
+        deleteProtectionState: undefined,
+        pointInTimeRecoveryEnablement: undefined,
+        realtimeUpdatesMode: types.RealtimeUpdatesMode.ENABLED,
+        firestoreDataAccessMode: types.DataAccessMode.ENABLED,
+        mongodbCompatibleDataAccessMode: types.DataAccessMode.ENABLED,
+      });
+      sinon.assert.calledWith(
+        loggerInfoStub,
+        `firebase firestore:operations:describe --database="${DATABASE}" ${OPERATION_NAME}`,
+      );
+    });
+
+    it("should throw an error for invalid firestoreDataAccess option", async () => {
+      const options = {
+        project: PROJECT,
+        firestoreDataAccess: "INVALID",
+      };
+
+      await expect(command.runner()(DATABASE, options)).to.be.rejectedWith(
+        FirebaseError,
+        "Invalid value for flag --firestore-data-access",
+      );
+    });
+
+    it("should throw an error for invalid mongodbCompatibleDataAccess option", async () => {
+      const options = {
+        project: PROJECT,
+        mongodbCompatibleDataAccess: "INVALID",
+      };
+
+      await expect(command.runner()(DATABASE, options)).to.be.rejectedWith(
+        FirebaseError,
+        "Invalid value for flag --mongodb-compatible-data-access",
       );
     });
   });

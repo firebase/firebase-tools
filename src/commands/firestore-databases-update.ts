@@ -1,7 +1,6 @@
 import * as clc from "colorette";
 
 import { Command } from "../command";
-import * as experiments from "../experiments";
 import * as fsi from "../firestore/api";
 import * as types from "../firestore/api-types";
 import { logger } from "../logger";
@@ -24,21 +23,19 @@ export const command = new Command("firestore:databases:update <database>")
   .option(
     "--point-in-time-recovery <enablement>",
     "whether to enable the PITR feature on this database, for example 'ENABLED' or 'DISABLED'. Default is 'DISABLED'",
-  );
-
-// --realtime-updates is gated by the private (public: false) firestorewatchmutability
-// experiment. The option is only registered when the module loads with the experiment on,
-// which keeps it out of public --help (Commander 5 can't hide individual options). With the
-// experiment off, Commander rejects the flag as an unknown option, so the action doesn't need
-// its own experiment check.
-if (experiments.isEnabled("firestorewatchmutability")) {
-  command.option(
+  )
+  .option(
     "--realtime-updates <enablement>",
     "whether realtime updates are enabled for this database, for example 'ENABLED' or 'DISABLED'",
-  );
-}
-
-command
+  )
+  .option(
+    "--firestore-data-access <enablement>",
+    "whether the Firestore API can be used for this database, for example 'ENABLED' or 'DISABLED'. Can only be specified for 'enterprise' edition databases",
+  )
+  .option(
+    "--mongodb-compatible-data-access <enablement>",
+    "whether the MongoDB compatible API can be used for this database, for example 'ENABLED' or 'DISABLED'. Can only be specified for 'enterprise' edition databases",
+  )
   .before(requirePermissions, ["datastore.databases.update"])
   .before(warnEmulatorNotSupported, Emulators.FIRESTORE)
   .action(async (database: string, options: FirestoreOptions) => {
@@ -46,7 +43,13 @@ command
     const printer = new PrettyPrint();
     const helpCommandText = "See firebase firestore:databases:update --help for more info.";
 
-    if (!options.deleteProtection && !options.pointInTimeRecovery && !options.realtimeUpdates) {
+    if (
+      !options.deleteProtection &&
+      !options.pointInTimeRecovery &&
+      !options.realtimeUpdates &&
+      !options.firestoreDataAccess &&
+      !options.mongodbCompatibleDataAccess
+    ) {
       throw new FirebaseError(`Missing properties to update. ${helpCommandText}`);
     }
 
@@ -78,10 +81,36 @@ command
       realtimeUpdatesMode = types.RealtimeUpdatesMode.DISABLED;
     }
 
+    types.validateEnablementOption(
+      options.firestoreDataAccess,
+      "firestore-data-access",
+      helpCommandText,
+    );
+    let firestoreDataAccessMode: types.DataAccessMode | undefined;
+    if (options.firestoreDataAccess === types.EnablementOption.ENABLED) {
+      firestoreDataAccessMode = types.DataAccessMode.ENABLED;
+    } else if (options.firestoreDataAccess === types.EnablementOption.DISABLED) {
+      firestoreDataAccessMode = types.DataAccessMode.DISABLED;
+    }
+
+    types.validateEnablementOption(
+      options.mongodbCompatibleDataAccess,
+      "mongodb-compatible-data-access",
+      helpCommandText,
+    );
+    let mongodbCompatibleDataAccessMode: types.DataAccessMode | undefined;
+    if (options.mongodbCompatibleDataAccess === types.EnablementOption.ENABLED) {
+      mongodbCompatibleDataAccessMode = types.DataAccessMode.ENABLED;
+    } else if (options.mongodbCompatibleDataAccess === types.EnablementOption.DISABLED) {
+      mongodbCompatibleDataAccessMode = types.DataAccessMode.DISABLED;
+    }
+
     const operation: types.Operation = await api.updateDatabase(options.project, database, {
       deleteProtectionState,
       pointInTimeRecoveryEnablement,
       realtimeUpdatesMode,
+      firestoreDataAccessMode,
+      mongodbCompatibleDataAccessMode,
     });
 
     if (operation.error) {

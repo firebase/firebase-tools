@@ -7,4 +7,5 @@
   - Updated the Golang dependency version to 1.26.11.
 - Added the uploaded release, including its URLs and updated release notes, to the `result` field of `appdistribution:distribute --json` output.
 - Added Unity app and Crashlytics auto-detection to the Firebase MCP server, improved Flutter app and Crashlytics detection, and fixed MCP project directory resolution when no `firebase.json` is present.
+- Added `--realtime-updates`, `--firestore-data-access`, and `--mongodb-compatible-data-access` flags to `firestore:databases:update`, enabled `--realtime-updates` for Standard edition databases in `firestore:databases:create`, and added these fields to `firestore:databases:get` output.
 - Fixed `firestore:databases:update` failing with "Not found" when the update operation has not completed yet. The command now sends an explicit update mask and prints how to monitor in-progress updates with `firestore:operations:describe`. With `--json`, the in-progress operation is printed instead of the database.

@@ -216,9 +216,9 @@ export interface DatabaseResp {
   etag: string;
   versionRetentionPeriod: string;
   earliestVersionTime: string;
-  realtimeUpdatesMode: RealtimeUpdatesMode;
-  firestoreDataAccessMode: DataAccessMode;
-  mongodbCompatibleDataAccessMode: DataAccessMode;
+  realtimeUpdatesMode?: RealtimeUpdatesMode;
+  firestoreDataAccessMode?: DataAccessMode;
+  mongodbCompatibleDataAccessMode?: DataAccessMode;
   cmekConfig?: CmekConfig;
   databaseEdition?: DatabaseEdition;
 }
@@ -240,6 +240,8 @@ export interface DatabaseUpdates {
   deleteProtectionState?: DatabaseDeleteProtectionState;
   pointInTimeRecoveryEnablement?: PointInTimeRecoveryEnablement;
   realtimeUpdatesMode?: RealtimeUpdatesMode;
+  firestoreDataAccessMode?: DataAccessMode;
+  mongodbCompatibleDataAccessMode?: DataAccessMode;
 }
 
 export interface Operation {

@@ -44,6 +44,48 @@ describe("FirestoreApi", () => {
       expect(nock.isDone()).to.be.true;
     });
 
+    it("should send firestoreDataAccessMode with a matching update mask", async () => {
+      const completedOperation = {
+        name: operationName,
+        done: true,
+        response: { name: `projects/${project}/databases/${databaseId}` },
+      };
+      nock(firestoreOrigin())
+        .patch(databasePath, {
+          firestoreDataAccessMode: types.DataAccessMode.ENABLED,
+        })
+        .query({ updateMask: "firestore_data_access_mode" })
+        .reply(200, completedOperation);
+
+      const result = await api.updateDatabase(project, databaseId, {
+        firestoreDataAccessMode: types.DataAccessMode.ENABLED,
+      });
+
+      expect(result).to.deep.equal(completedOperation);
+      expect(nock.isDone()).to.be.true;
+    });
+
+    it("should send mongodbCompatibleDataAccessMode with a matching update mask", async () => {
+      const completedOperation = {
+        name: operationName,
+        done: true,
+        response: { name: `projects/${project}/databases/${databaseId}` },
+      };
+      nock(firestoreOrigin())
+        .patch(databasePath, {
+          mongodbCompatibleDataAccessMode: types.DataAccessMode.DISABLED,
+        })
+        .query({ updateMask: "mongodb_compatible_data_access_mode" })
+        .reply(200, completedOperation);
+
+      const result = await api.updateDatabase(project, databaseId, {
+        mongodbCompatibleDataAccessMode: types.DataAccessMode.DISABLED,
+      });
+
+      expect(result).to.deep.equal(completedOperation);
+      expect(nock.isDone()).to.be.true;
+    });
+
     it("should send all requested fields with a comma-separated update mask", async () => {
       const completedOperation = {
         name: operationName,
@@ -55,10 +97,12 @@ describe("FirestoreApi", () => {
           deleteProtectionState: types.DatabaseDeleteProtectionState.ENABLED,
           pointInTimeRecoveryEnablement: types.PointInTimeRecoveryEnablement.DISABLED,
           realtimeUpdatesMode: types.RealtimeUpdatesMode.ENABLED,
+          firestoreDataAccessMode: types.DataAccessMode.ENABLED,
+          mongodbCompatibleDataAccessMode: types.DataAccessMode.ENABLED,
         })
         .query({
           updateMask:
-            "delete_protection_state,point_in_time_recovery_enablement,realtime_updates_mode",
+            "delete_protection_state,point_in_time_recovery_enablement,realtime_updates_mode,firestore_data_access_mode,mongodb_compatible_data_access_mode",
         })
         .reply(200, completedOperation);
 
@@ -66,6 +110,8 @@ describe("FirestoreApi", () => {
         deleteProtectionState: types.DatabaseDeleteProtectionState.ENABLED,
         pointInTimeRecoveryEnablement: types.PointInTimeRecoveryEnablement.DISABLED,
         realtimeUpdatesMode: types.RealtimeUpdatesMode.ENABLED,
+        firestoreDataAccessMode: types.DataAccessMode.ENABLED,
+        mongodbCompatibleDataAccessMode: types.DataAccessMode.ENABLED,
       });
 
       expect(result).to.deep.equal(completedOperation);

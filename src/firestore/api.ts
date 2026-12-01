@@ -880,6 +880,14 @@ export class FirestoreApi {
       payload.realtimeUpdatesMode = updates.realtimeUpdatesMode;
       updateMask.push("realtime_updates_mode");
     }
+    if (updates.firestoreDataAccessMode !== undefined) {
+      payload.firestoreDataAccessMode = updates.firestoreDataAccessMode;
+      updateMask.push("firestore_data_access_mode");
+    }
+    if (updates.mongodbCompatibleDataAccessMode !== undefined) {
+      payload.mongodbCompatibleDataAccessMode = updates.mongodbCompatibleDataAccessMode;
+      updateMask.push("mongodb_compatible_data_access_mode");
+    }
     const res = await this.apiClient.patch<types.DatabaseReq, types.Operation>(url, payload, {
       queryParams: { updateMask: updateMask.join(",") },
     });
