@@ -14,7 +14,7 @@ import { EmulatorLogger } from "../../emulatorLogger";
 import { GetObjectResponse, ListObjectsResponse } from "../files";
 import type { Request, Response } from "express";
 import { parseFormDataMultipartRequest, parseObjectUploadMultipartRequest } from "../multipart";
-import { Upload, UploadNotActiveError } from "../upload";
+import { Upload, UploadNotActiveError, UploadStatus } from "../upload";
 import { ForbiddenError, NotFoundError } from "../errors";
 import { reqBodyToBuffer } from "../../shared/request";
 import { asyncHandler } from "../../shared/express";
@@ -212,14 +212,91 @@ export function createCloudEndpoints(emulator: StorageEmulator): Router {
       }
 
       const uploadId = req.query.upload_id.toString();
+      const contentRange = parseContentRange(req.header("content-range"));
+      if (contentRange === "invalid") {
+        return res.sendStatus(400);
+      }
+
       let upload: Upload;
       try {
-        uploadService.continueResumableUpload(uploadId, await reqBodyToBuffer(req));
-        upload = uploadService.finalizeResumableUpload(uploadId);
+        upload = uploadService.getResumableUpload(uploadId);
       } catch (err) {
         if (err instanceof NotFoundError) {
           return res.sendStatus(404);
-        } else if (err instanceof UploadNotActiveError) {
+        }
+        throw err;
+      }
+
+      // A completed upload answers any further request (typically a status
+      // check after a lost response) with the object's metadata.
+      if (upload.status === UploadStatus.FINISHED) {
+        try {
+          const { metadata } = await adminStorageLayer.getObject({
+            bucketId: upload.bucketId,
+            decodedObjectId: upload.objectId,
+          });
+          return res.json(new CloudStorageObjectMetadata(metadata));
+        } catch (err) {
+          if (err instanceof NotFoundError) {
+            return res.sendStatus(404);
+          }
+          throw err;
+        }
+      }
+      if (upload.status !== UploadStatus.ACTIVE) {
+        return res.sendStatus(400);
+      }
+
+      // Without Content-Range the body is the whole (remaining) object.
+      let data = await reqBodyToBuffer(req);
+      const total = contentRange ? contentRange.total : upload.size + data.byteLength;
+      if (contentRange) {
+        const { start, end } = contentRange;
+        if (start === undefined || end === undefined) {
+          // "bytes */total" is a status check or end marker and carries no data.
+          if (data.byteLength > 0) {
+            return res.sendStatus(400);
+          }
+        } else {
+          if (end - start + 1 !== data.byteLength) {
+            return res.sendStatus(400);
+          }
+          if (start > upload.size) {
+            // Bytes between what we have and this chunk are missing.
+            return res.sendStatus(400);
+          }
+          // Skip any bytes we already have, e.g. a chunk resent after a lost response.
+          data = data.subarray(upload.size - start);
+        }
+      }
+
+      try {
+        if (data.byteLength > 0) {
+          uploadService.continueResumableUpload(uploadId, data);
+        }
+      } catch (err) {
+        if (err instanceof UploadNotActiveError) {
+          return res.sendStatus(400);
+        }
+        throw err;
+      }
+
+      if (total === undefined || upload.size < total) {
+        // 308 Resume Incomplete: the client sends the next chunk from the end
+        // of the acknowledged range.
+        if (upload.size > 0) {
+          res.header("Range", `bytes=0-${upload.size - 1}`);
+        }
+        return res.sendStatus(308);
+      }
+      if (upload.size > total) {
+        return res.sendStatus(400);
+      }
+
+      try {
+        upload = uploadService.finalizeResumableUpload(uploadId);
+      } catch (err) {
+        if (err instanceof UploadNotActiveError) {
           return res.sendStatus(400);
         }
         throw err;
@@ -569,4 +646,46 @@ function getIncomingFileNameFromRequest(
 ): string | undefined {
   const name = query?.name?.toString() || metadata?.name;
   return name?.startsWith("/") ? name.slice(1) : name;
+}
+
+/** A parsed resumable upload Content-Range header. */
+export type ContentRange = {
+  /** First byte of the chunk, or undefined for "bytes *\/total". */
+  start?: number;
+  /** Last byte of the chunk (inclusive), set whenever start is. */
+  end?: number;
+  /** Total object size, or undefined while it is not yet known ("/*"). */
+  total?: number;
+};
+
+/**
+ * Parses the Content-Range header of a resumable upload chunk, e.g.
+ * "bytes 0-262143/*", "bytes 262144-786431/786432" or "bytes *\/786432".
+ * Returns undefined when the header is absent and "invalid" when it is malformed.
+ */
+export function parseContentRange(
+  header: string | undefined,
+): ContentRange | "invalid" | undefined {
+  if (header === undefined) {
+    return undefined;
+  }
+  const match = /^bytes (?:\*|(\d+)-(\d+))\/(\*|\d+)$/.exec(header.trim());
+  if (!match) {
+    return "invalid";
+  }
+  const range: ContentRange = {};
+  if (match[1] !== undefined) {
+    range.start = Number(match[1]);
+    range.end = Number(match[2]);
+    if (range.end < range.start) {
+      return "invalid";
+    }
+  }
+  if (match[3] !== "*") {
+    range.total = Number(match[3]);
+    if (range.end !== undefined && range.end >= range.total) {
+      return "invalid";
+    }
+  }
+  return range;
 }
