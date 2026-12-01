@@ -603,8 +603,17 @@ describe("apiv2", () => {
     describe("with a proxy", () => {
       let proxyServer: Server;
       let targetServer: Server;
-      let oldProxy: string | undefined;
-      let oldNoProxy: { NO_PROXY?: string; no_proxy?: string };
+      // Save and clear every proxy variable: proxyURIFromEnv() prefers
+      // HTTPS_PROXY/https_proxy, so an ambient value would override HTTP_PROXY.
+      const envVars = [
+        "HTTPS_PROXY",
+        "https_proxy",
+        "HTTP_PROXY",
+        "http_proxy",
+        "NO_PROXY",
+        "no_proxy",
+      ];
+      let savedEnv: Record<string, string | undefined>;
       let proxiedRequests = 0;
       before(async () => {
         proxyServer = proxySetup(createServer());
@@ -623,9 +632,12 @@ describe("apiv2", () => {
             targetServer.listen(52673, () => resolve());
           }),
         ]);
-        oldProxy = process.env.HTTP_PROXY;
+        savedEnv = {};
+        for (const name of envVars) {
+          savedEnv[name] = process.env[name];
+          delete process.env[name];
+        }
         process.env.HTTP_PROXY = "http://127.0.0.1:52672";
-        oldNoProxy = { NO_PROXY: process.env.NO_PROXY, no_proxy: process.env.no_proxy };
       });
 
       // The Mocha bootstrap swaps global fetch for node-fetch, which ignores the
@@ -652,12 +664,7 @@ describe("apiv2", () => {
           new Promise((resolve) => proxyServer.close(resolve)),
           new Promise((resolve) => targetServer.close(resolve)),
         ]);
-        if (oldProxy === undefined) {
-          delete process.env.HTTP_PROXY;
-        } else {
-          process.env.HTTP_PROXY = oldProxy;
-        }
-        for (const [name, value] of Object.entries(oldNoProxy)) {
+        for (const [name, value] of Object.entries(savedEnv)) {
           if (value === undefined) {
             delete process.env[name];
           } else {
