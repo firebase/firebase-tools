@@ -3,6 +3,8 @@ import { expect } from "chai";
 import { applicationDefault, cert, deleteApp, getApp, initializeApp } from "firebase-admin/app";
 import { getStorage } from "firebase-admin/storage";
 import * as fs from "fs";
+import { Readable } from "stream";
+import { pipeline } from "stream/promises";
 import { EmulatorEndToEndTest } from "../../integration-helpers/framework";
 import { TEST_ENV } from "./env";
 import {
@@ -82,6 +84,20 @@ describe("GCS Javascript SDK conformance tests", () => {
           resumable: false,
         });
         // Doesn't require an assertion, will throw on failure
+      });
+
+      it("should handle resumable uploads sent in multiple chunks", async () => {
+        const file = testBucket.file("chunked.bin");
+        const chunkSize = 256 * 1024;
+        const content = Buffer.alloc(3 * chunkSize + 1234, 0x61);
+
+        await pipeline(
+          Readable.from([content]),
+          file.createWriteStream({ resumable: true, chunkSize }),
+        );
+
+        const [downloaded] = await file.download();
+        expect(downloaded).to.deep.equal(content);
       });
 
       it("should replace existing file on upload", async () => {
