@@ -1181,7 +1181,11 @@ export async function exportEmulatorData(exportPath: string, options: any, initi
   utils.logBullet(`Exporting data to: ${exportAbsPath}`);
   try {
     const targets = filterEmulatorTargets(options);
-    await hubClient.postExport({ path: exportAbsPath, initiatedBy, targets });
+    // Ignore --only here: it selects emulators, not which declared databases to export.
+    const firestoreDatabases = fsConfig
+      .getFirestoreConfig(projectId, { ...options, only: undefined })
+      .map((c) => c.database);
+    await hubClient.postExport({ path: exportAbsPath, initiatedBy, targets, firestoreDatabases });
   } catch (e: unknown) {
     throw new FirebaseError("Export request failed, see emulator logs for more information.", {
       exit: 1,
