@@ -72,7 +72,7 @@ describe("crashlytics:events:list", () => {
   });
 
   it("should pass --max-frames and --full to events.toText", async () => {
-    const toTextStub = sinon.stub(events, "toText").returns({ eventId: "evt_1" });
+    const toTextStub = sinon.stub(events, "toText").returns("eventId: evt_1\n");
 
     await command.runner()({
       app: appId,
@@ -82,7 +82,7 @@ describe("crashlytics:events:list", () => {
     });
 
     expect(
-      toTextStub.calledOnceWithExactly(sampleEvent, {
+      toTextStub.calledOnceWithExactly([sampleEvent], {
         maxFrames: 5,
         full: true,
       }),

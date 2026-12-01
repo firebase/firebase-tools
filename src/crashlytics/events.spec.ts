@@ -1,10 +1,10 @@
 import * as chai from "chai";
 import nock from "../test/helpers/nock";
 import * as chaiAsPromised from "chai-as-promised";
-import { dump, load } from "js-yaml";
+import { load } from "js-yaml";
 
 import {
-  EVENT_DUMP_OPTIONS,
+  EventFormatOptions,
   listEvents,
   batchGetEvents,
   normalizeEventResourceName,
@@ -208,6 +208,10 @@ describe("events", () => {
       })),
     });
 
+    // Formats a single event and parses the YAML back so tests can inspect individual fields.
+    const formatOne = (event: Event, options?: EventFormatOptions): Record<string, unknown> =>
+      (load(toText([event], options)) as Array<Record<string, unknown>>)[0];
+
     it("should format unnamed, whitespace, and threadId thread headers without extra spaces", () => {
       const event: Event = {
         eventId: "evt_threads",
@@ -225,7 +229,7 @@ describe("events", () => {
         ],
       };
 
-      const text = toText(event, { full: true });
+      const text = formatOne(event, { full: true });
       const frame = "at com.example.App.fn0 (App.kt:1)";
       expect(text.threads).to.equal(
         [
@@ -244,14 +248,14 @@ describe("events", () => {
     });
 
     it("should only include crashed or blamed threads for FATAL events", () => {
-      const text = toText(makeFatalEvent());
+      const text = formatOne(makeFatalEvent());
       expect(text.threads).to.include("Thread: main (crashed)");
       expect(text.threads).to.not.include("worker-1");
       expect(text.threads).to.include("... frames omitted ...");
     });
 
     it("should keep only the most recent 100 logs", () => {
-      const text = toText(makeFatalEvent());
+      const text = formatOne(makeFatalEvent());
       expect(text.logs).to.be.a("string");
       expect((text.logs as string).split("\n")).to.have.length(100);
       expect(text.logs).to.include("log-104");
@@ -259,14 +263,14 @@ describe("events", () => {
     });
 
     it("should keep only the most recent 10 breadcrumbs", () => {
-      const text = toText(makeFatalEvent());
+      const text = formatOne(makeFatalEvent());
       expect(text.breadcrumbs).to.be.a("string");
       expect((text.breadcrumbs as string).split("\n")).to.have.length(10);
       expect(text.breadcrumbs).to.include("crumb-11 { step: 11 }");
     });
 
     it("should include all threads, frames, logs, and breadcrumbs when full is true", () => {
-      const text = toText(makeFatalEvent(), { full: true });
+      const text = formatOne(makeFatalEvent(), { full: true });
       expect(text.threads).to.include("Thread: worker-1");
       expect(text.threads).to.not.include("... frames omitted ...");
       expect((text.logs as string).split("\n")).to.have.length(105);
@@ -307,14 +311,7 @@ describe("events", () => {
         ],
       };
 
-      const formatted = toText(event);
-      expect(formatted.name).to.equal(eventName);
-      expect(formatted.platform).to.equal("IOS");
-      expect(formatted.device).to.deep.equal({ manufacturer: "Apple", model: "iPhone16,2" });
-      expect(formatted.memory).to.deep.equal({ used: 1024, free: 2048 });
-      expect(formatted.blameFrame).to.deep.equal(event.blameFrame);
-
-      const yamlText = dump([formatted], EVENT_DUMP_OPTIONS);
+      const yamlText = toText([event]);
       expect(yamlText).to.include(`- name: ${eventName}\n`);
       expect(yamlText).to.include("  platform: IOS\n");
       expect(yamlText).to.include("  device:\n    manufacturer: Apple\n    model: iPhone16,2\n");
@@ -350,7 +347,7 @@ describe("events", () => {
 
     it("should serialize events with undefined optional fields cleanly", () => {
       const event: Event = { eventId: "evt_1", device: undefined };
-      const yamlText = dump([toText(event)], EVENT_DUMP_OPTIONS);
+      const yamlText = toText([event]);
       const parsed = load(yamlText) as Array<Record<string, unknown>>;
       expect(parsed).to.deep.equal([{ eventId: "evt_1" }]);
     });

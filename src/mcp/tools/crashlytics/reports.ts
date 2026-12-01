@@ -9,18 +9,10 @@ import { RESOURCE_CONTENT as forceAppIdGuide } from "../../resources/guides/app_
 
 const DUMP_OPTIONS: DumpOptions = { lineWidth: 200 };
 
-function toText(response: Report, filters: EventFilter): Record<string, unknown> {
-  const result: Record<string, unknown> = {
-    name: response.name || "", // So name is first in the output
-    filters,
-  };
-  for (const [key, value] of Object.entries(response)) {
-    if (key === "name") {
-      continue;
-    }
-    result[key] = value;
-  }
-  return result;
+function toText(response: Report, filters: EventFilter): string {
+  const { name, ...rest } = response;
+  // So name and filters are first in the output.
+  return dump({ name: name || "", filters, ...rest }, DUMP_OPTIONS);
 }
 
 // Generates the tool call fn for requesting a Crashlytics report
@@ -76,7 +68,7 @@ export const get_report = tool(
         content: [
           {
             type: "text",
-            text: dump(toText(reportResponse, filter), DUMP_OPTIONS),
+            text: toText(reportResponse, filter),
           },
         ],
       };
