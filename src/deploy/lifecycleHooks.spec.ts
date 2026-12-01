@@ -1,21 +1,21 @@
 import { expect } from "chai";
 
-import { getReleventConfigs } from "./lifecycleHooks";
+import { getRelevantConfigs } from "./lifecycleHooks";
 import { Options } from "../options";
 
 describe("lifecycleHooks", () => {
-  describe("getReleventConfigs", () => {
+  describe("getRelevantConfigs", () => {
     const codebaseA = { source: "a", codebase: "a", predeploy: ["echo a"] };
     const codebaseB = { source: "b", codebase: "b", predeploy: ["echo b"] };
     const codebaseC = { source: "c", codebase: "c", predeploy: ["echo c"] };
     const allCodebases = [codebaseB, codebaseA, codebaseC];
 
-    function select(only: string | undefined): unknown[] {
+    function select(only: string | undefined) {
       const options = {
         only,
         config: { get: (key: string) => (key === "functions" ? allCodebases : undefined) },
       } as unknown as Options;
-      return getReleventConfigs("functions", options);
+      return getRelevantConfigs("functions", options);
     }
 
     it("returns every config when there is no --only", () => {

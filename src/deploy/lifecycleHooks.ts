@@ -120,7 +120,7 @@ function runTargetCommands(
 }
 
 /** Exported for testing. */
-export function getReleventConfigs(target: string, options: Options): Deployable[] {
+export function getRelevantConfigs(target: string, options: Options): Deployable[] {
   let targetConfigs = options.config.get(target);
   if (!targetConfigs) {
     return [];
@@ -189,7 +189,7 @@ export function lifecycleHooks(
   hook: string,
 ): (context: any, options: Options) => Promise<void> {
   return function (context: any, options: Options) {
-    return getReleventConfigs(target, options).reduce(
+    return getRelevantConfigs(target, options).reduce(
       (previousCommands: Promise<unknown>, individualConfig: any) => {
         return previousCommands.then(() => {
           return runTargetCommands(target, hook, options, individualConfig);
