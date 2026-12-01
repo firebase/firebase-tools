@@ -507,6 +507,9 @@ export class Client {
       redirect: options.redirect,
     };
 
+    // NO_PROXY is checked once, for the request URL: a redirect to another
+    // host reuses this choice. EnvHttpProxyAgent would check every hop, but
+    // undici 6 prints an "experimental" warning for it on each proxied run.
     const proxyURI = proxyURIForURL(new URL(fetchURL));
     if (proxyURI) {
       fetchOptions.dispatcher = new ProxyAgent({ uri: proxyURI });
