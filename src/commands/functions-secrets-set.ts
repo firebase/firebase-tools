@@ -124,7 +124,11 @@ export const command = new Command("functions:secrets:set <KEY>")
     const staleVersions = new Set(
       secrets
         .of(endpointsToUpdate)
-        .filter((sev) => sev.secret === secret.name)
+        .filter(
+          (sev) =>
+            (sev.projectId === projectId || sev.projectId === projectNumber) &&
+            sev.secret === secret.name,
+        )
         .map((sev) => (sev.version === "latest" ? previousLatest : sev.version))
         .filter((version): version is string => !!version),
     );
