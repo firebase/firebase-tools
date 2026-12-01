@@ -1,4 +1,5 @@
 - Fixed emulator crashes from unhandled promise rejections in the Pub/Sub, Eventarc, and Storage rules emulators and in `functions:shell`.
+- Updated emulator downloads to also validate SHA-256 checksums in addition to MD5 and size.
 - Fixed OAuth token requests ignoring `HTTPS_PROXY` since v15.22.3, which made commands hang behind a proxy. (#11595)
 - Fixed regression where Next.js config bundling failed with '"external" must be an array of strings' due to nested dependency arrays. (#11574)
 - Updated `hono` to 4.13.16 and `@hono/node-server` to 2.1.6 to resolve moderate severity security advisories.
