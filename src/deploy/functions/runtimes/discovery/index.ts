@@ -18,76 +18,12 @@ const TIMEOUT_OVERRIDE_ENV_VAR = "FUNCTIONS_DISCOVERY_TIMEOUT";
 // enough to cause the timeout it is meant to detect.
 const RETRY_DELAY_MS = 100;
 
-// A bare value at or above this is almost certainly milliseconds. The variable is
-// documented in seconds, so 30000 means 8.3 hours, which silently disables the
-// timeout rather than extending it.
-const SUSPICIOUS_SECONDS = 600;
-
 // How much of a crashed server's stderr to quote back. The output has already been
 // streamed to the user, so only enough to identify the failure is worth repeating.
 const STDERR_TAIL_BYTES = 8 * 1024;
 
-// Keyed by the raw value so the warnings below are emitted once rather than once
-// per emulator worker, each of which asks for the timeout separately.
-const timeoutCache = new Map<string, number>();
-
-/**
- * The discovery timeout override, in ms, or 0 if unset.
- *
- * A bare number is read as seconds for backwards compatibility. An explicit "s"
- * or "ms" suffix is also accepted, because the bare form is a common source of
- * off-by-1000 mistakes.
- */
 export function getFunctionDiscoveryTimeout(): number {
-  const raw = process.env[TIMEOUT_OVERRIDE_ENV_VAR]?.trim();
-  if (!raw) {
-    return 0;
-  }
-  const cached = timeoutCache.get(raw);
-  if (cached !== undefined) {
-    return cached;
-  }
-  const parsed = parseDiscoveryTimeout(raw);
-  timeoutCache.set(raw, parsed);
-  return parsed;
-}
-
-function parseDiscoveryTimeout(raw: string): number {
-  const match = /^(\d+(?:\.\d+)?)\s*(ms|s)?$/i.exec(raw);
-  if (!match) {
-    logger.warn(
-      `Ignoring ${TIMEOUT_OVERRIDE_ENV_VAR}="${raw}": expected a number of seconds, e.g. 60 or 60s.`,
-    );
-    return 0;
-  }
-
-  const value = Number(match[1]);
-  const unit = (match[2] || "s").toLowerCase();
-  if (unit === "ms") {
-    return value;
-  }
-
-  if (value >= SUSPICIOUS_SECONDS) {
-    logger.warn(
-      `${TIMEOUT_OVERRIDE_ENV_VAR}=${raw} is being read as ${value} seconds ` +
-        `(${(value / 3600).toFixed(1)} hours). If you meant milliseconds, write ${raw}ms.`,
-    );
-  }
-  return value * 1000;
-}
-
-/**
- * The timeout message, which has to carry its own instructions: by the time a
- * user sees it they have no other signal that a timeout is what happened.
- */
-function timeoutMessage(timeoutMs: number): string {
-  return (
-    `User code failed to load. Cannot determine backend specification. ` +
-    `Timed out after ${timeoutMs / 1000}s. ` +
-    `If your code is slow to load, set ${TIMEOUT_OVERRIDE_ENV_VAR} to allow more time ` +
-    `(in seconds, e.g. ${TIMEOUT_OVERRIDE_ENV_VAR}=60). ` +
-    `See https://firebase.google.com/docs/functions/tips#avoid_deployment_timeouts_during_initialization`
-  );
+  return +(process.env[TIMEOUT_OVERRIDE_ENV_VAR] || 0) * 1000; /* ms */
 }
 
 /** A discovery server process being watched for an early exit. */
@@ -253,7 +189,9 @@ export async function detectFromPort(
   let timer: NodeJS.Timeout | undefined;
   const timedOut = new Promise<never>((resolve, reject) => {
     timer = setTimeout(() => {
-      reject(new FirebaseError(timeoutMessage(discoveryTimeout)));
+      const originalError = "User code failed to load. Cannot determine backend specification.";
+      const error = `${originalError} Timeout after ${discoveryTimeout}. See https://firebase.google.com/docs/functions/tips#avoid_deployment_timeouts_during_initialization'`;
+      reject(new FirebaseError(error));
     }, discoveryTimeout);
   });
 
@@ -329,7 +267,11 @@ export async function detectFromOutputPath(
     const timer = setTimeout(() => {
       if (!resolved) {
         resolved = true;
-        reject(new FirebaseError(timeoutMessage(discoveryTimeout)));
+        reject(
+          new FirebaseError(
+            `User code failed to load. Cannot determine backend specification. Timeout after ${discoveryTimeout}ms`,
+          ),
+        );
       }
     }, discoveryTimeout);
 

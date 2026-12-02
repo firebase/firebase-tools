@@ -8,7 +8,6 @@ import nock from "../../../../test/helpers/nock";
 
 import * as api from "../../../../api";
 import { FirebaseError } from "../../../../error";
-import { logger } from "../../../../logger";
 import * as discovery from ".";
 import * as build from "../../build";
 
@@ -140,17 +139,6 @@ describe("detectFromPort", () => {
 
     const parsed = await discovery.detectFromPort(8080, "project", "nodejs16", 0, 500);
     expect(parsed).to.deep.equal(BUILD);
-  });
-
-  it("explains how to extend the timeout when it expires", async () => {
-    nock("http://127.0.0.1:8080").get("/__/functions.yaml").times(50).replyWithError({
-      message: "Still booting",
-      code: "ECONNREFUSED",
-    });
-
-    await expect(
-      discovery.detectFromPort(8080, "project", "nodejs16", 0, 300),
-    ).to.eventually.be.rejectedWith(FirebaseError, /FUNCTIONS_DISCOVERY_TIMEOUT/);
   });
 
   it("reports the crash when the server exits instead of blaming the timeout", async () => {
@@ -303,61 +291,5 @@ describe("watchDiscoveryProcess", () => {
 
     await watched.ended;
     expect(watched.hasEnded()).to.be.true;
-  });
-});
-
-describe("getFunctionDiscoveryTimeout", () => {
-  const ENV_VAR = TIMEOUT_ENV_VAR;
-
-  it("returns 0 when unset", () => {
-    expect(discovery.getFunctionDiscoveryTimeout()).to.equal(0);
-  });
-
-  it("reads a bare number as seconds", () => {
-    process.env[ENV_VAR] = "60";
-    expect(discovery.getFunctionDiscoveryTimeout()).to.equal(60_000);
-  });
-
-  it("accepts an explicit seconds suffix", () => {
-    process.env[ENV_VAR] = "60s";
-    expect(discovery.getFunctionDiscoveryTimeout()).to.equal(60_000);
-  });
-
-  it("accepts an explicit milliseconds suffix", () => {
-    process.env[ENV_VAR] = "60000ms";
-    expect(discovery.getFunctionDiscoveryTimeout()).to.equal(60_000);
-  });
-
-  it("ignores a value it cannot parse", () => {
-    process.env[ENV_VAR] = "one minute";
-    expect(discovery.getFunctionDiscoveryTimeout()).to.equal(0);
-  });
-
-  it("ignores a negative value rather than timing out instantly", () => {
-    process.env[ENV_VAR] = "-1";
-    expect(discovery.getFunctionDiscoveryTimeout()).to.equal(0);
-  });
-
-  it("parses once, so an emulator's per-worker calls do not repeat the warning", () => {
-    const warn = sinon.stub(logger, "warn");
-    try {
-      process.env[ENV_VAR] = "45000";
-      expect(discovery.getFunctionDiscoveryTimeout()).to.equal(45_000_000);
-      expect(discovery.getFunctionDiscoveryTimeout()).to.equal(45_000_000);
-      expect(warn).to.have.been.calledOnce;
-    } finally {
-      warn.restore();
-    }
-  });
-
-  it("warns when a bare value looks like milliseconds", () => {
-    const warn = sinon.stub(logger, "warn");
-    try {
-      process.env[ENV_VAR] = "30000";
-      expect(discovery.getFunctionDiscoveryTimeout()).to.equal(30_000_000);
-      expect(warn).to.have.been.calledWithMatch(/30000ms/);
-    } finally {
-      warn.restore();
-    }
   });
 });
