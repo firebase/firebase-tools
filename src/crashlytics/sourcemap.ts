@@ -457,7 +457,6 @@ export async function uploadMap(request: UploadRequest, attemptsRemaining = 0): 
 
     await gcs.upload(
       {
-        file: tmpArchive,
         stream,
       },
       uploadUri,

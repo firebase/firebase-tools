@@ -743,10 +743,8 @@ describe("crashlytics:sourcemap helpers", () => {
         {},
       ]);
       expect(uploadStub.callCount).to.equal(1);
-      expect(uploadStub.firstCall.args[0])
-        .to.have.property("file")
-        .that.matches(/\.zip$/);
       expect(uploadStub.firstCall.args[0]).to.have.property("stream");
+      expect(uploadStub.firstCall.args[0]).to.not.have.property("file");
       expect(uploadStub.firstCall.args[1]).to.equal(SIGNED_UPLOAD_URI);
       expect(uploadStub.firstCall.args[2]).to.deep.equal({
         "x-goog-content-length-range": "0,52428800",
@@ -1229,8 +1227,8 @@ describe("crashlytics:sourcemap helpers", () => {
         }),
       };
 
-      uploadStub.callsFake((source: { file: string }) => {
-        if (source.file.includes("file2.js")) {
+      uploadStub.callsFake((source: { stream: fs.ReadStream }) => {
+        if (String(source.stream.path).includes("file2.js")) {
           return Promise.reject(new Error("permanent upload error"));
         }
         return Promise.resolve({
@@ -1439,8 +1437,8 @@ describe("crashlytics:sourcemap helpers", () => {
         }),
       };
 
-      uploadStub.callsFake((source: { file: string }) => {
-        if (source.file.includes(path.basename(map2.name))) {
+      uploadStub.callsFake((source: { stream: fs.ReadStream }) => {
+        if (String(source.stream.path).includes(path.basename(map2.name))) {
           return Promise.reject(new Error("permanent upload error"));
         }
         return Promise.resolve({
