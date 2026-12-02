@@ -73,7 +73,10 @@ export class AppDistributionClient {
     });
   }
 
-  async updateReleaseNotes(releaseName: string, releaseNotes?: string): Promise<void> {
+  async updateReleaseNotes(
+    releaseName: string,
+    releaseNotes?: string,
+  ): Promise<Release | undefined> {
     if (!releaseNotes) {
       utils.logWarning("no release notes specified, skipping");
       return;
@@ -89,13 +92,17 @@ export class AppDistributionClient {
     };
     const queryParams = { updateMask: "release_notes.text" };
 
+    let response: ClientResponse<Release>;
     try {
-      await this.appDistroV1Client.patch(`/${releaseName}`, data, { queryParams });
+      response = await this.appDistroV1Client.patch<typeof data, Release>(`/${releaseName}`, data, {
+        queryParams,
+      });
     } catch (err: unknown) {
       throw new FirebaseError(`failed to update release notes with ${getErrMsg(err)}`);
     }
 
     utils.logSuccess("added release notes successfully");
+    return response.body;
   }
 
   async distribute(
@@ -278,10 +285,13 @@ export class AppDistributionClient {
   async createReleaseTest(
     releaseName: string,
     devices: TestDevice[],
-    aiInstructions?: AiInstructions,
-    loginCredential?: LoginCredential,
-    testCaseName?: string,
-    displayName?: string,
+    options: {
+      aiInstructions?: AiInstructions;
+      loginCredential?: LoginCredential;
+      testCaseName?: string;
+      displayName?: string;
+      resultsBucket?: string;
+    } = {},
   ): Promise<ReleaseTest> {
     try {
       const response = await this.appDistroV1AlphaClient.request<ReleaseTest, ReleaseTest>({
@@ -289,10 +299,11 @@ export class AppDistributionClient {
         path: `${releaseName}/tests`,
         body: {
           deviceExecutions: devices.map((device) => ({ device })),
-          loginCredential,
-          testCase: testCaseName,
-          aiInstructions: aiInstructions,
-          displayName: displayName,
+          loginCredential: options.loginCredential,
+          testCase: options.testCaseName,
+          aiInstructions: options.aiInstructions,
+          displayName: options.displayName,
+          resultsBucket: options.resultsBucket,
         },
       });
       return response.body;

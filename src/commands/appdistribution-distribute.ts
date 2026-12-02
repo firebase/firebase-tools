@@ -15,11 +15,13 @@ import {
   getLoginCredential,
   parseTestDevices,
   parseIntoStringArray,
+  getResultsBucket,
 } from "../appdistribution/options-parser-util";
 import {
   AabInfo,
   IntegrationState,
   LoginCredential,
+  Release,
   ReleaseTest,
   TestDevice,
 } from "../appdistribution/types";
@@ -85,9 +87,17 @@ export const command = new Command("appdistribution:distribute <release-binary-f
     "--test-case-ids-file <file>",
     "path to file with a comma- or newline-separated list of test case IDs.",
   )
+  .option(
+    "--results-bucket <bucket>",
+    "The name of a Google Cloud Storage bucket where raw results of any automated tests will be stored. If this flag is not set, Firebase creates a bucket for you. Note that the bucket must be owned by a billing-enabled project, and that using a non-default bucket will result in billing charges for the storage used.",
+  )
+  .help(
+    "With --json, the result field contains the uploaded release, including its URLs and updated release notes.",
+  )
   .before(requireAuth)
-  .action(async (file: string, options: any) => {
+  .action(async (file: string, options: any): Promise<Release> => {
     const appName = getAppName(options);
+    const resultsBucket = getResultsBucket(options.resultsBucket, appName);
     const distribution = new Distribution(file);
     const releaseNotes = getReleaseNotes(options.releaseNotes, options.releaseNotesFile);
     const testers = parseIntoStringArray(options.testers, options.testersFile);
@@ -107,7 +117,7 @@ export const command = new Command("appdistribution:distribute <release-binary-f
       passwordResourceName: options.testPasswordResource,
     });
 
-    await distribute(
+    return distribute(
       appName,
       distribution,
       testCases,
@@ -117,6 +127,7 @@ export const command = new Command("appdistribution:distribute <release-binary-f
       groups,
       options.testNonBlocking,
       loginCredential,
+      resultsBucket,
     );
   });
 
@@ -133,7 +144,8 @@ async function distribute(
   groups?: string[],
   testNonBlocking?: boolean,
   loginCredential?: LoginCredential,
-) {
+  resultsBucket?: string,
+): Promise<Release> {
   const requests = new AppDistributionClient();
   let aabInfo: AabInfo | undefined;
   if (distribution.distributionFileType() === DistributionFileType.AAB) {
@@ -180,7 +192,7 @@ async function distribute(
     }
   }
 
-  const release = await upload(requests, appName, distribution);
+  let release = await upload(requests, appName, distribution);
 
   // If this is an app bundle and the certificate was originally blank fetch the updated
   // certificate and print
@@ -200,7 +212,7 @@ async function distribute(
   }
 
   // Add release notes and distribute to testers/groups
-  await requests.updateReleaseNotes(release.name, releaseNotes);
+  release = (await requests.updateReleaseNotes(release.name, releaseNotes)) ?? release;
   await requests.distribute(release.name, testers, groups);
 
   // Run automated tests
@@ -210,18 +222,19 @@ async function distribute(
     if (!testCases.length) {
       // fallback to basic automated test
       releaseTestPromises.push(
-        requests.createReleaseTest(release.name, testDevices, undefined, loginCredential),
+        requests.createReleaseTest(release.name, testDevices, {
+          loginCredential,
+          resultsBucket,
+        }),
       );
     } else {
       for (const testCaseId of testCases) {
         releaseTestPromises.push(
-          requests.createReleaseTest(
-            release.name,
-            testDevices,
-            undefined,
+          requests.createReleaseTest(release.name, testDevices, {
             loginCredential,
-            `${appName}/testCases/${testCaseId}`,
-          ),
+            testCaseName: `${appName}/testCases/${testCaseId}`,
+            resultsBucket,
+          }),
         );
       }
     }
@@ -231,4 +244,6 @@ async function distribute(
       await awaitTestResults(releaseTests, requests);
     }
   }
+
+  return release;
 }

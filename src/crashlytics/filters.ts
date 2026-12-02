@@ -1,5 +1,7 @@
 import { z } from "zod";
 import { FirebaseError } from "../error";
+import { AppPlatform } from "../management/apps";
+import { parseAppPlatform } from "./utils";
 
 export const ApplicationIdSchema = z
   .string()
@@ -28,7 +30,10 @@ export const EventFilterSchema = z
         `Counts events originating from the given app versions. Must be obtained from the *displayName* field in an API response. `,
       ),
     issueId: z.string().optional().describe(`Count events for the given issue`),
-    issueVariantId: z.string().optional().describe(`Count events for the given issue variant`),
+    issueVariantId: z
+      .string()
+      .optional()
+      .describe(`Count events for the given issue variant. Only supported for mobile apps.`),
     issueErrorTypes: z
       .array(z.enum(["FATAL", "NON_FATAL", "ANR"]))
       .optional()
@@ -38,7 +43,7 @@ export const EventFilterSchema = z
     issueSignals: z
       .array(z.enum(["SIGNAL_EARLY", "SIGNAL_FRESH", "SIGNAL_REGRESSED", "SIGNAL_REPETITIVE"]))
       .optional()
-      .describe(`Counts events matching the given signals`),
+      .describe(`Counts events matching the given signals. Only supported for mobile apps.`),
     operatingSystemDisplayNames: z
       .array(z.string())
       .optional()
@@ -48,17 +53,34 @@ export const EventFilterSchema = z
     deviceDisplayNames: z
       .array(z.string())
       .optional()
-      .describe(`Must be obtained from the *displayName* field in an API response.`),
+      .describe(
+        `Must be obtained from the *displayName* field in an API response. Only supported for mobile apps.`,
+      ),
     deviceFormFactors: z
       .array(z.enum(["PHONE", "TABLET", "DESKTOP", "TV", "WATCH"]))
       .optional()
-      .describe(`Counts events originating from the given device form factors`),
+      .describe(
+        `Counts events originating from the given device form factors. Only supported for mobile apps.`,
+      ),
+    browserFilterDisplayNames: z
+      .array(z.string())
+      .optional()
+      .describe(
+        `Counts events originating from the given browser filter display names. Only supported for web apps.`,
+      ),
   })
   .optional()
   .describe(`Only events matching the given filters will be counted. All filters are optional. 
     If setting a time interval, set both intervalStartTime and intervalEndTime.`);
 
 export type EventFilter = z.infer<typeof EventFilterSchema>;
+
+export const FilterExpressionSchema = z
+  .string()
+  .optional()
+  .describe(
+    `An AIP-160 filter expression for custom keys (e.g. 'custom_keys.env = "prod"', 'custom_keys.experiment_id:*', or combined with 'AND' across different keys and 'OR' across values of one key). For reports, only supported on web apps; check the report's usage to see whether it supports filter_expression.`,
+  );
 
 // Most models seem to understand the flattened, camelCase representation better.
 // This maps those strings to the filter params the API expects.
@@ -74,6 +96,7 @@ const toolToParamMap: Record<string, string> = {
   operatingSystemDisplayNames: "filter.operating_system.display_names",
   deviceDisplayNames: "filter.device.display_names",
   deviceFormFactors: "filter.device.form_factors",
+  browserFilterDisplayNames: "filter.browser.display_names",
 };
 
 /**
@@ -105,9 +128,10 @@ const displayNamePattern = /^[^()]+\s+\([^()]+\)$/; // Regular expression like "
 /**
  * Perform some simplistic validation on filters and fill missing values.
  * @param filter filters to validate
+ * @param appId optional Firebase App ID used for platform-aware version validation
  * @throws FirebaseError if any of the filters are invalid.
  */
-export function validateEventFilters(filter: EventFilter = {}): EventFilter {
+export function validateEventFilters(filter: EventFilter = {}, appId?: string): EventFilter {
   if (!!filter.intervalStartTime && !filter.intervalEndTime) {
     // interval.end_time is required if interval.start_time is set but the agent likes to forget it
     filter.intervalEndTime = new Date().toISOString();
@@ -130,12 +154,16 @@ export function validateEventFilters(filter: EventFilter = {}): EventFilter {
       }
     });
   }
-  if (filter.versionDisplayNames) {
-    filter.versionDisplayNames.forEach((dn) => {
+  // For mobile apps, the API parses each version into a display and build version, so it must
+  // look like "2.4.0 (240)". Web apps have no build number, so plain versions are allowed.
+  if (filter.versionDisplayNames && parseAppPlatform(appId) !== AppPlatform.WEB) {
+    for (const dn of filter.versionDisplayNames) {
       if (!displayNamePattern.test(dn)) {
-        throw new FirebaseError("versionDisplayNames must match pattern 'version (build)'");
+        throw new FirebaseError(
+          `versionDisplayNames must match pattern 'version (build)' (e.g., "2.4.0 (240)"). Use the displayName values returned by the topVersions report.`,
+        );
       }
-    });
+    }
   }
   return filter;
 }

@@ -1,6 +1,6 @@
 import { expect } from "chai";
 import * as sinon from "sinon";
-import * as nock from "nock";
+import nock from "../../test/helpers/nock";
 import { firebaseApiOrigin } from "../../api";
 import * as pollUtils from "../../operation-poller";
 import {
@@ -37,12 +37,10 @@ describe("Provision module", () => {
     sandbox = sinon.createSandbox();
     pollOperationStub = sandbox.stub(pollUtils, "pollOperation");
     pollOperationStub.throws("Unexpected poll call");
-    nock.disableNetConnect();
   });
 
   afterEach(() => {
     sandbox.restore();
-    nock.enableNetConnect();
     nock.cleanAll();
   });
 

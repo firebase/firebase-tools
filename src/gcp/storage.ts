@@ -5,20 +5,26 @@ import { randomInt } from "crypto";
 
 import { firebaseStorageOrigin, storageOrigin } from "../api";
 import { Client } from "../apiv2";
-import { FirebaseError, getErrStatus } from "../error";
+import { FirebaseError, getError, getErrStatus, isObject } from "../error";
 import { logger } from "../logger";
 import { ensure } from "../ensureApiEnabled";
 import * as utils from "../utils";
 import { fieldMasks } from "./proto";
+import { Binding, isRetryableIamError, mergeBindings, Policy } from "./iam";
 
-/** Content Type **/
+const BUCKET_IAM_POLICY_VERSION = "3";
+const IAM_RETRY_COUNT = 7;
+const IAM_RETRY_INITIAL_DELAY_MS = 1000;
+const IAM_RETRY_MAX_DELAY_MS = 5000;
+
+/** Content Type */
 export enum ContentType {
   ZIP = "ZIP",
   TAR = "TAR",
 }
 
 /** Bucket Interface */
-interface BucketResponse {
+export interface BucketResponse {
   kind: string;
   id: string;
   selfLink: string;
@@ -66,13 +72,7 @@ interface BucketResponse {
       etag: string;
     },
   ];
-  iamConfiguration: {
-    publicAccessPrevention: string;
-    uniformBucketLevelAccess: {
-      enabled: boolean;
-      lockedTime: string;
-    };
-  };
+  iamConfiguration: BucketIamConfiguration;
   encryption: {
     defaultKmsKeyName: string;
   };
@@ -94,41 +94,31 @@ interface BucketResponse {
   versioning: {
     enabled: boolean;
   };
-  cors: [
-    {
-      origin: [string];
-      method: [string];
-      responseHeader: [string];
-      maxAgeSeconds: number;
-    },
-  ];
-  lifecycle: {
-    rule: [
-      {
-        action: {
-          type: string;
-          storageClass: string;
-        };
-        condition: {
-          age: number;
-          createdBefore: string;
-          customTimeBefore: string;
-          daysSinceCustomTime: number;
-          daysSinceNoncurrentTime: number;
-          isLive: boolean;
-          matchesStorageClass: [string];
-          noncurrentTimeBefore: string;
-          numNewerVersions: number;
-        };
-      },
-    ];
+  cors?: CorsRule[];
+  lifecycle?: {
+    rule: LifecycleRule[];
   };
+  autoclass?: Autoclass;
   labels: Record<string, string>;
   storageClass: string;
   billing: {
     requesterPays: boolean;
   };
   etag: string;
+}
+
+export type PublicAccessPrevention = "enforced" | "inherited";
+
+export interface BucketIamConfiguration {
+  publicAccessPrevention?: PublicAccessPrevention;
+  uniformBucketLevelAccess?: {
+    enabled: boolean;
+    lockedTime?: string;
+  };
+}
+
+export interface Autoclass {
+  enabled: boolean;
 }
 
 interface ListBucketsResponse {
@@ -145,6 +135,13 @@ interface GetDefaultBucketResponse {
   };
 }
 
+export interface CorsRule {
+  origin?: string[];
+  method?: string[];
+  responseHeader?: string[];
+  maxAgeSeconds?: number;
+}
+
 export interface UpsertBucketRequest {
   baseName: string;
   location: string;
@@ -152,23 +149,36 @@ export interface UpsertBucketRequest {
   lifecycle: {
     rule: LifecycleRule[];
   };
+  autoclass?: Autoclass;
 }
 
 export interface CreateBucketRequest {
   name: string;
   location: string;
   labels?: Record<string, string>;
-  lifecycle: {
+  lifecycle?: {
     rule: LifecycleRule[];
   };
+  cors?: CorsRule[];
+  autoclass?: Autoclass;
+  iamConfiguration?: BucketIamConfiguration;
 }
 
 export interface LifecycleRule {
   action: {
     type: string;
+    storageClass?: string;
   };
   condition: {
-    age: number;
+    age?: number;
+    createdBefore?: string;
+    customTimeBefore?: string;
+    daysSinceCustomTime?: number;
+    daysSinceNoncurrentTime?: number;
+    isLive?: boolean;
+    matchesStorageClass?: string[];
+    noncurrentTimeBefore?: string;
+    numNewerVersions?: number;
   };
 }
 
@@ -267,6 +277,7 @@ export async function uploadObject(
   /** Bucket to upload to. */
   bucketName: string,
   contentType?: ContentType,
+  maxSizeBytes?: number,
 ): Promise<{
   bucket: string;
   object: string;
@@ -286,13 +297,14 @@ export async function uploadObject(
 
   const localAPIClient = new Client({ urlPrefix: storageOrigin() });
   const location = `/${bucketName}/${path.basename(source.file)}`;
+  const rangeHeader = maxSizeBytes !== undefined ? `0,${maxSizeBytes}` : "0,123289600";
   const res = await localAPIClient.request({
     method: "PUT",
     path: location,
     headers: {
       "Content-Type":
         contentType === ContentType.TAR ? "application/octet-stream" : "application/zip",
-      "x-goog-content-length-range": "0,123289600",
+      "x-goog-content-length-range": rangeHeader,
     },
     body: source.stream,
   });
@@ -337,18 +349,41 @@ export async function getBucket(bucketName: string): Promise<BucketResponse> {
     const localAPIClient = new Client({ urlPrefix: storageOrigin() });
     const result = await localAPIClient.get<BucketResponse>(`/storage/v1/b/${bucketName}`);
     return result.body;
-  } catch (err: any) {
-    logger.debug(err);
+  } catch (err: unknown) {
+    const error = getError(err);
+    logger.debug(error);
     throw new FirebaseError("Failed to obtain the storage bucket", {
-      original: err,
+      original: error,
+      status: getErrStatus(err),
     });
   }
+}
+
+function extractApiErrorMessage(err: unknown): string | undefined {
+  if (!isObject(err) || !isObject(err.context) || !isObject(err.context.body)) {
+    return undefined;
+  }
+  const apiError = err.context.body.error;
+  if (typeof apiError === "string" && apiError.trim()) {
+    return apiError.trim();
+  }
+  if (
+    isObject(apiError) &&
+    typeof apiError.message === "string" &&
+    apiError.message.trim() &&
+    apiError.message !== "Unknown Error"
+  ) {
+    return apiError.message.trim();
+  }
+  return undefined;
 }
 
 /**
  * Creates a storage bucket on GCP.
  * Ref: https://cloud.google.com/storage/docs/json_api/v1/buckets/insert
- * @param {string} bucketName name of the storage bucket
+ * @param projectId GCP project identifier
+ * @param req bucket creation request payload
+ * @param projectPrivate whether to apply projectPrivate predefined ACLs
  * @return a bucket resource object
  */
 export async function createBucket(
@@ -359,9 +394,8 @@ export async function createBucket(
   const queryParams: Record<string, string> = {
     project: projectId,
   };
-  // TODO: This should probably be always on, but we need to audit the other cases of this method to
-  // make sure we don't break anything.
-  if (projectPrivate) {
+  // GCS rejects legacy predefined ACL query parameters when Uniform Bucket-Level Access is enabled.
+  if (projectPrivate && !req.iamConfiguration?.uniformBucketLevelAccess?.enabled) {
     queryParams["predefinedAcl"] = "projectPrivate";
     queryParams["predefinedDefaultObjectAcl"] = "projectPrivate";
   }
@@ -374,11 +408,19 @@ export async function createBucket(
       { queryParams },
     );
     return result.body;
-  } catch (err: any) {
-    logger.debug(err);
-    throw new FirebaseError("Failed to create the storage bucket", {
-      original: err,
-    });
+  } catch (err: unknown) {
+    const error = getError(err);
+    logger.debug(error);
+    const detail = extractApiErrorMessage(err) || error.message;
+    throw new FirebaseError(
+      detail
+        ? `Failed to create the storage bucket: ${detail}`
+        : "Failed to create the storage bucket",
+      {
+        original: error,
+        status: getErrStatus(err),
+      },
+    );
   }
 }
 
@@ -401,6 +443,8 @@ export async function patchBucket(
       "acl",
       "defaultObjectAcl",
       "lifecycle",
+      "cors",
+      "autoclass",
     );
     const result = await localAPIClient.patch<Partial<BucketResponse>, BucketResponse>(
       `/storage/v1/b/${bucketName}`,
@@ -408,10 +452,12 @@ export async function patchBucket(
       { queryParams: { updateMask: mask.join(",") } },
     );
     return result.body;
-  } catch (err: any) {
-    logger.debug(err);
+  } catch (err: unknown) {
+    const error = getError(err);
+    logger.debug(error);
     throw new FirebaseError("Failed to patch the storage bucket", {
-      original: err,
+      original: error,
+      status: getErrStatus(err),
     });
   }
 }
@@ -432,6 +478,8 @@ const dynamicDispatch = exports as {
   createBucket: typeof createBucket;
   patchBucket: typeof patchBucket;
   randomString: typeof randomString;
+  getBucketIamPolicy: typeof getBucketIamPolicy;
+  setBucketIamPolicy: typeof setBucketIamPolicy;
 };
 
 /**
@@ -488,6 +536,7 @@ export async function upsertBucket(opts: {
           labels: {
             [opts.req.purposeLabel]: "true",
           },
+          ...(opts.req.autoclass ? { autoclass: opts.req.autoclass } : {}),
         },
         true /* projectPrivate */,
       );
@@ -606,4 +655,83 @@ export async function getDownloadUrl(
       },
     );
   }
+}
+
+/**
+ * Fetches the IAM policy for a Cloud Storage bucket.
+ * Ref: https://cloud.google.com/storage/docs/json_api/v1/buckets/getIamPolicy
+ */
+export async function getBucketIamPolicy(bucketName: string): Promise<Policy> {
+  try {
+    const localAPIClient = new Client({ urlPrefix: storageOrigin() });
+    const response = await localAPIClient.get<Policy>(`/storage/v1/b/${bucketName}/iam`, {
+      queryParams: { optionsRequestedPolicyVersion: BUCKET_IAM_POLICY_VERSION },
+    });
+    return response.body;
+  } catch (err: unknown) {
+    const error = getError(err);
+    logger.debug(error);
+    throw new FirebaseError("Failed to get the storage bucket IAM policy", {
+      original: error,
+      status: getErrStatus(err),
+    });
+  }
+}
+
+/**
+ * Updates the IAM policy for a Cloud Storage bucket.
+ * Ref: https://cloud.google.com/storage/docs/json_api/v1/buckets/setIamPolicy
+ */
+export async function setBucketIamPolicy(bucketName: string, policy: Policy): Promise<Policy> {
+  try {
+    const localAPIClient = new Client({ urlPrefix: storageOrigin() });
+    const response = await localAPIClient.put<Policy, Policy>(
+      `/storage/v1/b/${bucketName}/iam`,
+      policy,
+    );
+    return response.body;
+  } catch (err: unknown) {
+    const error = getError(err);
+    logger.debug(error);
+    throw new FirebaseError("Failed to set the storage bucket IAM policy", {
+      original: error,
+      status: getErrStatus(err),
+    });
+  }
+}
+
+/**
+ * Ensures a service account holds the given IAM roles on a specific Cloud Storage bucket,
+ * retrying transient HTTP 409 etag conflicts and HTTP 400 service-agent replication lag.
+ */
+export async function addServiceAccountToBucketRoles(
+  bucketName: string,
+  serviceAccountEmail: string,
+  roles: string[],
+): Promise<Policy> {
+  const email = serviceAccountEmail.split("/").pop() || serviceAccountEmail;
+  const memberName = `serviceAccount:${email}`;
+  return await utils.retryWithBackoff(
+    async () => {
+      const policy = await dynamicDispatch.getBucketIamPolicy(bucketName);
+      policy.bindings = policy.bindings || [];
+
+      const requiredBindings: Binding[] = roles.map((role) => ({
+        role,
+        members: [memberName],
+      }));
+      const updated = mergeBindings(policy, requiredBindings);
+      if (!updated) {
+        return policy;
+      }
+
+      return await dynamicDispatch.setBucketIamPolicy(bucketName, policy);
+    },
+    {
+      retries: IAM_RETRY_COUNT,
+      delay: IAM_RETRY_INITIAL_DELAY_MS,
+      maxDelay: IAM_RETRY_MAX_DELAY_MS,
+      retryPredicate: isRetryableIamError,
+    },
+  );
 }

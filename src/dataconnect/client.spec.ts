@@ -7,6 +7,7 @@ import * as client from "./client";
 import { FirebaseError } from "../error";
 import * as types from "./types";
 
+// eslint-disable-next-line @typescript-eslint/no-var-requires, @typescript-eslint/no-unsafe-argument
 chai.use(require("chai-as-promised"));
 
 describe("client", () => {
@@ -69,6 +70,20 @@ describe("client", () => {
       expect(getStub).to.be.calledWith("projects/p/locations/l/services/s");
     });
 
+    it("getService with fields", async () => {
+      getStub.resolves({ body: { name: "service" } });
+
+      const service = await client.getService("projects/p/locations/l/services/s", [
+        "name",
+        "createTime",
+      ]);
+
+      expect(service).to.deep.equal({ name: "service" });
+      expect(getStub).to.be.calledWith("projects/p/locations/l/services/s", {
+        queryParams: { fields: "name,createTime" },
+      });
+    });
+
     it("listAllServices", async () => {
       getStub.resolves({ body: { services: [{ name: "s1" }, { name: "s2" }] } });
       const services = await client.listAllServices("project");
@@ -124,11 +139,16 @@ describe("client", () => {
       expect(getStub).to.be.calledWith("projects/p/locations/l/services/s/schemas/main");
     });
 
-    it("getSchema with schemaId", async () => {
+    it("getSchema with schemaId and fields", async () => {
       getStub.resolves({ body: { name: "schema" } });
-      const schema = await client.getSchema("projects/p/locations/l/services/s", "schemaId");
+      const schema = await client.getSchema("projects/p/locations/l/services/s", "schemaId", [
+        "name",
+        "datasources",
+      ]);
       expect(schema).to.deep.equal({ name: "schema" });
-      expect(getStub).to.be.calledWith("projects/p/locations/l/services/s/schemas/schemaId");
+      expect(getStub).to.be.calledWith("projects/p/locations/l/services/s/schemas/schemaId", {
+        queryParams: { fields: "name,datasources" },
+      });
     });
 
     it("getSchema returns undefined if not found", async () => {
@@ -163,6 +183,29 @@ describe("client", () => {
         schemaToUpsert,
         { queryParams: { allowMissing: "true", validateOnly: "false" } },
       );
+      expect(pollOperationStub).to.be.calledWith({
+        apiOrigin: "https://firebasedataconnect.googleapis.com",
+        apiVersion: "v1",
+        operationResourceName: "op-name",
+        masterTimeout: 300000,
+      });
+    });
+
+    it("executeSchemaMigration", async () => {
+      postStub.resolves({ body: { name: "op-name" } });
+      pollOperationStub.resolves({ done: true });
+      await client.executeSchemaMigration("projects/p/locations/l/services/s", [
+        { sql: "ALTER TABLE...", description: "test", destructive: false },
+      ]);
+      expect(postStub).to.be.calledWith("projects/p/locations/l/services/s/schemas/main:migrate", {
+        diffs: [{ sql: "ALTER TABLE...", description: "test", destructive: false }],
+      });
+      expect(pollOperationStub).to.be.calledWith({
+        apiOrigin: "https://firebasedataconnect.googleapis.com",
+        apiVersion: "v1",
+        operationResourceName: "op-name",
+        masterTimeout: 300000,
+      });
     });
 
     it("deleteSchema", async () => {
@@ -179,6 +222,18 @@ describe("client", () => {
       const connector = await client.getConnector("projects/p/locations/l/services/s/connectors/c");
       expect(connector).to.deep.equal({ name: "connector" });
       expect(getStub).to.be.calledWith("projects/p/locations/l/services/s/connectors/c");
+    });
+
+    it("getConnector with fields", async () => {
+      getStub.resolves({ body: { name: "connector" } });
+      const connector = await client.getConnector(
+        "projects/p/locations/l/services/s/connectors/c",
+        ["name", "source"],
+      );
+      expect(connector).to.deep.equal({ name: "connector" });
+      expect(getStub).to.be.calledWith("projects/p/locations/l/services/s/connectors/c", {
+        queryParams: { fields: "name,source" },
+      });
     });
 
     it("listConnectors", async () => {
@@ -205,6 +260,12 @@ describe("client", () => {
         "projects/p/locations/l/services/s/connectors/c?allow_missing=true",
         connectorToUpsert,
       );
+      expect(pollOperationStub).to.be.calledWith({
+        apiOrigin: "https://firebasedataconnect.googleapis.com",
+        apiVersion: "v1",
+        operationResourceName: "op-name",
+        masterTimeout: 300000,
+      });
     });
 
     it("deleteConnector", async () => {

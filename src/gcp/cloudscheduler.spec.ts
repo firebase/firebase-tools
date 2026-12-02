@@ -1,5 +1,5 @@
 import { expect } from "chai";
-import * as nock from "nock";
+import nock from "../test/helpers/nock";
 
 import { FirebaseError } from "../error";
 import * as api from "../api";
@@ -152,6 +152,51 @@ describe("cloudscheduler", () => {
         "Failed to create scheduler job projects/test-project/locations/us-east1/jobs/test: Request to https://cloudscheduler.googleapis.com/v1/projects/test-project/locations/us-east1/jobs had HTTP Error: 400, Unknown Error",
       );
 
+      expect(nock.isDone()).to.be.true;
+    });
+  });
+
+  describe("listLocations", () => {
+    afterEach(() => {
+      nock.cleanAll();
+    });
+
+    it("returns the location IDs", async () => {
+      nock(api.cloudschedulerOrigin())
+        .get(`/${VERSION}/projects/test-project/locations`)
+        .reply(200, {
+          locations: [{ locationId: "us-central1" }, { locationId: "europe-west9" }],
+        });
+
+      expect(await cloudscheduler.listLocations("test-project")).to.deep.equal([
+        "us-central1",
+        "europe-west9",
+      ]);
+      expect(nock.isDone()).to.be.true;
+    });
+
+    it("follows nextPageToken until every page is read", async () => {
+      nock(api.cloudschedulerOrigin())
+        .get(`/${VERSION}/projects/test-project/locations`)
+        .reply(200, { locations: [{ locationId: "us-central1" }], nextPageToken: "page2" });
+      nock(api.cloudschedulerOrigin())
+        .get(`/${VERSION}/projects/test-project/locations`)
+        .query({ pageToken: "page2" })
+        .reply(200, { locations: [{ locationId: "europe-west9" }] });
+
+      expect(await cloudscheduler.listLocations("test-project")).to.deep.equal([
+        "us-central1",
+        "europe-west9",
+      ]);
+      expect(nock.isDone()).to.be.true;
+    });
+
+    it("returns an empty array when locations is omitted", async () => {
+      nock(api.cloudschedulerOrigin())
+        .get(`/${VERSION}/projects/test-project/locations`)
+        .reply(200, {});
+
+      expect(await cloudscheduler.listLocations("test-project")).to.deep.equal([]);
       expect(nock.isDone()).to.be.true;
     });
   });

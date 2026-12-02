@@ -69,6 +69,11 @@ const orderedLogLevels = [
 ] as const;
 
 export class FirebaseMcpServer {
+  private static readonly CLI_VERSION_CHECK_TIMEOUT_MS = 2000;
+  private static readonly DEFAULT_FIREBASE_CLI_COMMAND = "firebase";
+  private static readonly FALLBACK_FIREBASE_CLI_COMMAND = "npx firebase-tools@latest";
+  private cliCommand?: string;
+
   private _ready = false;
   private _readyPromises: { resolve: () => void; reject: (err: unknown) => void }[] = [];
   private _pendingMessages: { level: LoggingLevel; data: unknown }[] = [];
@@ -80,7 +85,6 @@ export class FirebaseMcpServer {
   enabledTools?: string[];
   clientInfo?: { name?: string; version?: string };
   emulatorHubClient?: EmulatorHubClient;
-  private cliCommand?: string;
 
   // logging spec:
   // https://modelcontextprotocol.io/specification/2025-03-26/server/utilities/logging
@@ -136,6 +140,9 @@ export class FirebaseMcpServer {
       this.clientInfo = clientInfo;
       if (clientInfo?.name) {
         void this.trackGA4("mcp_client_connected");
+        if (!process.env.AI_AGENT?.trim()) {
+          process.env.AI_AGENT = clientInfo.name;
+        }
       }
       if (!this.clientInfo?.name) this.clientInfo = { name: "<unknown-client>" };
 
@@ -153,8 +160,6 @@ export class FirebaseMcpServer {
       this.currentLogLevel = params.level;
       return {};
     });
-
-    void this.detectProjectSetup();
   }
 
   /** Wait until initialization has finished. */
@@ -214,7 +219,7 @@ export class FirebaseMcpServer {
         return null;
       }),
     );
-    this.detectedFeatures = detected.filter((f) => !!f) as ServerFeature[];
+    this.detectedFeatures = detected.filter((f): f is ServerFeature => !!f);
     this.logger.debug(
       `detected features of Firebase MCP server:  ${this.detectedFeatures.join(", ") || "<none>"}`,
     );
@@ -298,7 +303,7 @@ export class FirebaseMcpServer {
     return getProjectId(await this.resolveOptions());
   }
 
-  async getAuthenticatedUser(skipAutoAuth: boolean = false): Promise<string | null> {
+  async getAuthenticatedUser(skipAutoAuth = false): Promise<string | null> {
     try {
       this.logger.debug("calling requireAuth");
       const email = await requireAuth(await this.resolveOptions(), skipAutoAuth);
@@ -329,14 +334,29 @@ export class FirebaseMcpServer {
 
   private _getFirebaseCliCommand(): string {
     if (!this.cliCommand) {
-      const testCommand = crossSpawn.sync("firebase --version");
-      this.cliCommand = testCommand.error ? "npx firebase-tools@latest" : "firebase";
+      try {
+        const testCommand = crossSpawn.sync(
+          FirebaseMcpServer.DEFAULT_FIREBASE_CLI_COMMAND,
+          ["--version"],
+          {
+            timeout: FirebaseMcpServer.CLI_VERSION_CHECK_TIMEOUT_MS,
+            stdio: "ignore",
+          },
+        );
+        this.cliCommand =
+          testCommand.error || testCommand.status !== 0
+            ? FirebaseMcpServer.FALLBACK_FIREBASE_CLI_COMMAND
+            : FirebaseMcpServer.DEFAULT_FIREBASE_CLI_COMMAND;
+      } catch {
+        this.cliCommand = FirebaseMcpServer.FALLBACK_FIREBASE_CLI_COMMAND;
+      }
     }
     return this.cliCommand;
   }
 
   async mcpListTools(): Promise<ListToolsResult> {
-    await Promise.all([this.detectActiveFeatures(), this.detectProjectRoot()]);
+    await this.detectProjectRoot();
+    await this.detectActiveFeatures();
     const hasActiveProject = !!(await this.getProjectId());
     await this.trackGA4("mcp_list_tools");
     const skipAutoAuthForStudio = isFirebaseStudio();
@@ -366,7 +386,7 @@ export class FirebaseMcpServer {
   async mcpCallTool(request: CallToolRequest): Promise<CallToolResult> {
     await this.detectProjectRoot();
     const toolName = request.params.name;
-    const toolArgs = request.params.arguments;
+    const toolArgs = request.params.arguments ?? {};
     const tool = await this.getTool(toolName);
     if (!tool) throw new Error(`Tool '${toolName}' could not be found.`);
 
@@ -414,7 +434,8 @@ export class FirebaseMcpServer {
   }
 
   async mcpListPrompts(): Promise<ListPromptsResult> {
-    await Promise.all([this.detectActiveFeatures(), this.detectProjectRoot()]);
+    await this.detectProjectRoot();
+    await this.detectActiveFeatures();
     const hasActiveProject = !!(await this.getProjectId());
     await this.trackGA4("mcp_list_prompts");
     const skipAutoAuthForStudio = isFirebaseStudio();
@@ -505,6 +526,11 @@ export class FirebaseMcpServer {
   }
 
   async start(options?: { useSSE?: boolean; port?: number }): Promise<void> {
+    void this.detectProjectSetup().catch((err: unknown) => {
+      this.logger.error(
+        `Failed to detect project setup: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    });
     if (options?.useSSE) {
       const app = express();
 
@@ -513,7 +539,7 @@ export class FirebaseMcpServer {
       const port = options.port || 3000;
       const transports: Record<string, SSEServerTransport> = {}; // session ID to transport
 
-      app.get("/sse", async (req: express.Request, res: express.Response) => {
+      const handleSse = async (req: express.Request, res: express.Response): Promise<void> => {
         this.logger.debug(`[SSE] GET /sse connection attempt from ${req.ip}`);
         try {
           const transport = new SSEServerTransport("/message", res);
@@ -540,9 +566,14 @@ export class FirebaseMcpServer {
         } catch (err) {
           this.logger.error(`[SSE] Connection error: ${err}`);
         }
+      };
+
+      // handleSse catches all errors and logs via this.logger.error
+      app.get("/sse", (req: express.Request, res: express.Response) => {
+        void handleSse(req, res);
       });
 
-      app.post("/message", async (req: express.Request, res: express.Response) => {
+      const handleMessage = async (req: express.Request, res: express.Response): Promise<void> => {
         const sessionId = req.query.sessionId as string;
         this.logger.debug(`[SSE] POST /message attempt for session ${sessionId}`);
 
@@ -561,6 +592,11 @@ export class FirebaseMcpServer {
           );
           res.status(400).send("No active SSE transport connection found for this session");
         }
+      };
+
+      // handleMessage catches all errors and logs via this.logger.error
+      app.post("/message", (req: express.Request, res: express.Response) => {
+        void handleMessage(req, res);
       });
 
       app.listen(port, "127.0.0.1", () => {
@@ -613,13 +649,19 @@ export class FirebaseMcpServer {
         while (this._pendingMessages.length) {
           const message = this._pendingMessages.shift();
           if (!message) continue;
-          this.server.sendLoggingMessage({
-            level: message.level,
-            data: message.data,
-          });
+          this.server
+            .sendLoggingMessage({
+              level: message.level,
+              data: message.data,
+            })
+            .catch(() => {
+              // Logging must never throw; the transport may already be closed.
+            });
         }
 
-        void this.server.sendLoggingMessage({ level, data });
+        this.server.sendLoggingMessage({ level, data }).catch(() => {
+          // Logging must never throw; the transport may already be closed.
+        });
       } else {
         this._pendingMessages.push({ level, data });
       }
@@ -630,6 +672,6 @@ export class FirebaseMcpServer {
         logLevel,
         (message: unknown) => logAtLevel(logLevel, message),
       ]),
-    ) as Record<LoggingLevel, (message: unknown) => Promise<void>>;
+    ) as Record<LoggingLevel, (message: unknown) => void>;
   }
 }

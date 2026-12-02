@@ -1,19 +1,11 @@
 import { expect } from "chai";
-import * as nock from "nock";
+import nock from "../test/helpers/nock";
 
 import * as cloudlogging from "./cloudlogging";
 import { FirebaseError } from "../error";
 import { cloudloggingOrigin } from "../api";
 
 describe("cloudlogging", () => {
-  before(() => {
-    nock.disableNetConnect();
-  });
-
-  after(() => {
-    nock.enableNetConnect();
-  });
-
   afterEach(() => {
     nock.cleanAll();
   });

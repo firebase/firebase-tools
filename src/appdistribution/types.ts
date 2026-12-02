@@ -85,10 +85,6 @@ export interface Tester {
   lastActivityTime: Date;
 }
 
-export interface CreateReleaseTestRequest {
-  releaseTest: ReleaseTest;
-}
-
 export interface TestDevice {
   model: string;
   version: string;
@@ -123,6 +119,7 @@ export interface ReleaseTest {
   testCase?: string;
   aiInstructions?: AiInstructions;
   displayName?: string;
+  resultsBucket?: string;
 }
 
 export interface AiStep {

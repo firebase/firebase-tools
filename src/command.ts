@@ -15,8 +15,11 @@ import { getProject } from "./management/projects";
 import { reconcileStudioFirebaseProject } from "./management/studio";
 import { requireAuth } from "./requireAuth";
 import { Options } from "./options";
-import { useConsoleLoggers } from "./logger";
-import { isFirebaseStudio } from "./env";
+import { isFirebaseStudio, detectAIAgent } from "./env";
+import * as experiments from "./experiments";
+import { showDeprecationWarningBefore, showDeprecationWarningAfter } from "./extensions/warnings";
+import { setNonInteractive } from "./prompt";
+import { logger } from "./logger";
 
 export interface CommandModule {
   load: () => void;
@@ -56,7 +59,6 @@ export class Command {
   };
   private befores: BeforeFunction[] = [];
   private helpText = "";
-  private client?: CLIClient;
   private positionalArgs: { name: string; required: boolean }[] = [];
 
   /**
@@ -156,7 +158,6 @@ export class Command {
    * @param client the client object (from src/index.js).
    */
   register(client: CLIClient): void {
-    this.client = client;
     const program = client.cli;
     const cmd = program.command(this.cmd);
     if (this.descriptionText) {
@@ -165,8 +166,7 @@ export class Command {
     if (this.aliases) {
       cmd.aliases(this.aliases);
     }
-    this.options.forEach((args) => {
-      const flags = args.shift();
+    this.options.forEach(([flags, ...args]) => {
       cmd.option(flags, ...args);
     });
 
@@ -199,9 +199,6 @@ export class Command {
       //   we would like is the following:
       //   > if (args.length > this.actionFn.length)
       if (args.length - 1 > cmd._args.length) {
-        if (!getInheritedOption(options, "json") && !options.isMCP) {
-          useConsoleLoggers();
-        }
         client.errorOut(
           new FirebaseError(
             `Too many arguments. Run ${clc.bold(
@@ -236,28 +233,28 @@ export class Command {
             });
           }
           const duration = Math.floor((process.uptime() - start) * 1000);
-          const trackSuccess = trackGA4(
-            "command_execution",
-            {
-              command_name: this.name,
-              result: "success",
-              interactive: getInheritedOption(options, "nonInteractive") ? "false" : "true",
-            },
-            duration,
-          );
-          if (!isEmulator) {
-            await withTimeout(5000, trackSuccess);
-          } else {
-            await withTimeout(
-              5000,
-              Promise.all([
-                trackSuccess,
+          try {
+            const trackSuccess = trackGA4(
+              "command_execution",
+              {
+                command_name: this.name,
+                result: "success",
+                interactive: getInheritedOption(options, "nonInteractive") ? "false" : "true",
+              },
+              duration,
+            );
+            const tracks = [trackSuccess];
+            if (isEmulator) {
+              tracks.push(
                 trackEmulator("command_success", {
                   command_name: this.name,
                   duration,
                 }),
-              ]),
-            );
+              );
+            }
+            await withTimeout(5000, Promise.all(tracks));
+          } catch (gaErr) {
+            logger.debug("Analytics tracking failed during success path:", gaErr);
           }
           process.exit();
         })
@@ -278,27 +275,30 @@ export class Command {
             });
           }
           const duration = Math.floor((process.uptime() - start) * 1000);
-          await withTimeout(
-            5000,
-            Promise.all([
-              trackGA4(
-                "command_execution",
-                {
+          try {
+            const trackError = trackGA4(
+              "command_execution",
+              {
+                command_name: this.name,
+                result: "error",
+                interactive: getInheritedOption(options, "nonInteractive") ? "false" : "true",
+              },
+              duration,
+            );
+            const tracks = [trackError];
+            if (isEmulator) {
+              tracks.push(
+                trackEmulator("command_error", {
                   command_name: this.name,
-                  result: "error",
-                  interactive: getInheritedOption(options, "nonInteractive") ? "false" : "true",
-                },
-                duration,
-              ),
-              isEmulator
-                ? trackEmulator("command_error", {
-                    command_name: this.name,
-                    duration,
-                    error_type: err.exit === 1 ? "user" : "unexpected",
-                  })
-                : Promise.resolve(),
-            ]),
-          );
+                  duration,
+                  error_type: err?.exit === 1 ? "user" : "unexpected",
+                }),
+              );
+            }
+            await withTimeout(5000, Promise.all(tracks));
+          } catch (gaErr) {
+            logger.debug("Analytics tracking failed during error path:", gaErr);
+          }
 
           client.errorOut(err);
         });
@@ -317,7 +317,8 @@ export class Command {
     if (
       !process.stdin.isTTY ||
       getInheritedOption(options, "nonInteractive") ||
-      getInheritedOption(options, "json") // --json implies --non-interactive.
+      getInheritedOption(options, "json") || // --json implies --non-interactive.
+      detectAIAgent() !== "unknown"
     ) {
       options.nonInteractive = true;
     }
@@ -327,12 +328,10 @@ export class Command {
       options.nonInteractive = false;
     }
 
+    setNonInteractive(!!options.nonInteractive);
+
     if (getInheritedOption(options, "debug")) {
       options.debug = true;
-    }
-
-    if (!getInheritedOption(options, "json") && !options.isMCP) {
-      useConsoleLoggers();
     }
 
     if (getInheritedOption(options, "config")) {
@@ -344,6 +343,16 @@ export class Command {
       // Handle cases where PowerShell replaces commas with spaces.
       // see https://github.com/firebase/firebase-tools/issues/7506
       options.only = onlyOption
+        .split(/[\s,]+/)
+        .filter(Boolean)
+        .join(",");
+    }
+
+    const exceptOption = getInheritedOption(options, "except");
+    if (exceptOption) {
+      // Handle cases where PowerShell replaces commas with spaces.
+      // see https://github.com/firebase/firebase-tools/issues/7506
+      options.except = exceptOption
         .split(/[\s,]+/)
         .filter(Boolean)
         .join(",");
@@ -472,10 +481,20 @@ export class Command {
       const options = last(args);
       await this.prepare(options);
 
+      if (this.name.startsWith("ext:") && experiments.isEnabled("extdeprecationwarnings")) {
+        await showDeprecationWarningBefore(this.name, options, args);
+      }
+
       for (const before of this.befores) {
         await before.fn(options, ...before.args);
       }
-      return this.actionFn(...args);
+      const result = await this.actionFn(...args);
+
+      if (this.name.startsWith("ext:") && experiments.isEnabled("extdeprecationwarnings")) {
+        showDeprecationWarningAfter(this.name, options);
+      }
+
+      return result;
     };
   }
 }
@@ -495,7 +514,7 @@ export function validateProjectId(project: string): void {
   if (PROJECT_ID_REGEX.test(project)) {
     return;
   }
-  trackGA4("error", {
+  void trackGA4("error", {
     error_type: "Error (User)",
     details: "Invalid project ID",
   });

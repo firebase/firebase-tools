@@ -1,6 +1,6 @@
 import { expect } from "chai";
 import * as sinon from "sinon";
-import * as nock from "nock";
+import nock from "./test/helpers/nock";
 import { configstore } from "./configstore";
 import * as track from "./track";
 import * as auth from "./auth";
@@ -19,12 +19,10 @@ describe("track", () => {
     configstoreGetStub = sandbox.stub(configstore, "get");
     configstoreSetStub = sandbox.stub(configstore, "set");
     getGlobalDefaultAccountStub = sandbox.stub(auth, "getGlobalDefaultAccount");
-    nock.disableNetConnect();
   });
 
   afterEach(() => {
     sandbox.restore();
-    nock.enableNetConnect();
     delete process.env.IS_FIREBASE_CLI;
     setFirebaseMcp(false);
     delete process.env.FIREBASE_CLI_MP_VALIDATE;

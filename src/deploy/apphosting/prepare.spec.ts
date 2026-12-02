@@ -1,6 +1,8 @@
 import { expect } from "chai";
 import * as sinon from "sinon";
+import * as os from "os";
 import * as path from "path";
+import * as crypto from "crypto";
 import * as backend from "../../apphosting/backend";
 import { Config } from "../../config";
 import * as apiEnabled from "../../ensureApiEnabled";
@@ -14,6 +16,7 @@ import prepare, {
   getBackendConfigs,
   injectEnvVarsFromApphostingConfig,
   injectAutoInitEnvVars,
+  injectAngularEnvVars,
 } from "./prepare";
 import * as localbuilds from "../../apphosting/localbuilds";
 import * as managementApps from "../../management/apps";
@@ -27,7 +30,8 @@ import { Options } from "../../options";
 import { AppHostingSingle } from "../../firebaseConfig";
 import * as fs from "fs";
 import * as fsAsync from "../../fsAsync";
-import { LOCAL_BUILD_DIR_NAME } from "../../apphosting/constants";
+import * as utils from "../../utils";
+import * as util from "./util";
 
 const BASE_OPTS = {
   cwd: "/",
@@ -50,6 +54,12 @@ function initializeContext(): Context {
 }
 
 describe("apphosting", () => {
+  const expectedPathHash = crypto
+    .createHash("md5")
+    .update(process.cwd())
+    .digest("hex")
+    .substring(0, 8);
+
   const opts = {
     ...BASE_OPTS,
     projectId: "my-project",
@@ -70,6 +80,7 @@ describe("apphosting", () => {
   let getGitRepositoryLinkStub: sinon.SinonStub;
   let assertEnabledStub: sinon.SinonStub;
   let addServiceAccountToRolesStub: sinon.SinonStub;
+  let tarArchiveStub: sinon.SinonStub;
 
   beforeEach(() => {
     sinon.stub(opts.config, "writeProjectFile").returns();
@@ -93,11 +104,15 @@ describe("apphosting", () => {
       .stub(resourceManager, "addServiceAccountToRoles")
       .resolves();
 
+    sinon.stub(os, "tmpdir").returns("/tmp");
     sinon.stub(fs, "existsSync").returns(false);
     sinon.stub(fs, "mkdirSync").returns(undefined);
     sinon.stub(fs, "rmSync").returns(undefined);
     sinon.stub(fs, "copyFileSync").returns(undefined);
     sinon.stub(fsAsync, "readdirRecursive").resolves([]);
+    tarArchiveStub = sinon
+      .stub(util, "createLocalBuildTarArchive")
+      .callsFake((cfg: AppHostingSingle) => Promise.resolve(`/tmp/${cfg.backendId}.tar.gz`));
   });
 
   afterEach(() => {
@@ -119,11 +134,6 @@ describe("apphosting", () => {
       };
       const context = initializeContext();
 
-      const annotations = {
-        adapterPackageName: "@apphosting/angular-adapter",
-        adapterVersion: "14.1",
-        framework: "nextjs",
-      };
       const buildConfig = {
         runCommand: "npm run build:prod",
         env: [],
@@ -131,12 +141,12 @@ describe("apphosting", () => {
       sinon.stub(localbuilds, "localBuild").resolves({
         outputFiles: ["./next/standalone"],
         buildConfig,
-        annotations,
       });
       listBackendsStub.onFirstCall().resolves({
         backends: [
           {
             name: "projects/my-project/locations/us-central1/backends/foo",
+            runtime: { value: "nodejs22" },
           },
         ],
       });
@@ -151,17 +161,78 @@ describe("apphosting", () => {
         localBuild: true,
       });
       expect(context.backendLocalBuilds["foo"]).to.deep.equal({
-        buildDir: "./next/standalone",
-        localBuildScratchDir: path.join(process.cwd(), `${LOCAL_BUILD_DIR_NAME}_foo`),
+        archive: "/tmp/foo.tar.gz",
+        rootDirectory: "",
         buildConfig,
-        annotations,
       });
+      // The tarball holds the build's output, from the scratch copy that the build ran in.
+      expect(tarArchiveStub).to.have.been.calledWith(
+        sinon.match({ backendId: "foo" }),
+        path.join(os.tmpdir(), `apphosting-local-build-foo-${expectedPathHash}`),
+        ["./next/standalone"],
+      );
       expect(addServiceAccountToRolesStub).to.have.been.calledWith(
         "my-project",
         apphosting.serviceAgentEmail("123456789"),
         ["roles/storage.objectViewer"],
         true,
       );
+    });
+
+    it("correctly includes runConfig from apphosting.yaml in localBuild buildConfig", async () => {
+      const optsWithLocalBuild = {
+        ...opts,
+        config: new Config({
+          apphosting: {
+            backendId: "foo",
+            rootDir: "/",
+            ignore: [],
+            localBuild: true,
+          },
+        }),
+      };
+      const context = initializeContext();
+
+      const yamlConfig = AppHostingYamlConfig.empty();
+      yamlConfig.runConfig = {
+        cpu: 2,
+        memoryMiB: 3072,
+        concurrency: 8,
+        minInstances: 1,
+        maxInstances: 10,
+      };
+      sinon.stub(apphostingConfig, "getAppHostingConfiguration").resolves(yamlConfig);
+
+      const buildConfig = {
+        runCommand: "npm run build:prod",
+        env: [],
+      };
+      sinon.stub(localbuilds, "localBuild").resolves({
+        outputFiles: ["./next/standalone"],
+        buildConfig,
+      });
+      listBackendsStub.onFirstCall().resolves({
+        backends: [
+          {
+            name: "projects/my-project/locations/us-central1/backends/foo",
+            runtime: { value: "nodejs22" },
+          },
+        ],
+      });
+
+      await prepare(context, optsWithLocalBuild);
+
+      expect(context.backendLocalBuilds["foo"].buildConfig).to.deep.equal({
+        runCommand: "npm run build:prod",
+        env: [],
+        runConfig: {
+          cpu: 2,
+          memoryMib: 3072,
+          concurrency: 8,
+          minInstances: 1,
+          maxInstances: 10,
+        },
+      });
     });
 
     it("supports multiple parallel local builds without directory clobbering", async () => {
@@ -208,47 +279,64 @@ describe("apphosting", () => {
       localBuildStub
         .withArgs(
           sinon.match.any,
-          sinon.match((p: string) => p.endsWith(`${LOCAL_BUILD_DIR_NAME}_backend-prod`)),
+          sinon.match(
+            (p: string) =>
+              p ===
+              path.join(os.tmpdir(), `apphosting-local-build-backend-prod-${expectedPathHash}`),
+          ),
           sinon.match.any,
         )
         .resolves({
           outputFiles: ["./next/standalone-prod"],
           buildConfig: { runCommand: "npm run build:prod", env: [] },
-          annotations: { framework: "nextjs" },
         });
       localBuildStub
         .withArgs(
           sinon.match.any,
-          sinon.match((p: string) => p.endsWith(`${LOCAL_BUILD_DIR_NAME}_backend-staging`)),
+          sinon.match(
+            (p: string) =>
+              p ===
+              path.join(os.tmpdir(), `apphosting-local-build-backend-staging-${expectedPathHash}`),
+          ),
           sinon.match.any,
         )
         .resolves({
           outputFiles: ["./next/standalone-staging"],
           buildConfig: { runCommand: "npm run build:staging", env: [] },
-          annotations: { framework: "nextjs" },
         });
 
       listBackendsStub.onFirstCall().resolves({
         backends: [
-          { name: "projects/my-project/locations/us-central1/backends/backend-prod" },
-          { name: "projects/my-project/locations/us-central1/backends/backend-staging" },
+          {
+            name: "projects/my-project/locations/us-central1/backends/backend-prod",
+            runtime: { value: "nodejs22" },
+          },
+          {
+            name: "projects/my-project/locations/us-central1/backends/backend-staging",
+            runtime: { value: "nodejs22" },
+          },
         ],
       });
 
       await prepare(context, optsWithMultipleLocalBuilds);
 
-      expect(context.backendLocalBuilds["backend-prod"].localBuildScratchDir).to.equal(
-        path.join(process.cwd(), `${LOCAL_BUILD_DIR_NAME}_backend-prod`),
+      // Each backend is built and tarred in its own scratch folder.
+      expect(tarArchiveStub).to.have.been.calledWith(
+        sinon.match({ backendId: "backend-prod" }),
+        path.join(os.tmpdir(), `apphosting-local-build-backend-prod-${expectedPathHash}`),
+        ["./next/standalone-prod"],
       );
-      expect(context.backendLocalBuilds["backend-staging"].localBuildScratchDir).to.equal(
-        path.join(process.cwd(), `${LOCAL_BUILD_DIR_NAME}_backend-staging`),
+      expect(tarArchiveStub).to.have.been.calledWith(
+        sinon.match({ backendId: "backend-staging" }),
+        path.join(os.tmpdir(), `apphosting-local-build-backend-staging-${expectedPathHash}`),
+        ["./next/standalone-staging"],
       );
 
-      expect(context.backendLocalBuilds["backend-prod"].buildDir).to.equal(
-        "./next/standalone-prod",
+      expect(context.backendLocalBuilds["backend-prod"].archive).to.equal(
+        "/tmp/backend-prod.tar.gz",
       );
-      expect(context.backendLocalBuilds["backend-staging"].buildDir).to.equal(
-        "./next/standalone-staging",
+      expect(context.backendLocalBuilds["backend-staging"].archive).to.equal(
+        "/tmp/backend-staging.tar.gz",
       );
     });
 
@@ -281,7 +369,6 @@ describe("apphosting", () => {
       const localBuildStub = sinon.stub(localbuilds, "localBuild").resolves({
         outputFiles: ["./next/standalone"],
         buildConfig: { runCommand: "npm run build", env: [] },
-        annotations: {},
       });
 
       listBackendsStub.onFirstCall().resolves({
@@ -289,6 +376,7 @@ describe("apphosting", () => {
           {
             name: "projects/my-project/locations/us-central1/backends/foo",
             appId: "my-app-id",
+            runtime: { value: "nodejs22" },
           },
         ],
       });
@@ -342,13 +430,13 @@ describe("apphosting", () => {
       const localBuildStub = sinon.stub(localbuilds, "localBuild").resolves({
         outputFiles: ["./next/standalone"],
         buildConfig: { runCommand: "npm run build", env: [] },
-        annotations: {},
       });
 
       listBackendsStub.onFirstCall().resolves({
         backends: [
           {
             name: "projects/my-project/locations/us-central1/backends/foo",
+            runtime: { value: "nodejs22" },
           },
         ],
       });
@@ -402,7 +490,7 @@ describe("apphosting", () => {
       }
     });
 
-    it("should fail if localBuild is specified and local build directory already exists", async () => {
+    it("should succeed and configure multiple output files/directories if localBuild produces them", async () => {
       const optsWithLocalBuild = {
         ...opts,
         config: new Config({
@@ -416,25 +504,57 @@ describe("apphosting", () => {
       };
       const context = initializeContext();
 
-      (fs.existsSync as sinon.SinonStub).callsFake((pathLike: fs.PathLike) => {
-        if (typeof pathLike === "string" && pathLike.endsWith(`${LOCAL_BUILD_DIR_NAME}_foo`)) {
-          return true;
-        }
-        return false;
+      sinon.stub(localbuilds, "localBuild").resolves({
+        outputFiles: ["./next/standalone", "./another/path"],
+        buildConfig: { runCommand: "npm run start" },
       });
-
       listBackendsStub.onFirstCall().resolves({
         backends: [
           {
             name: "projects/my-project/locations/us-central1/backends/foo",
+            runtime: { value: "nodejs22" },
           },
         ],
       });
 
-      await expect(prepare(context, optsWithLocalBuild)).to.be.rejectedWith(
-        FirebaseError,
-        "The local build scratch directory",
-      );
+      await prepare(context, optsWithLocalBuild);
+
+      expect(tarArchiveStub.firstCall.args[2]).to.deep.equal([
+        "./next/standalone",
+        "./another/path",
+      ]);
+    });
+
+    it("should succeed with outputFiles as [] if localBuild produces 0 output files/directories (e.g. Angular)", async () => {
+      const optsWithLocalBuild = {
+        ...opts,
+        config: new Config({
+          apphosting: {
+            backendId: "foo",
+            rootDir: "/",
+            ignore: [],
+            localBuild: true,
+          },
+        }),
+      };
+      const context = initializeContext();
+
+      sinon.stub(localbuilds, "localBuild").resolves({
+        outputFiles: [],
+        buildConfig: { runCommand: "npm run start" },
+      });
+      listBackendsStub.onFirstCall().resolves({
+        backends: [
+          {
+            name: "projects/my-project/locations/us-central1/backends/foo",
+            runtime: { value: "nodejs22" },
+          },
+        ],
+      });
+
+      await prepare(context, optsWithLocalBuild);
+
+      expect(tarArchiveStub.firstCall.args[2]).to.deep.equal([]);
     });
 
     it("links to existing backend if it already exists", async () => {
@@ -592,6 +712,56 @@ describe("apphosting", () => {
 
       expect(assertEnabledStub).to.not.have.been.calledWith("apphostinglocalbuilds");
     });
+
+    it("dynamically fetches the backend from the API if it is not found in the pre-fetched list (e.g., newly created)", async () => {
+      const optsWithLocalBuild = {
+        ...opts,
+        config: new Config({
+          apphosting: {
+            backendId: "newly-created-backend",
+            rootDir: "/",
+            ignore: [],
+            localBuild: true,
+          },
+        }),
+      };
+      const context = initializeContext();
+
+      const buildConfig = {
+        runCommand: "npm run build:prod",
+        env: [],
+      };
+      sinon.stub(localbuilds, "localBuild").resolves({
+        outputFiles: ["./next/standalone"],
+        buildConfig,
+      });
+
+      listBackendsStub.onFirstCall().resolves({
+        backends: [],
+      });
+
+      doSetupSourceDeployStub.resolves({ location: "us-central1" });
+      confirmStub.resolves(true);
+      checkboxStub.resolves(["newly-created-backend"]);
+
+      const getBackendStub = sinon.stub(apphosting, "getBackend").resolves({
+        name: "projects/my-project/locations/us-central1/backends/newly-created-backend",
+        runtime: { value: "nodejs22" },
+      } as unknown as apphosting.Backend);
+
+      await prepare(context, optsWithLocalBuild);
+
+      expect(getBackendStub).to.have.been.calledOnceWith(
+        "my-project",
+        "us-central1",
+        "newly-created-backend",
+      );
+      expect(context.backendLocalBuilds["newly-created-backend"]).to.deep.equal({
+        archive: "/tmp/newly-created-backend.tar.gz",
+        rootDirectory: "",
+        buildConfig,
+      });
+    });
   });
 
   describe("getBackendConfigs", () => {
@@ -726,51 +896,354 @@ describe("apphosting", () => {
         VAR2: { value: "override" },
         VAR3: { value: "val3" },
       });
+      expect(getAppHostingConfigurationStub).to.be.calledWith(sinon.match("/dir1"), false);
+      expect(getAppHostingConfigurationStub).to.be.calledWith(sinon.match("/dir2"), false);
+    });
+
+    it("extracts and merges runConfigs from multiple apphosting.yaml configs at the field level", async () => {
+      const configs = [
+        { backendId: "foo", rootDir: "/dir1", ignore: [] },
+        { backendId: "foo", rootDir: "/dir2", ignore: [] },
+      ];
+
+      const yamlConfig1 = AppHostingYamlConfig.empty();
+      yamlConfig1.runConfig = {
+        cpu: 1,
+        memoryMiB: 1024,
+        concurrency: 50,
+        minInstances: 1,
+      };
+
+      const yamlConfig2 = AppHostingYamlConfig.empty();
+      yamlConfig2.runConfig = {
+        cpu: 2,
+        maxInstances: 10,
+      };
+
+      getAppHostingConfigurationStub.withArgs(sinon.match("/dir1")).resolves(yamlConfig1);
+      getAppHostingConfigurationStub.withArgs(sinon.match("/dir2")).resolves(yamlConfig2);
+
+      const buildEnv: Record<string, EnvMap> = {};
+      const runtimeEnv: Record<string, EnvMap> = {};
+      const runConfigs: Record<string, apphosting.ApiRunConfig> = {};
+
+      await injectEnvVarsFromApphostingConfig(
+        configs as unknown as AppHostingSingle[],
+        opts as unknown as Options,
+        buildEnv,
+        runtimeEnv,
+        runConfigs,
+      );
+
+      expect(runConfigs["foo"]).to.deep.equal({
+        cpu: 2,
+        memoryMib: 1024,
+        concurrency: 50,
+        minInstances: 1,
+        maxInstances: 10,
+      });
     });
   });
 
   describe("injectAutoInitEnvVars", () => {
+    const cfg = { backendId: "foo", rootDir: "/", ignore: [] };
+    const backends = [
+      {
+        name: "projects/my-project/locations/us-central1/backends/foo",
+        appId: "my-app-id",
+      } as unknown as apphosting.Backend,
+    ];
+
     beforeEach(() => {
       sinon.stub(managementApps, "getAppConfig").resolves({
         appId: "my-app-id",
         projectId: "my-project",
       } as unknown as Awaited<ReturnType<typeof managementApps.getAppConfig>>);
       sinon.stub(apphostingUtils, "getAutoinitEnvVars").returns({
-        AUTO_VAR_1: "auto1",
-        USER_VAR_1: "auto_override",
+        FIREBASE_WEBAPP_CONFIG: "auto_webapp_config",
+        FIREBASE_CONFIG: "auto_override",
       });
     });
 
-    it("injects auto-init variables but respects existing explicitly defined variables", async () => {
-      const cfg = { backendId: "foo", rootDir: "/", ignore: [] };
-      const backends = [
-        {
-          name: "projects/my-project/locations/us-central1/backends/foo",
-          appId: "my-app-id",
-        } as unknown as apphosting.Backend,
-      ];
+    it("injects both variables into the build, but only FIREBASE_CONFIG into the runtime", async () => {
+      const buildEnv: Record<string, EnvMap> = { foo: {} };
+      const runtimeEnv: Record<string, EnvMap> = { foo: {} };
 
-      // Build and runtime envs inherently start with USER_VAR_1 already set
+      await injectAutoInitEnvVars(cfg, backends, buildEnv, runtimeEnv);
+
+      expect(buildEnv["foo"]).to.deep.equal({
+        FIREBASE_WEBAPP_CONFIG: { value: "auto_webapp_config" },
+        FIREBASE_CONFIG: { value: "auto_override" },
+      });
+      // Like remote builds, the runtime doesn't get FIREBASE_WEBAPP_CONFIG.
+      expect(runtimeEnv["foo"]).to.deep.equal({ FIREBASE_CONFIG: { value: "auto_override" } });
+    });
+
+    it("injects auto-init variables but respects existing explicitly defined variables", async () => {
+      // Build and runtime envs inherently start with FIREBASE_CONFIG already set
       const buildEnv: Record<string, EnvMap> = {
         foo: {
-          USER_VAR_1: { value: "user_defined_value" },
+          FIREBASE_CONFIG: { value: "user_defined_value" },
         },
       };
 
       const runtimeEnv: Record<string, EnvMap> = {
         foo: {
-          USER_VAR_1: { value: "user_defined_value" },
+          FIREBASE_CONFIG: { value: "user_defined_value" },
         },
       };
 
       await injectAutoInitEnvVars(cfg, backends, buildEnv, runtimeEnv);
 
-      // It should NOT overwrite USER_VAR_1, but it SHOULD add AUTO_VAR_1
-      expect(buildEnv["foo"]["USER_VAR_1"]?.value).to.equal("user_defined_value");
-      expect(buildEnv["foo"]["AUTO_VAR_1"]?.value).to.equal("auto1");
+      // It should NOT overwrite FIREBASE_CONFIG, but it SHOULD add FIREBASE_WEBAPP_CONFIG to the build
+      expect(buildEnv["foo"]["FIREBASE_CONFIG"]?.value).to.equal("user_defined_value");
+      expect(buildEnv["foo"]["FIREBASE_WEBAPP_CONFIG"]?.value).to.equal("auto_webapp_config");
 
-      expect(runtimeEnv["foo"]["USER_VAR_1"]?.value).to.equal("user_defined_value");
-      expect(runtimeEnv["foo"]["AUTO_VAR_1"]?.value).to.equal("auto1");
+      expect(runtimeEnv["foo"]["FIREBASE_CONFIG"]?.value).to.equal("user_defined_value");
+      expect(runtimeEnv["foo"]).not.to.have.property("FIREBASE_WEBAPP_CONFIG");
+    });
+  });
+
+  describe("injectAngularEnvVars", () => {
+    let existsStub: sinon.SinonStub;
+    let readFileSyncStub: sinon.SinonStub;
+
+    beforeEach(() => {
+      existsStub = fs.existsSync as sinon.SinonStub;
+      readFileSyncStub = sinon.stub(fs, "readFileSync");
+    });
+
+    it("should do nothing for non-Angular applications", async () => {
+      const cfg: AppHostingSingle = { backendId: "foo", rootDir: "/", ignore: [] };
+      const buildEnv: Record<string, EnvMap> = { foo: {} };
+      const runtimeEnv: Record<string, EnvMap> = { foo: {} };
+
+      existsStub.returns(false);
+
+      await injectAngularEnvVars(
+        cfg,
+        "/app-dir",
+        "my-project",
+        "us-central1",
+        buildEnv,
+        runtimeEnv,
+      );
+
+      expect(buildEnv["foo"]).to.be.empty;
+      expect(runtimeEnv["foo"]).to.be.empty;
+    });
+
+    it("should inject defaults for Angular applications when headers are missing", async () => {
+      const cfg: AppHostingSingle = { backendId: "foo", rootDir: "/", ignore: [] };
+      const buildEnv: Record<string, EnvMap> = { foo: {} };
+      const runtimeEnv: Record<string, EnvMap> = { foo: {} };
+
+      existsStub.withArgs(sinon.match("package.json")).returns(true);
+      readFileSyncStub.withArgs(sinon.match("package.json")).returns(
+        JSON.stringify({
+          dependencies: {
+            "@angular/core": "^19.0.0",
+          },
+        }),
+      );
+
+      await injectAngularEnvVars(
+        cfg,
+        "/app-dir",
+        "my-project",
+        "us-central1",
+        buildEnv,
+        runtimeEnv,
+      );
+
+      expect(runtimeEnv["foo"]["NG_TRUST_PROXY_HEADERS"]).to.deep.equal({
+        value: "x-forwarded-host,x-forwarded-port,x-forwarded-proto,x-forwarded-for",
+        availability: ["RUNTIME"],
+      });
+      expect(runtimeEnv["foo"]["NG_ALLOWED_HOSTS"]).to.deep.equal({
+        value:
+          "foo-123456789.us-central1.run.app,foo--my-project.us-central1.hosted.app,foo--my-project.web.app,foo--my-project.firebaseapp.com",
+        availability: ["RUNTIME"],
+      });
+    });
+
+    it("should NOT override user-defined NG_TRUST_PROXY_HEADERS if it is a subset of allowed values", async () => {
+      const cfg: AppHostingSingle = { backendId: "foo", rootDir: "/", ignore: [] };
+      const buildEnv: Record<string, EnvMap> = { foo: {} };
+      const runtimeEnv: Record<string, EnvMap> = {
+        foo: {
+          NG_TRUST_PROXY_HEADERS: {
+            value: "x-forwarded-host,x-forwarded-proto",
+            availability: ["RUNTIME"],
+          },
+        },
+      };
+
+      existsStub.withArgs(sinon.match("package.json")).returns(true);
+      readFileSyncStub.returns(
+        JSON.stringify({
+          dependencies: { "@angular/core": "^19.0.0" },
+        }),
+      );
+
+      const warningSpy = sinon.spy(utils, "logLabeledWarning");
+
+      await injectAngularEnvVars(
+        cfg,
+        "/app-dir",
+        "my-project",
+        "us-central1",
+        buildEnv,
+        runtimeEnv,
+      );
+
+      expect(runtimeEnv["foo"]["NG_TRUST_PROXY_HEADERS"]).to.deep.equal({
+        value: "x-forwarded-host,x-forwarded-proto",
+        availability: ["RUNTIME"],
+      });
+      expect(warningSpy).to.not.have.been.called;
+    });
+
+    it("should throw a FirebaseError if user-defined NG_TRUST_PROXY_HEADERS contains invalid headers", async () => {
+      const cfg: AppHostingSingle = { backendId: "foo", rootDir: "/", ignore: [] };
+      const buildEnv: Record<string, EnvMap> = { foo: {} };
+      const runtimeEnv: Record<string, EnvMap> = {
+        foo: {
+          NG_TRUST_PROXY_HEADERS: {
+            value: "x-forwarded-host,invalid-header",
+            availability: ["RUNTIME"],
+          },
+        },
+      };
+
+      existsStub.withArgs(sinon.match("package.json")).returns(true);
+      readFileSyncStub.returns(
+        JSON.stringify({
+          dependencies: { "@angular/core": "^19.0.0" },
+        }),
+      );
+
+      await expect(
+        injectAngularEnvVars(cfg, "/app-dir", "my-project", "us-central1", buildEnv, runtimeEnv),
+      ).to.be.rejectedWith(
+        FirebaseError,
+        /User-defined RUNTIME environment variable NG_TRUST_PROXY_HEADERS contains invalid headers/,
+      );
+    });
+
+    it("should override user-defined NG_TRUST_PROXY_HEADERS but NOT log a warning if defined as BUILD-only variable", async () => {
+      const cfg: AppHostingSingle = { backendId: "foo", rootDir: "/", ignore: [] };
+      const buildEnv: Record<string, EnvMap> = {
+        foo: {
+          NG_TRUST_PROXY_HEADERS: {
+            value: "x-forwarded-host,x-forwarded-proto",
+            availability: ["BUILD"],
+          },
+        },
+      };
+      const runtimeEnv: Record<string, EnvMap> = { foo: {} };
+
+      existsStub.withArgs(sinon.match("package.json")).returns(true);
+      readFileSyncStub.returns(
+        JSON.stringify({
+          dependencies: { "@angular/core": "^19.0.0" },
+        }),
+      );
+
+      const warningSpy = sinon.spy(utils, "logLabeledWarning");
+
+      await injectAngularEnvVars(
+        cfg,
+        "/app-dir",
+        "my-project",
+        "us-central1",
+        buildEnv,
+        runtimeEnv,
+      );
+
+      expect(runtimeEnv["foo"]["NG_TRUST_PROXY_HEADERS"]).to.deep.equal({
+        value: "x-forwarded-host,x-forwarded-port,x-forwarded-proto,x-forwarded-for",
+        availability: ["RUNTIME"],
+      });
+      expect(buildEnv["foo"]["NG_TRUST_PROXY_HEADERS"]).to.deep.equal({
+        value: "x-forwarded-host,x-forwarded-proto",
+        availability: ["BUILD"],
+      });
+      expect(warningSpy).to.not.have.been.called;
+    });
+
+    it("should NOT inject default NG_ALLOWED_HOSTS if user has defined it as RUNTIME variable", async () => {
+      const cfg: AppHostingSingle = { backendId: "foo", rootDir: "/", ignore: [] };
+      const buildEnv: Record<string, EnvMap> = { foo: {} };
+      const runtimeEnv: Record<string, EnvMap> = {
+        foo: {
+          NG_ALLOWED_HOSTS: {
+            value: "MY-CUSTOM-DOMAIN.COM",
+            availability: ["RUNTIME"],
+          },
+        },
+      };
+
+      existsStub.withArgs(sinon.match("package.json")).returns(true);
+      readFileSyncStub.returns(
+        JSON.stringify({
+          dependencies: { "@angular/core": "^19.0.0" },
+        }),
+      );
+
+      await injectAngularEnvVars(
+        cfg,
+        "/app-dir",
+        "my-project",
+        "us-central1",
+        buildEnv,
+        runtimeEnv,
+      );
+
+      expect(runtimeEnv["foo"]["NG_ALLOWED_HOSTS"]).to.deep.equal({
+        value: "MY-CUSTOM-DOMAIN.COM",
+        availability: ["RUNTIME"],
+      });
+      expect(buildEnv["foo"]["NG_ALLOWED_HOSTS"]).to.be.undefined;
+    });
+
+    it("should inject default NG_ALLOWED_HOSTS into runtimeEnv if user defined it as a BUILD-only variable", async () => {
+      const cfg: AppHostingSingle = { backendId: "foo", rootDir: "/", ignore: [] };
+      const buildEnv: Record<string, EnvMap> = {
+        foo: {
+          NG_ALLOWED_HOSTS: {
+            value: "MY-CUSTOM-DOMAIN.COM,foo-123456789.us-central1.run.app,Another-Domain.com",
+            availability: ["BUILD"],
+          },
+        },
+      };
+      const runtimeEnv: Record<string, EnvMap> = { foo: {} };
+
+      existsStub.withArgs(sinon.match("package.json")).returns(true);
+      readFileSyncStub.returns(
+        JSON.stringify({
+          dependencies: { "@angular/core": "^19.0.0" },
+        }),
+      );
+
+      await injectAngularEnvVars(
+        cfg,
+        "/app-dir",
+        "my-project",
+        "us-central1",
+        buildEnv,
+        runtimeEnv,
+      );
+
+      expect(runtimeEnv["foo"]["NG_ALLOWED_HOSTS"]).to.deep.equal({
+        value:
+          "foo-123456789.us-central1.run.app,foo--my-project.us-central1.hosted.app,foo--my-project.web.app,foo--my-project.firebaseapp.com",
+        availability: ["RUNTIME"],
+      });
+      expect(buildEnv["foo"]["NG_ALLOWED_HOSTS"]).to.deep.equal({
+        value: "MY-CUSTOM-DOMAIN.COM,foo-123456789.us-central1.run.app,Another-Domain.com",
+        availability: ["BUILD"],
+      });
     });
   });
 });

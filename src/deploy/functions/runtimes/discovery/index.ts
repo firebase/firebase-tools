@@ -1,4 +1,3 @@
-import fetch, { Response } from "node-fetch";
 import * as fs from "fs";
 import * as path from "path";
 import * as yaml from "yaml";
@@ -97,9 +96,11 @@ export async function detectFromPort(
       res = await Promise.race([fetch(url), timedOut]);
       break;
     } catch (err: any) {
+      const realErr = err?.cause || err;
       if (
         err?.name === "FetchError" ||
-        ["ECONNREFUSED", "ECONNRESET", "ETIMEDOUT"].includes(err?.code)
+        realErr?.name === "FetchError" ||
+        ["ECONNREFUSED", "ECONNRESET", "ETIMEDOUT"].includes(realErr?.code)
       ) {
         continue;
       }
@@ -161,7 +162,7 @@ export async function detectFromOutputPath(
       stderrBuffer += chunk.toString();
     });
 
-    childProcess.on("exit", async (code: number | null) => {
+    const onExit = async (code: number | null): Promise<void> => {
       if (!resolved) {
         clearTimeout(timer);
         resolved = true;
@@ -191,6 +192,11 @@ export async function detectFromOutputPath(
           }
         }
       }
+    };
+
+    // onExit catches and routes all outcomes and errors to resolve or reject
+    childProcess.on("exit", (code: number | null) => {
+      void onExit(code);
     });
 
     childProcess.on("error", (err: Error) => {

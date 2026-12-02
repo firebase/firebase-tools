@@ -6,6 +6,7 @@ import * as tmp from "tmp";
 
 import { Client } from "./apiv2";
 import { FirebaseError } from "./error";
+import { streamToString } from "./streamUtils";
 
 /**
  * Downloads the resource at `remoteUrl` to a temporary file.
@@ -28,7 +29,8 @@ export async function downloadToTmp(remoteUrl: string, auth = false): Promise<st
     resolveOnHTTPError: true,
   });
   if (res.status !== 200) {
-    throw new FirebaseError(`download failed, status ${res.status}: ${await res.response.text()}`, {
+    const errorText = await streamToString(res.body);
+    throw new FirebaseError(`download failed, status ${res.status}: ${errorText}`, {
       status: res.status,
     });
   }
@@ -77,6 +79,7 @@ export function validateChecksum(
   return new Promise((resolve, reject) => {
     const hash = crypto.createHash(algorithm);
     const stream = fs.createReadStream(filepath);
+    stream.on("error", reject);
     stream.on("data", (data: Buffer | string) => hash.update(data));
     stream.on("end", () => {
       const checksum = hash.digest("hex");
@@ -84,7 +87,7 @@ export function validateChecksum(
         ? resolve()
         : reject(
             new FirebaseError(
-              `download failed, expected checksum ${expectedChecksum} but got ${checksum}`,
+              `download failed, expected ${algorithm} checksum ${expectedChecksum} but got ${checksum}`,
               { exit: 1 },
             ),
           );

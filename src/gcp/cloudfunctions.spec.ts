@@ -1,5 +1,5 @@
 import { expect } from "chai";
-import * as nock from "nock";
+import nock from "../test/helpers/nock";
 
 import { functionsOrigin } from "../api";
 
@@ -41,13 +41,8 @@ describe("cloudfunctions", () => {
     status: "ACTIVE",
   };
 
-  before(() => {
-    nock.disableNetConnect();
-  });
-
   after(() => {
     expect(nock.isDone()).to.be.true;
-    nock.enableNetConnect();
   });
 
   describe("functionFromEndpoint", () => {
