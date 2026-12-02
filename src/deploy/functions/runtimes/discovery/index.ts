@@ -57,7 +57,7 @@ function parseDiscoveryTimeout(raw: string): number {
     return value;
   }
 
-  if (value >= SUSPICIOUS_SECONDS) {
+  if (!match[2] && value >= SUSPICIOUS_SECONDS) {
     logger.warn(
       `${TIMEOUT_OVERRIDE_ENV_VAR}=${raw} is being read as ${value} seconds ` +
         `(${(value / 3600).toFixed(1)} hours). If you meant milliseconds, write ${raw}ms.`,

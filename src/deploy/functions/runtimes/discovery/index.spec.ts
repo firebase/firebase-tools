@@ -206,4 +206,15 @@ describe("getFunctionDiscoveryTimeout", () => {
       warn.restore();
     }
   });
+
+  it("does not warn about a large value with an explicit seconds suffix", () => {
+    const warn = sinon.stub(logger, "warn");
+    try {
+      process.env[ENV_VAR] = "900s";
+      expect(discovery.getFunctionDiscoveryTimeout()).to.equal(900_000);
+      expect(warn).to.not.have.been.called;
+    } finally {
+      warn.restore();
+    }
+  });
 });
