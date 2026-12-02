@@ -55,15 +55,25 @@ export function requireAppId(options: CrashlyticsCommandOptions): string {
   return appId;
 }
 
+const EVENT_PATH_PATTERN = /\/events\/([^/]+)$/;
+
 /**
- * Returns the short event ID (the last path segment, without any query string) from a
- * `sampleEvent` resource name, for use with `crashlytics:events:get`.
+ * Returns the short event ID (the path segment after `/events/`, without any query string)
+ * from a `sampleEvent` resource name, for use with `crashlytics:events:get`.
+ * Returns `""` if a slash-separated path does not end with `/events/{eventId}`.
  *
  * Mobile: `projects/{projectNumber}/apps/{appId}/events/{sessionId}_{eventId}` -> `{sessionId}_{eventId}`
  * Web: `projects/{projectId}/apps/{appId}/events/{eventId}?sessionEventKey={sessionId}` -> `{eventId}`
  */
 export function shortEventId(sampleEvent?: string): string {
-  return sampleEvent?.split("/").pop()?.split("?")[0] || "";
+  const path = sampleEvent?.split("?")[0].trim();
+  if (!path) {
+    return "";
+  }
+  if (!path.includes("/")) {
+    return path;
+  }
+  return path.match(EVENT_PATH_PATTERN)?.[1] || "";
 }
 
 /**

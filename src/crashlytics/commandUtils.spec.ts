@@ -73,12 +73,37 @@ describe("crashlytics commandUtils", () => {
     it("should pass through an already-short event ID", () => {
       expect(shortEventId("1tsuq1we3blj5")).to.equal("1tsuq1we3blj5");
       expect(shortEventId("1tsuq1we3blj5?sessionEventKey=sess-abc")).to.equal("1tsuq1we3blj5");
+      expect(shortEventId("1tsuq1we3blj5?sessionEventKey=a/b")).to.equal("1tsuq1we3blj5");
+    });
+
+    it("should extract the event ID even when another path segment is named events", () => {
+      expect(shortEventId(`projects/events/apps/${androidAppId}/events/evt_1`)).to.equal("evt_1");
+    });
+
+    it("should return an empty string for malformed or non-event resource paths", () => {
+      expect(shortEventId(`projects/1234567890/apps/${androidAppId}`)).to.equal("");
+      expect(shortEventId("projects/1234567890")).to.equal("");
+      expect(shortEventId(`projects/1234567890/apps/${androidAppId}/issues/issue_123`)).to.equal(
+        "",
+      );
+      expect(shortEventId(`projects/1234567890/apps/${androidAppId}/events/evt_1/extra`)).to.equal(
+        "",
+      );
+      expect(shortEventId(`projects/1234567890/apps/${androidAppId}/events/evt_1/`)).to.equal("");
+      expect(shortEventId(`projects/events/apps/${androidAppId}`)).to.equal("");
+      expect(
+        shortEventId(`projects/1234567890/apps/${androidAppId}?redirect=/events/evt_1`),
+      ).to.equal("");
     });
 
     it("should return an empty string when there is no usable event ID", () => {
       expect(shortEventId(undefined)).to.equal("");
       expect(shortEventId("")).to.equal("");
+      expect(shortEventId("   ")).to.equal("");
       expect(shortEventId(`projects/1234567890/apps/${androidAppId}/events/`)).to.equal("");
+      expect(
+        shortEventId(`projects/1234567890/apps/${androidAppId}/events/?sessionEventKey=sess-abc`),
+      ).to.equal("");
       expect(shortEventId("?sessionEventKey=sess-abc")).to.equal("");
     });
   });
