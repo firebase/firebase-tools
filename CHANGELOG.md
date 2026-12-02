@@ -9,3 +9,5 @@
   - Updated the Golang dependency version to 1.26.11.
 - Added the uploaded release, including its URLs and updated release notes, to the `result` field of `appdistribution:distribute --json` output.
 - Added Unity app and Crashlytics auto-detection to the Firebase MCP server, improved Flutter app and Crashlytics detection, and fixed MCP project directory resolution when no `firebase.json` is present.
+- Added experimental support for Firebase SQL Connect (Data Connect) `onMutationExecuted` Cloud Functions triggers in the Emulator Suite. Enable with `firebase experiments:enable fsceventtriggers` and run the `dataconnect`, `functions`, and `eventarc` emulators together. (#10814)
+- Fixed the Eventarc emulator to honor `eventFilterPathPatterns` (wildcard path patterns) when matching custom event triggers.

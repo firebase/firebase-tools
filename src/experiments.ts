@@ -274,6 +274,16 @@ export const ALL_EXPERIMENTS = experiments({
     default: false,
     public: false,
   },
+  fsceventtriggers: {
+    shortDescription:
+      "Enable Firebase SQL Connect (Data Connect) onMutationExecuted triggers in the Functions emulator.",
+    fullDescription:
+      "Routes Data Connect mutation events from the Data Connect emulator through the Eventarc " +
+      "emulator to onMutationExecuted Cloud Functions running in the Functions emulator. " +
+      "Requires the dataconnect, eventarc, and functions emulators to be running.",
+    default: false,
+    public: true,
+  },
 });
 
 export type ExperimentName = keyof typeof ALL_EXPERIMENTS;
