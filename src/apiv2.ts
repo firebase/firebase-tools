@@ -160,6 +160,81 @@ function proxyURIFromEnv(): string | undefined {
   return uri;
 }
 
+const DEFAULT_PORTS: Readonly<Record<string, number>> = { "http:": 80, "https:": 443 };
+
+/** Removes the brackets around an IPv6 address, e.g. "[::1]" -> "::1". */
+function unbracket(host: string): string {
+  return host.startsWith("[") && host.endsWith("]") ? host.slice(1, -1) : host;
+}
+
+/**
+ * Whether NO_PROXY (or no_proxy) says requests to this URL should skip the
+ * proxy. Entries are separated by commas or whitespace and are matched the way
+ * undici's EnvHttpProxyAgent matches them:
+ *   - "*" bypasses the proxy for every host.
+ *   - "example.com" matches that host exactly.
+ *   - ".example.com" or "*.example.com" matches any subdomain of example.com,
+ *     but not example.com itself (unlike curl).
+ *   - A ":port" suffix limits the entry to that port. Entries with a malformed,
+ *     empty or zero port are ignored.
+ *   - IPv6 addresses may be written with or without brackets ("[::1]:8080", "::1").
+ */
+export function bypassesProxy(
+  url: URL,
+  noProxy = process.env.no_proxy ?? process.env.NO_PROXY,
+): boolean {
+  if (!noProxy) {
+    return false;
+  }
+  const hostname = unbracket(url.hostname.toLowerCase());
+  const port = Number(url.port) || DEFAULT_PORTS[url.protocol] || 0;
+
+  for (const raw of noProxy.split(/[,\s]+/)) {
+    let entry = raw.trim().toLowerCase();
+    if (!entry) {
+      continue;
+    }
+    if (entry === "*") {
+      return true;
+    }
+
+    let entryPort: string | undefined;
+    const bracketed = /^\[([^\]]+)\](?::(.*))?$/.exec(entry);
+    if (bracketed) {
+      entry = bracketed[1];
+      entryPort = bracketed[2];
+    } else if ((entry.match(/:/g) || []).length === 1) {
+      // A single colon separates a port. More than one means a bare IPv6 address.
+      [entry, entryPort] = entry.split(":");
+    }
+    if (entryPort !== undefined) {
+      // Skip entries with a malformed, empty or zero port rather than letting
+      // them match every port on the host.
+      if (!/^\d+$/.test(entryPort) || Number(entryPort) === 0) {
+        continue;
+      }
+      if (Number(entryPort) !== port) {
+        continue;
+      }
+    }
+
+    entry = entry.replace(/^\*/, "");
+    if (entry.startsWith(".") ? hostname.endsWith(entry) : hostname === entry) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/** The proxy to send a request for this URL through, if any. */
+function proxyURIForURL(url: URL): string | undefined {
+  const proxyURI = proxyURIFromEnv();
+  if (!proxyURI || bypassesProxy(url)) {
+    return undefined;
+  }
+  return proxyURI;
+}
+
 // Some networks (and recent Node.js security releases) interact badly with
 // node-fetch's keep-alive handling: a reused/closed keep-alive socket surfaces
 // as an "Invalid response body ...: Premature close" error while the response
@@ -433,7 +508,10 @@ export class Client {
       redirect: options.redirect,
     };
 
-    const proxyURI = proxyURIFromEnv();
+    // NO_PROXY is checked once, for the request URL: a redirect to another
+    // host reuses this choice. EnvHttpProxyAgent would check every hop, but
+    // undici 6 prints an "experimental" warning for it on each proxied run.
+    const proxyURI = proxyURIForURL(new URL(fetchURL));
     if (proxyURI) {
       fetchOptions.dispatcher = new ProxyAgent({ uri: proxyURI });
     }
@@ -592,12 +670,7 @@ export class Client {
         } catch (err: unknown) {
           // Work around a node-fetch/Node.js keep-alive bug that surfaces as a
           // "Premature close" error: retry the request once without keep-alive.
-          if (
-            !disabledKeepAlive &&
-            bodyReplayable &&
-            !proxyURIFromEnv() &&
-            isPrematureCloseError(err)
-          ) {
+          if (!disabledKeepAlive && bodyReplayable && !proxyURI && isPrematureCloseError(err)) {
             disabledKeepAlive = true;
             fetchOptions.agent = noKeepAliveAgent;
             // Use a fresh Headers instance so we don't mutate the shared options.

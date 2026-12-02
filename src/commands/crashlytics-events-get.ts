@@ -1,5 +1,3 @@
-import { dump } from "js-yaml";
-
 import { Command } from "../command";
 import {
   CrashlyticsCommandOptions,
@@ -10,7 +8,6 @@ import {
 import {
   batchGetEvents,
   DEFAULT_MAX_FRAMES,
-  EVENT_DUMP_OPTIONS,
   normalizeEventResourceName,
   toText,
 } from "../crashlytics/events";
@@ -61,10 +58,7 @@ export const command = new Command("crashlytics:events:get <eventIds...>")
         if (events.length === 0) {
           logger.info("No matching events found.");
         } else {
-          const formatted = events.map((e) =>
-            toText(e, { maxFrames, full: Boolean(options.full) }),
-          );
-          logger.info(dump(formatted, EVENT_DUMP_OPTIONS));
+          logger.info(toText(events, { maxFrames, full: Boolean(options.full) }));
         }
       }
       return response;
