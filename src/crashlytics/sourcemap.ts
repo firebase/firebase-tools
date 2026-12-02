@@ -499,6 +499,7 @@ export async function uploadMap(request: UploadRequest, attemptsRemaining = 0): 
   try {
     let fileUri: string;
     if (bucketName) {
+      // The customer has provided a custom bucket.
       const gcsFile = `${appId}-${appVersion}-${normalizeFileName(obfuscatedPath)}.zip`;
       stream = openArchiveStream(tmpArchive);
       const { bucket, object } = await gcs.uploadObject(
@@ -510,6 +511,8 @@ export async function uploadMap(request: UploadRequest, attemptsRemaining = 0): 
       );
       fileUri = `gs://${bucket}/${object}`;
     } else {
+      // Use the default, Firebase-managed bucket by generating a signed upload
+      // URI.
       const { size } = await fs.promises.stat(tmpArchive);
       if (size > MAX_UPLOAD_SIZE_BYTES) {
         throw new FirebaseError(

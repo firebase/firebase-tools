@@ -38,6 +38,8 @@ export const command = new Command("crashlytics:sourcemap:upload [mappingFiles]"
 
     // Get project identifiers
     const projectId = needProjectId(options);
+
+    // Create bucket, if requested
     let bucketName: string | undefined;
     if (options.bucketLocation) {
       const projectNumber = await getProjectNumber(options);
