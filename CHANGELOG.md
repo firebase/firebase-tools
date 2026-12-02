@@ -1,3 +1,5 @@
+- Fixed function discovery for Node.js reporting a timeout or `fetch failed` when the functions code crashed while loading; it now reports the crash and its error output. (#7775, #8085)
+- Fixed the CLI sending requests to hosts listed in `NO_PROXY` through `HTTPS_PROXY`/`HTTP_PROXY`, which broke communication between emulators behind a proxy. (#11249)
 - Updated emulator downloads to also validate SHA-256 checksums in addition to MD5 and size.
 - Fixed OAuth token requests ignoring `HTTPS_PROXY` since v15.22.3, which made commands hang behind a proxy. (#11595)
 - Fixed regression where Next.js config bundling failed with '"external" must be an array of strings' due to nested dependency arrays. (#11574)
@@ -8,4 +10,4 @@
   - Updated the Golang dependency version to 1.26.11.
 - Added the uploaded release, including its URLs and updated release notes, to the `result` field of `appdistribution:distribute --json` output.
 - Added Unity app and Crashlytics auto-detection to the Firebase MCP server, improved Flutter app and Crashlytics detection, and fixed MCP project directory resolution when no `firebase.json` is present.
-- Fixed function discovery for Node.js reporting a timeout or `fetch failed` when the functions code crashed while loading; it now reports the crash and its error output. (#7775, #8085)
+- Updated `auth:import` Base64 validation to accept URL-safe Base64 (`-`, `_`) in addition to standard Base64 (`+`, `/`) for `passwordHash` and `salt`. (#11577)
