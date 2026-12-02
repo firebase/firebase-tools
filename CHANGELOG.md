@@ -1,4 +1,4 @@
-- Fixed `emulators:export` and `--export-on-exit` to export every Firestore database listed in `firebase.json`, not only `(default)`. (#9665)
+- Fixed `emulators:export`, `--export-on-exit` and `--import` to cover every Firestore database listed in `firebase.json`, not only `(default)`. (#9665)
 - Updated emulator downloads to also validate SHA-256 checksums in addition to MD5 and size.
 - Fixed OAuth token requests ignoring `HTTPS_PROXY` since v15.22.3, which made commands hang behind a proxy. (#11595)
 - Fixed regression where Next.js config bundling failed with '"external" must be an array of strings' due to nested dependency arrays. (#11574)

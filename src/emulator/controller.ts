@@ -58,7 +58,11 @@ import { AuthEmulator, SingleProjectMode } from "./auth";
 import { DatabaseEmulator, DatabaseEmulatorArgs } from "./databaseEmulator";
 import { EventarcEmulator } from "./eventarcEmulator";
 import { DataConnectEmulator, DataConnectEmulatorArgs } from "./dataconnectEmulator";
-import { FirestoreEmulator, FirestoreEmulatorArgs } from "./firestoreEmulator";
+import {
+  FirestoreEmulator,
+  FirestoreEmulatorArgs,
+  importNamedDatabases,
+} from "./firestoreEmulator";
 import { HostingEmulator } from "./hostingEmulator";
 import { PubsubEmulator } from "./pubsubEmulator";
 import { StorageEmulator } from "./storage";
@@ -774,6 +778,19 @@ export async function startAll(
 
     const firestoreEmulator = new FirestoreEmulator(args);
     await startEmulator(firestoreEmulator);
+    if (exportMetadata.firestore?.databases?.length) {
+      utils.assertIsString(options.import);
+      firestoreLogger.logLabeled(
+        "BULLET",
+        "firestore",
+        `Importing databases: ${exportMetadata.firestore.databases.map((d) => d.database).join(", ")}`,
+      );
+      await importNamedDatabases(
+        projectId,
+        path.resolve(options.import),
+        exportMetadata.firestore.databases,
+      );
+    }
     firestoreLogger.logLabeled(
       "SUCCESS",
       Emulators.FIRESTORE,
