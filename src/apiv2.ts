@@ -1,6 +1,7 @@
 import { URL, URLSearchParams } from "url";
 import { Readable } from "stream";
 import { ProxyAgent, request } from "undici";
+import type { Dispatcher } from "undici";
 import * as retry from "retry";
 import * as http from "http";
 import * as https from "https";
@@ -170,6 +171,16 @@ const httpAgentNoKeepAlive = new http.Agent({ keepAlive: false });
 const httpsAgentNoKeepAlive = new https.Agent({ keepAlive: false });
 export function noKeepAliveAgent(parsedURL: URL): http.Agent | https.Agent {
   return parsedURL.protocol === "https:" ? httpsAgentNoKeepAlive : httpAgentNoKeepAlive;
+}
+
+/**
+ * The agent for the GoogleAuth transporter, which fetches OAuth tokens. When a
+ * proxy is set in the environment, this returns undefined so gaxios can route
+ * the request through the proxy: a custom agent makes gaxios skip its proxy
+ * handling, and Node.js does not apply NODE_USE_ENV_PROXY to custom agents.
+ */
+export function authTransporterAgent(): typeof noKeepAliveAgent | undefined {
+  return proxyURIFromEnv() ? undefined : noKeepAliveAgent;
 }
 
 function isPrematureCloseError(err: unknown): boolean {
@@ -692,7 +703,7 @@ class UndiciResponseCompat {
   readonly body: any;
   readonly ok: boolean;
 
-  constructor(private undiciRes: any) {
+  constructor(undiciRes: Dispatcher.ResponseData) {
     this.status = undiciRes.statusCode;
     this.ok = undiciRes.statusCode >= 200 && undiciRes.statusCode < 300;
     this.headers = new Headers();
