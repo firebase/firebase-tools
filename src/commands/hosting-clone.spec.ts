@@ -19,6 +19,7 @@ describe("hosting:clone", () => {
   let cloneVersionStub: sinon.SinonStub;
   let createReleaseStub: sinon.SinonStub;
   let addAuthDomainsStub: sinon.SinonStub;
+  let ensureApiStub: sinon.SinonStub;
 
   beforeEach(() => {
     sinon.stub(configstore, "get").returns({});
@@ -34,6 +35,7 @@ describe("hosting:clone", () => {
     cloneVersionStub = sinon.stub(hostingApi, "cloneVersion");
     createReleaseStub = sinon.stub(hostingApi, "createRelease");
     addAuthDomainsStub = sinon.stub(hostingApi, "addAuthDomains");
+    ensureApiStub = sinon.stub(hostingApi, "ensureApiEnabled").resolves();
   });
 
   afterEach(() => {
@@ -80,6 +82,7 @@ describe("hosting:clone", () => {
       TARGET_CHANNEL_ID,
       `projects/${PROJECT_ID}/sites/${TARGET_SITE}/versions/v1-cloned`,
     );
+    expect(ensureApiStub).to.have.been.calledOnceWith(PROJECT_ID);
 
     // Verify '-' was never used in any call
     for (const call of getChannelStub.getCalls()) {
@@ -138,6 +141,8 @@ describe("hosting:clone", () => {
       TARGET_CHANNEL_ID,
       `projects/${TARGET_PROJECT}/sites/${TARGET_SITE}/versions/v1-cloned`,
     );
+    expect(ensureApiStub).to.have.been.calledWith(SOURCE_PROJECT);
+    expect(ensureApiStub).to.have.been.calledWith(TARGET_PROJECT);
   });
 
   it("should clone from site@version source without using '-'", async () => {

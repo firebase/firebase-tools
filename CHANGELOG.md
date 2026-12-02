@@ -1,13 +1,11 @@
 - Cloud Run "regions are currently unreachable" warnings during functions deploy now include the underlying error.
-- Fixed an issue where hosting:clone failed to locate source sites in other projects. (#11247)
-- Updated Pub/Sub emulator to version 0.8.37.
-- Fixed an issue where analytics timeouts could mask command errors or cause successful commands to exit with an error. (#6989)
-- Fixed an issue where unhandled exceptions during Cloud Functions deployment could be silently ignored and exit with code 0 (#6989).
-- Added `crashlytics:heapdumps:{enable,disable,status}` commands to manage Crashlytics Android heap dump collection. (#11225)
-- Removed unused dependencies `proxy-agent`, `universal-analytics`, and `@apphosting/common`.
-- Fixed an issue where throttled task queues stopped processing remaining tasks when a task exhausted its retries or timed out (#6989, #11040).
-- Fixed a race condition in `SourceTokenScraper` that could cause concurrent function deployments to hang when refreshing an expired source token (#6989).
-- Fixed an issue where a Function Kit and a functions codebase sharing the same source directory failed `firebase.json` validation. (#11253)
-- Fixed an issue where Cloud Functions creation did not retry on HTTP 403 service account propagation errors. (#11251)
-- Updated Auth deployment to use existing apps from any platform before creating a default web app. (#11250)
-- No longer grant unecessary TRUNCATE privilege to writer roles in `dataconnect:sql:migrate`. (#11276)
+- Updated emulator downloads to also validate SHA-256 checksums in addition to MD5 and size.
+- Fixed OAuth token requests ignoring `HTTPS_PROXY` since v15.22.3, which made commands hang behind a proxy. (#11595)
+- Fixed regression where Next.js config bundling failed with '"external" must be an array of strings' due to nested dependency arrays. (#11574)
+- Updated `hono` to 4.13.16 and `@hono/node-server` to 2.1.6 to resolve moderate severity security advisories.
+- Added defensive JVM flags (`-XX:+IgnoreUnrecognizedVMOptions -XX:UseAVX=2`) when starting Java-based emulators to mitigate CVE-2026-114938 on unpatched OpenJDK 17.0.6+ runtimes.
+- Updated Firebase Hosting custom domain lookup to use the public `/customDomains` API endpoint instead of `/domains`.
+- Updated the Firebase SQL Connect local toolkit to v3.4.29, which includes the following changes:
+  - Updated the Golang dependency version to 1.26.11.
+- Added the uploaded release, including its URLs and updated release notes, to the `result` field of `appdistribution:distribute --json` output.
+- Added Unity app and Crashlytics auto-detection to the Firebase MCP server, improved Flutter app and Crashlytics detection, and fixed MCP project directory resolution when no `firebase.json` is present.
