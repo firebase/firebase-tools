@@ -8,6 +8,7 @@ import { command } from "./crashlytics-sourcemap-upload";
 import * as gcs from "../gcp/storage";
 import { SourceMap } from "../crashlytics/sourcemap";
 import * as projectUtils from "../projectUtils";
+import * as getProjectNumber from "../getProjectNumber";
 import { FirebaseError } from "../error";
 import * as childProcess from "child_process";
 import * as utils from "../utils";
@@ -16,6 +17,8 @@ import { Client } from "../apiv2";
 const expect = chai.expect;
 
 const PROJECT_ID = "test-project";
+const PROJECT_NUMBER = "12345";
+const BUCKET_NAME = "test-bucket";
 const SIGNED_UPLOAD_URI =
   "https://storage.googleapis.com/tenant-bucket/unverified/mock-uuid.zip?X-Goog-Signature=sig";
 const TENANT_FILE_URI = "gs://tenant-bucket/unverified/mock-uuid.zip";
@@ -27,6 +30,7 @@ describe("crashlytics:sourcemap:upload", () => {
   let sandbox: sinon.SinonSandbox;
   let gcsMock: sinon.SinonStubbedInstance<typeof gcs>;
   let projectUtilsMock: sinon.SinonStubbedInstance<typeof projectUtils>;
+  let getProjectNumberMock: sinon.SinonStubbedInstance<typeof getProjectNumber>;
   let execSyncStub: sinon.SinonStub;
   let commandExistsSyncStub: sinon.SinonStub;
   let clientPostStub: sinon.SinonStub;
@@ -40,8 +44,16 @@ describe("crashlytics:sourcemap:upload", () => {
     sandbox = sinon.createSandbox();
     gcsMock = sandbox.stub(gcs);
     projectUtilsMock = sandbox.stub(projectUtils);
+    getProjectNumberMock = sandbox.stub(getProjectNumber);
 
     projectUtilsMock.needProjectId.returns(PROJECT_ID);
+    getProjectNumberMock.getProjectNumber.resolves(PROJECT_NUMBER);
+    gcsMock.upsertBucket.resolves(BUCKET_NAME);
+    gcsMock.uploadObject.resolves({
+      bucket: BUCKET_NAME,
+      object: "test-object",
+      generation: "1",
+    });
     gcsMock.upload.resolves({
       generation: "1",
     });
@@ -78,16 +90,54 @@ describe("crashlytics:sourcemap:upload", () => {
     );
   });
 
-  it("should warn and ignore deprecated --bucket-location option", async () => {
+  it("should default to signed URI upload without creating a cloud storage bucket", async () => {
+    await command.runner()(DIR_PATH, {
+      app: "test-app",
+    });
+    expect(getProjectNumberMock.getProjectNumber).to.not.be.called;
+    expect(gcsMock.upsertBucket).to.not.be.called;
+    expect(gcsMock.uploadObject).to.not.be.called;
+    expect(clientPostStub).to.be.calledTwice;
+    expect(gcsMock.upload).to.be.calledTwice;
+    expect(logLabeledBulletStub).to.be.calledWith(
+      "crashlytics",
+      "Uploaded 2 (0 failed) mapping files",
+    );
+  });
+
+  it("should create and upload to a custom cloud storage bucket when --bucket-location is specified", async () => {
     const options = {
       app: "test-app",
-      bucketLocation: "us-east1",
+      bucketLocation: "a-different-LoCaTiOn",
     };
     await command.runner()(DIR_PATH, options);
-    expect(gcsMock.upsertBucket).to.not.be.called;
-    expect(logLabeledWarningStub).to.be.calledOnceWith(
+    expect(getProjectNumberMock.getProjectNumber).to.be.calledOnce;
+    expect(gcsMock.upsertBucket).to.be.calledOnce;
+    const args = gcsMock.upsertBucket.firstCall.args;
+    expect(args[0].req.baseName).to.equal(
+      "firebasecrashlytics-sourcemaps-12345-a-different-location",
+    );
+    expect(args[0].req.location).to.equal("A-DIFFERENT-LOCATION");
+    expect(args[0].req.autoclass).to.deep.equal({ enabled: true });
+    expect(clientPostStub).to.not.be.called;
+    expect(gcsMock.upload).to.not.be.called;
+    expect(gcsMock.uploadObject).to.be.calledTwice;
+    const uploadedFiles = gcsMock.uploadObject
+      .getCalls()
+      .map((call) => call.args[0].file)
+      .sort();
+    expect(uploadedFiles[0]).to.match(/test-app-.*-mock_mapping\.js\.map\.zip/);
+    expect(uploadedFiles[1]).to.match(/test-app-.*-subdir-subdir_mock_mapping\.js\.map\.zip/);
+    const registeredFileUris = clientPatchStub
+      .getCalls()
+      .map((call) => (call.args[1] as SourceMap).fileUri);
+    expect(registeredFileUris).to.deep.equal([
+      `gs://${BUCKET_NAME}/test-object`,
+      `gs://${BUCKET_NAME}/test-object`,
+    ]);
+    expect(logLabeledBulletStub).to.be.calledWith(
       "crashlytics",
-      sinon.match(/--bucket-location.*deprecated/),
+      `Uploaded 2 (0 failed) mapping files to ${BUCKET_NAME}`,
     );
   });
 

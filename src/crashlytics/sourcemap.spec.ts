@@ -8,6 +8,7 @@ import * as childProcess from "child_process";
 import {
   checkGoogleAppID,
   getAppVersion,
+  normalizeFileName,
   getLinkedSourceMapPath,
   extractSourceMapFileField,
   findHiddenSourceMapTarget,
@@ -65,6 +66,13 @@ describe("crashlytics:sourcemap helpers", () => {
 
     it("should not throw if app ID is set", () => {
       expect(() => checkGoogleAppID(mockCommandOptions({ app: "1:12345:web:abc" }))).to.not.throw();
+    });
+  });
+
+  describe("normalizeFileName", () => {
+    it("should replace all slashes with hyphens", () => {
+      expect(normalizeFileName("path/to/some/file.js")).to.equal("path-to-some-file.js");
+      expect(normalizeFileName("file.js")).to.equal("file.js");
     });
   });
 
@@ -659,6 +667,7 @@ describe("crashlytics:sourcemap helpers", () => {
     let archiveFileStub: sinon.SinonStub;
     let clientPostStub: sinon.SinonStub;
     let uploadStub: sinon.SinonStub;
+    let uploadObjectStub: sinon.SinonStub;
     let clientPatchStub: sinon.SinonStub;
     let logLabeledWarningStub: sinon.SinonStub;
     const tempFiles: tmp.FileResult[] = [];
@@ -694,6 +703,16 @@ describe("crashlytics:sourcemap helpers", () => {
       uploadStub = sandbox.stub(gcs, "upload").resolves({
         generation: "123",
       });
+
+      uploadObjectStub = sandbox
+        .stub(gcs, "uploadObject")
+        .callsFake((source: { file: string }, bucketName: string) => {
+          return Promise.resolve({
+            bucket: bucketName,
+            object: path.basename(source.file),
+            generation: "123",
+          });
+        });
 
       clientPatchStub = sandbox.stub(Client.prototype, "patch").resolves({
         status: 200,
@@ -763,6 +782,39 @@ describe("crashlytics:sourcemap helpers", () => {
       });
       expect(clientPatchStub.firstCall.args[2]).to.deep.equal({
         queryParams: { allowMissing: "true" },
+      });
+    });
+
+    it("should archive, upload to bucket, and register a source map when bucketName is provided", async () => {
+      const request = mockUploadRequest({
+        mappingFile: "/mock-root/path/to/file.js.map",
+        obfuscatedFilePath: "path/to/file.js",
+        bucketName: "test-bucket",
+        options: mockCommandOptions({
+          app: "1:12345:web:abc",
+          projectRoot: "/mock-root",
+        }),
+      });
+
+      const result = await uploadMap(request);
+
+      const expectedUid = utils.murmurHashV3("path/to/file.js");
+      const expectedName = `projects/test-project/locations/global/mappingFiles/${expectedUid}`;
+
+      expect(result).to.be.true;
+      expect(clientPostStub.callCount).to.equal(0);
+      expect(uploadStub.callCount).to.equal(0);
+      expect(uploadObjectStub.callCount).to.equal(1);
+      const uploadArg = uploadObjectStub.firstCall.args[0] as { file: string };
+      expect(uploadArg.file).to.equal("1:12345:web:abc-1.0.0-path-to-file.js.zip");
+      expect(uploadObjectStub.firstCall.args[1]).to.equal("test-bucket");
+      expect(clientPatchStub.callCount).to.equal(1);
+      expect(clientPatchStub.firstCall.args[1] as unknown).to.deep.equal({
+        name: expectedName,
+        appId: "1:12345:web:abc",
+        version: "1.0.0",
+        obfuscatedFilePath: "/path/to/file.js",
+        fileUri: "gs://test-bucket/1:12345:web:abc-1.0.0-path-to-file.js.zip",
       });
     });
 

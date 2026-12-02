@@ -45,6 +45,7 @@ export interface UploadRequest {
   projectId: string;
   mappingFile: string;
   obfuscatedFilePath: string;
+  bucketName?: string;
   appVersion: string;
   options: CacheableOptions;
 }
@@ -61,6 +62,8 @@ interface ListSourceMapsResponse {
 
 export const CONCURRENCY = 25;
 
+const SOURCEMAP_RETENTION_DAYS = 180;
+const ENABLE_AUTOCLASS = true;
 const TELEMETRY_ADMIN_API_VERSION = "v1alpha";
 const MAX_UPLOAD_SIZE_BYTES = 50 * 1024 * 1024; // 50 MiB (52,428,800 bytes)
 
@@ -127,6 +130,52 @@ export function getPackageVersion(): string | undefined {
   } catch (error) {
     return undefined;
   }
+}
+
+/**
+ * Creates or gets the Google Cloud Storage bucket for Crashlytics source maps.
+ */
+export async function upsertBucket(
+  projectId: string,
+  projectNumber: string,
+  options: CommandOptions,
+): Promise<string> {
+  let loc = "US-CENTRAL1";
+  if (options.bucketLocation) {
+    loc = options.bucketLocation.toUpperCase();
+  } else {
+    logLabeledBullet(
+      "crashlytics",
+      "No Google Cloud Storage bucket location specified. Defaulting to US-CENTRAL1.",
+    );
+  }
+
+  const baseName = `firebasecrashlytics-sourcemaps-${projectNumber}-${loc.toLowerCase()}`;
+  return await gcs.upsertBucket({
+    product: "crashlytics",
+    createMessage: `Creating Cloud Storage bucket in ${loc} to store Crashlytics source maps at ${baseName}...`,
+    projectId,
+    req: {
+      baseName,
+      purposeLabel: `crashlytics-sourcemaps-${loc.toLowerCase()}`,
+      location: loc,
+      lifecycle: {
+        rule: [
+          {
+            action: {
+              type: "Delete",
+            },
+            condition: {
+              age: SOURCEMAP_RETENTION_DAYS,
+            },
+          },
+        ],
+      },
+      autoclass: {
+        enabled: ENABLE_AUTOCLASS,
+      },
+    },
+  });
 }
 
 /**
@@ -351,11 +400,12 @@ export async function uploadSourceMaps(
   mappings: SourceMapMapping[],
   request: {
     projectId: string;
+    bucketName?: string;
     appVersion: string;
     options: CommandOptions;
   },
 ): Promise<UploadResult> {
-  const { projectId, appVersion, options } = request;
+  const { projectId, bucketName, appVersion, options } = request;
   const limit = pLimit(CONCURRENCY);
   const results = await Promise.all(
     mappings.map((mapping) =>
@@ -364,6 +414,7 @@ export async function uploadSourceMaps(
           projectId,
           mappingFile: mapping.mapFilePath,
           obfuscatedFilePath: mapping.obfuscatedFilePath,
+          bucketName,
           appVersion,
           options,
         };
@@ -406,12 +457,20 @@ export async function uploadSourceMaps(
   };
 }
 
+function openArchiveStream(tmpArchive: string): fs.ReadStream {
+  const stream = fs.createReadStream(tmpArchive);
+  stream.on("error", (err) => {
+    logger.debug(`Stream error on tmpArchive: ${err instanceof Error ? err.message : String(err)}`);
+  });
+  return stream;
+}
+
 /**
- * Prepares zip archive bundle assets and performs file upload tasks to Google Cloud Storage
- * via a Firebase Telemetry generated signed upload URI.
+ * Prepares zip archive bundle assets and performs file upload tasks to Google Cloud Storage,
+ * either to the specified project bucket or via a Firebase Telemetry generated signed upload URI.
  */
 export async function uploadMap(request: UploadRequest, attemptsRemaining = 0): Promise<boolean> {
-  const { projectId, mappingFile, obfuscatedFilePath, appVersion, options } = request;
+  const { projectId, mappingFile, obfuscatedFilePath, bucketName, appVersion, options } = request;
   const rootDir = options.projectRoot ?? process.cwd();
   const relativeToRoot = path.relative(rootDir, mappingFile);
   const resolvedCheckPath = path.resolve(rootDir, relativeToRoot);
@@ -438,33 +497,42 @@ export async function uploadMap(request: UploadRequest, attemptsRemaining = 0): 
 
   let stream: fs.ReadStream | undefined;
   try {
-    const { size } = await fs.promises.stat(tmpArchive);
-    if (size > MAX_UPLOAD_SIZE_BYTES) {
-      throw new FirebaseError(
-        `Archived mapping file ${filePath} (${size} bytes) exceeds maximum upload size of ${MAX_UPLOAD_SIZE_BYTES} bytes.`,
+    let fileUri: string;
+    if (bucketName) {
+      const gcsFile = `${appId}-${appVersion}-${normalizeFileName(obfuscatedPath)}.zip`;
+      stream = openArchiveStream(tmpArchive);
+      const { bucket, object } = await gcs.uploadObject(
+        {
+          file: gcsFile,
+          stream,
+        },
+        bucketName,
       );
+      fileUri = `gs://${bucket}/${object}`;
+    } else {
+      const { size } = await fs.promises.stat(tmpArchive);
+      if (size > MAX_UPLOAD_SIZE_BYTES) {
+        throw new FirebaseError(
+          `Archived mapping file ${filePath} (${size} bytes) exceeds maximum upload size of ${MAX_UPLOAD_SIZE_BYTES} bytes.`,
+        );
+      }
+
+      const generated = await generateUploadUri(projectId);
+      logger.debug(`Generated upload URI for ${filePath}: ${generated.fileUri}`);
+
+      stream = openArchiveStream(tmpArchive);
+      await gcs.upload(
+        {
+          stream,
+        },
+        generated.uploadUri,
+        {
+          "x-goog-content-length-range": `0,${MAX_UPLOAD_SIZE_BYTES}`,
+        },
+        true,
+      );
+      fileUri = generated.fileUri;
     }
-
-    const { uploadUri, fileUri } = await generateUploadUri(projectId);
-    logger.debug(`Generated upload URI for ${filePath}: ${fileUri}`);
-
-    stream = fs.createReadStream(tmpArchive);
-    stream.on("error", (err) => {
-      logger.debug(
-        `Stream error on tmpArchive: ${err instanceof Error ? err.message : String(err)}`,
-      );
-    });
-
-    await gcs.upload(
-      {
-        stream,
-      },
-      uploadUri,
-      {
-        "x-goog-content-length-range": `0,${MAX_UPLOAD_SIZE_BYTES}`,
-      },
-      true,
-    );
     logger.debug(`Uploaded mapping file ${filePath} to GCS: ${fileUri}`);
 
     await registerSourceMap(
@@ -498,6 +566,13 @@ export async function uploadMap(request: UploadRequest, attemptsRemaining = 0): 
       );
     }
   }
+}
+
+/**
+ * Normalizes file paths to avoid backslash and forward slash issues.
+ */
+export function normalizeFileName(fileName: string): string {
+  return fileName.replaceAll(/\//g, "-");
 }
 
 function createTelemetryAdminClient(): Client {

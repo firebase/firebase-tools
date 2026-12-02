@@ -4,13 +4,15 @@ import { statSync } from "fs-extra";
 import { readdirRecursive } from "../fsAsync";
 import { Command } from "../command";
 import { FirebaseError } from "../error";
-import { logLabeledBullet, logLabeledWarning } from "../utils";
+import { logLabeledBullet } from "../utils";
 import { needProjectId } from "../projectUtils";
+import { getProjectNumber } from "../getProjectNumber";
 import { requireAuth } from "../requireAuth";
 import {
   CommandOptions,
   checkGoogleAppID,
   getAppVersion,
+  upsertBucket,
   findSourceMapMappings,
   uploadSourceMaps,
 } from "../crashlytics/sourcemap";
@@ -18,7 +20,10 @@ import {
 export const command = new Command("crashlytics:sourcemap:upload [mappingFiles]")
   .description("upload javascript source maps to de-minify stack traces")
   .option("--app <appID>", "the app id of your Firebase app")
-  .option("--bucket-location <bucketLocation>", "deprecated")
+  .option(
+    "--bucket-location <bucketLocation>",
+    "the location of a project Cloud Storage bucket to upload to (defaults to Firebase-managed storage)",
+  )
   .option(
     "--app-version <appVersion>",
     "the version of your Firebase app (defaults to Git commit hash, if available)",
@@ -28,18 +33,16 @@ export const command = new Command("crashlytics:sourcemap:upload [mappingFiles]"
   .action(async (mappingFiles: string | undefined, options: CommandOptions) => {
     checkGoogleAppID(options);
 
-    if (options.bucketLocation) {
-      logLabeledWarning(
-        "crashlytics",
-        "The `--bucket-location` flag is deprecated and has no effect; source maps are now uploaded to a Firebase-managed bucket.",
-      );
-    }
-
     // App version
     const appVersion = getAppVersion(options);
 
     // Get project identifiers
     const projectId = needProjectId(options);
+    let bucketName: string | undefined;
+    if (options.bucketLocation) {
+      const projectNumber = await getProjectNumber(options);
+      bucketName = await upsertBucket(projectId, projectNumber, options);
+    }
 
     // Find and upload mapping files
     const rootDir = path.resolve(options.projectRoot ?? process.cwd());
@@ -70,6 +73,7 @@ export const command = new Command("crashlytics:sourcemap:upload [mappingFiles]"
 
       const result = await uploadSourceMaps(mappings, {
         projectId,
+        bucketName,
         appVersion,
         options,
       });
@@ -80,9 +84,10 @@ export const command = new Command("crashlytics:sourcemap:upload [mappingFiles]"
         "provide a valid directory to mapping file(s), e.g. app/build/outputs",
       );
     }
+    const targetSuffix = bucketName ? ` to ${bucketName}` : "";
     logLabeledBullet(
       "crashlytics",
-      `Uploaded ${successCount} (${failedFiles.length} failed) mapping files`,
+      `Uploaded ${successCount} (${failedFiles.length} failed) mapping files${targetSuffix}`,
     );
     if (options.clean && successCount > 0) {
       logLabeledBullet("crashlytics", `Deleted ${successCount} uploaded mapping files`);
