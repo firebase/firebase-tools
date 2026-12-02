@@ -16,7 +16,7 @@ import {
 } from "./types";
 import { EventFilter, filterToUrlSearchParams } from "./filters";
 
-export const EVENT_DUMP_OPTIONS: DumpOptions = { lineWidth: 200 };
+const EVENT_DUMP_OPTIONS: DumpOptions = { lineWidth: 200 };
 export const DEFAULT_MAX_FRAMES = 20;
 const DEFAULT_MAX_LOGS = 100;
 const DEFAULT_MAX_BREADCRUMBS = 10;
@@ -154,85 +154,91 @@ export function formatFrames(origFrames: Frame[], maxFrames = DEFAULT_MAX_FRAMES
 }
 
 /**
- * Formats an event into legible, token-efficient text content sections.
+ * Formats events as token-efficient YAML for humans and agents. Stack traces, logs, and
+ * breadcrumbs are rendered as readable multi-line text; all other fields are emitted as-is.
  */
-export function toText(event: Event, options: EventFormatOptions = {}): Record<string, string> {
-  if (!event) {
-    return {};
-  }
+export function toText(events: Event[], options: EventFormatOptions = {}): string {
   const { maxFrames = DEFAULT_MAX_FRAMES, full = false } = options;
-  const effectiveMaxFrames = full ? Infinity : maxFrames;
-  const result: Record<string, string> = {};
-  for (const [key, value] of Object.entries(event)) {
-    if (key === "logs") {
-      // [2025-01-01T00:00.000:00Z] Log message 1
-      // [2025-01-01T00:00.000:00Z] Log message 2
-      const logs: Array<Log> = (value as Array<Log>) || [];
-      const slicedLogs =
-        !full && logs.length > DEFAULT_MAX_LOGS ? logs.slice(logs.length - DEFAULT_MAX_LOGS) : logs;
-      const logLines = slicedLogs.map((log) => `[${log.logTime}] ${log.message}`);
-      result["logs"] = logLines.join("\n");
-    } else if (key === "breadcrumbs") {
-      // [2025-10-30T06:56:43.147Z] Event_Title1 { key1: value1, key2: value2 }
-      // [2025-10-30T06:56:50.328Z] Event_Title2 { key1: value1, key2: value2 }
-      const breadcrumbs = (value as Breadcrumb[]) || [];
-      const slicedBreadcrumbs =
-        !full && breadcrumbs.length > DEFAULT_MAX_BREADCRUMBS
-          ? breadcrumbs.slice(-DEFAULT_MAX_BREADCRUMBS)
-          : breadcrumbs;
-      const breadcrumbLines = slicedBreadcrumbs.map((b) => {
-        const paramString = Object.entries(b.params || {})
-          .map(([k, v]) => `${k}: ${v}`)
-          .join(", ");
-        const params = paramString ? ` { ${paramString} }` : "";
-        return `[${b.eventTime}] ${b.title}${params}`;
-      });
-      result["breadcrumbs"] = breadcrumbLines.join("\n");
-    } else if (key === "threads") {
-      // Thread: Name (crashed)
-      // at java.net.ClassName.methodName (Filename.java:123)
-      // at ...
-      let threads = (value as Thread[]) || [];
-      if (
-        !full &&
-        (event.issue?.errorType === ErrorType.FATAL || event.issue?.errorType === ErrorType.ANR)
-      ) {
-        threads = threads.filter((t) => t.crashed || t.blamed);
-      }
-      const threadStrings = threads.map((thread) => {
-        const header = `Thread: ${thread.name || thread.threadId || ""}${thread.crashed ? " (crashed)" : ""}`;
-        const frameStrings = formatFrames(thread.frames || [], effectiveMaxFrames);
-        return [header, ...frameStrings].join("\n");
-      });
-      result["threads"] = threadStrings.join("\n\n");
-    } else if (key === "exceptions") {
-      // java.lang.IllegalArgumentException: something went wrong
-      // at java.net.ClassName.methodName (Filename.java:123)
-      // at ...
-      const exceptions = (value as Exception[]) || [];
-      const exceptionStrings = exceptions.map((exception) => {
-        const header = exception.nested ? "Caused by: " : "";
-        const exceptionHeader = `${header}${exception.type || ""}: ${exception.exceptionMessage || ""}`;
-        const frameStrings = formatFrames(exception.frames || [], effectiveMaxFrames);
-        return [exceptionHeader, ...frameStrings].join("\n");
-      });
-      result["exceptions"] = exceptionStrings.join("\n\n");
-    } else if (key === "errors") {
-      // Error: error title
-      // at ClassName.method (Filename.cc:123)
-      // at ...
-      const errors = (value as Error[]) || [];
-      const errorStrings = errors.map((error) => {
-        const header = `Error: ${error.title || "error"}`;
-        const frameStrings = formatFrames(error.frames || [], effectiveMaxFrames);
-        return [header, ...frameStrings].join("\n");
-      });
-      result["errors"] = errorStrings.join("\n\n");
-    } else {
-      // field:
-      //   field: value
-      result[key] = dump(value, EVENT_DUMP_OPTIONS);
-    }
+  const maxFramesPerTrace = full ? Infinity : maxFrames;
+  const formatted = events.map((event) => ({
+    ...event,
+    logs: event.logs && formatLogs(event.logs, full),
+    breadcrumbs: event.breadcrumbs && formatBreadcrumbs(event.breadcrumbs, full),
+    threads: event.threads && formatThreads(event, full, maxFramesPerTrace),
+    exceptions: event.exceptions && formatExceptions(event.exceptions, maxFramesPerTrace),
+    errors: event.errors && formatErrors(event.errors, maxFramesPerTrace),
+  }));
+  return dump(formatted, EVENT_DUMP_OPTIONS);
+}
+
+// [2025-01-01T00:00.000:00Z] Log message 1
+// [2025-01-01T00:00.000:00Z] Log message 2
+function formatLogs(logs: Log[], full: boolean): string {
+  const sliced = !full && logs.length > DEFAULT_MAX_LOGS ? logs.slice(-DEFAULT_MAX_LOGS) : logs;
+  return sliced.map((log) => `[${log.logTime}] ${log.message}`).join("\n");
+}
+
+// [2025-10-30T06:56:43.147Z] Event_Title1 { key1: value1, key2: value2 }
+// [2025-10-30T06:56:50.328Z] Event_Title2 { key1: value1, key2: value2 }
+function formatBreadcrumbs(breadcrumbs: Breadcrumb[], full: boolean): string {
+  const sliced =
+    !full && breadcrumbs.length > DEFAULT_MAX_BREADCRUMBS
+      ? breadcrumbs.slice(-DEFAULT_MAX_BREADCRUMBS)
+      : breadcrumbs;
+  return sliced
+    .map((b) => {
+      const paramString = Object.entries(b.params || {})
+        .map(([k, v]) => `${k}: ${v}`)
+        .join(", ");
+      const params = paramString ? ` { ${paramString} }` : "";
+      return `[${b.eventTime}] ${b.title}${params}`;
+    })
+    .join("\n");
+}
+
+// Thread: Name (crashed)
+// at java.net.ClassName.methodName (Filename.java:123)
+// at ...
+function formatThreads(event: Event, full: boolean, maxFrames: number): string {
+  let threads: Thread[] = event.threads || [];
+  if (
+    !full &&
+    (event.issue?.errorType === ErrorType.FATAL || event.issue?.errorType === ErrorType.ANR)
+  ) {
+    threads = threads.filter((t) => t.crashed || t.blamed);
   }
-  return result;
+  return threads
+    .map((thread) => {
+      const threadName = thread.name?.trim() || String(thread.threadId ?? "").trim();
+      const header = ["Thread:", threadName, thread.crashed ? "(crashed)" : ""]
+        .filter(Boolean)
+        .join(" ");
+      return [header, ...formatFrames(thread.frames || [], maxFrames)].join("\n");
+    })
+    .join("\n\n");
+}
+
+// java.lang.IllegalArgumentException: something went wrong
+// at java.net.ClassName.methodName (Filename.java:123)
+// at ...
+function formatExceptions(exceptions: Exception[], maxFrames: number): string {
+  return exceptions
+    .map((exception) => {
+      const prefix = exception.nested ? "Caused by: " : "";
+      const header = `${prefix}${exception.type || ""}: ${exception.exceptionMessage || ""}`;
+      return [header, ...formatFrames(exception.frames || [], maxFrames)].join("\n");
+    })
+    .join("\n\n");
+}
+
+// Error: error title
+// at ClassName.method (Filename.cc:123)
+// at ...
+function formatErrors(errors: Error[], maxFrames: number): string {
+  return errors
+    .map((error) => {
+      const header = `Error: ${error.title || "error"}`;
+      return [header, ...formatFrames(error.frames || [], maxFrames)].join("\n");
+    })
+    .join("\n\n");
 }
