@@ -170,6 +170,7 @@ export interface EmulatorDownloadOptions {
   remoteUrl: string;
   expectedSize: number;
   expectedChecksum: string;
+  expectedChecksumSHA256: string;
   namePrefix: string;
   skipChecksumAndSize?: boolean;
   skipCache?: boolean;
@@ -180,7 +181,7 @@ export interface EmulatorUpdateDetails {
   version: string;
   expectedSize: number;
   expectedChecksum: string;
-  expectedChecksumSHA256: string; // TODO: Use this for validation within the CLI as well.
+  expectedChecksumSHA256: string;
   remoteUrl: string;
   downloadPathRelativeToCacheDir: string;
   binaryPathRelativeToCacheDir?: string;
