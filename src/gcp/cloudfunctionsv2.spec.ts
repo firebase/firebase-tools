@@ -542,6 +542,28 @@ describe("cloudfunctionsv2", () => {
       });
     });
 
+    it("should copy secret volumes", () => {
+      const secretVolumes: backend.SecretVolume[] = [
+        {
+          mountPath: "/etc/secrets",
+          projectId: "project",
+          secret: "API_KEY",
+          versions: [{ version: "1", path: "api_key" }],
+        },
+      ];
+      const fn: cloudfunctionsv2.OutputCloudFunction = {
+        ...HAVE_CLOUD_FUNCTION_V2,
+        serviceConfig: { service: "service", uri: RUN_URI, secretVolumes },
+      };
+      expect(cloudfunctionsv2.endpointFromFunction(fn)).to.deep.equal({
+        ...ENDPOINT,
+        httpsTrigger: {},
+        platform: "gcfv2",
+        uri: GCF_URL,
+        secretVolumes,
+      });
+    });
+
     it("should translate event triggers", () => {
       let want: backend.Endpoint = {
         ...ENDPOINT,
