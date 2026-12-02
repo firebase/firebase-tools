@@ -425,6 +425,7 @@ export class Client {
         fetchURL += `?${queryString}`;
       }
     }
+    const loggedURL = options.skipLog?.queryParams ? this.requestURL(options) : fetchURL;
 
     const fetchOptions: FetchOptions = {
       headers: options.headers,
@@ -537,15 +538,15 @@ export class Client {
               ? { ...fetchOptions, body: "[omitted]" }
               : fetchOptions;
             logger.debug(
-              `*** [apiv2] error from fetch(${fetchURL}, ${JSON.stringify(loggedOptions)}): ${err}`,
+              `*** [apiv2] error from fetch(${loggedURL}, ${JSON.stringify(loggedOptions)}): ${err}`,
             );
             const isAbortError = err.name.includes("AbortError");
             if (isAbortError) {
-              throw new FirebaseError(`Timeout reached making request to ${fetchURL}`, {
+              throw new FirebaseError(`Timeout reached making request to ${loggedURL}`, {
                 original: err,
               });
             }
-            throw new FirebaseError(`Failed to make request to ${fetchURL}`, { original: err });
+            throw new FirebaseError(`Failed to make request to ${loggedURL}`, { original: err });
           } finally {
             // If we succeed or failed, clear the timeout.
             if (reqTimeout) {
@@ -604,7 +605,7 @@ export class Client {
             closeHeaders.set("Connection", "close");
             fetchOptions.headers = closeHeaders;
             logger.debug(
-              `*** [apiv2] retrying ${fetchURL} without keep-alive after a premature close error`,
+              `*** [apiv2] retrying ${loggedURL} without keep-alive after a premature close error`,
             );
             if (operation.retry(err instanceof Error ? err : new Error(`${err}`))) {
               return;
@@ -627,13 +628,13 @@ export class Client {
             setAccessToken(await getAccessToken());
           }
           if (options.retryCodes?.includes(res.status)) {
-            const err = responseToError({ statusCode: res.status }, body, fetchURL) || undefined;
+            const err = responseToError({ statusCode: res.status }, body, loggedURL) || undefined;
             if (operation.retry(err)) {
               return;
             }
           }
           if (!options.resolveOnHTTPError) {
-            return reject(responseToError({ statusCode: res.status }, body, fetchURL));
+            return reject(responseToError({ statusCode: res.status }, body, loggedURL));
           }
         }
 
