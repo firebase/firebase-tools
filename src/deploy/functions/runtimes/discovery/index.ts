@@ -20,7 +20,18 @@ const RETRY_DELAY_MS = 100;
 
 // How much of a crashed server's stderr to quote back. The output has already been
 // streamed to the user, so only enough to identify the failure is worth repeating.
-const STDERR_TAIL_BYTES = 8 * 1024;
+const STDERR_TAIL_CHARS = 8 * 1024;
+
+/** Whether a fetch error means the server is not listening yet. */
+function isStartupError(err: unknown): boolean {
+  const e = err as { name?: string; code?: string; cause?: { name?: string; code?: string } };
+  const real = e?.cause || e;
+  return (
+    e?.name === "FetchError" ||
+    real?.name === "FetchError" ||
+    ["ECONNREFUSED", "ECONNRESET", "ETIMEDOUT"].includes(real?.code ?? "")
+  );
+}
 
 export function getFunctionDiscoveryTimeout(): number {
   return +(process.env[TIMEOUT_OVERRIDE_ENV_VAR] || 0) * 1000; /* ms */
@@ -77,7 +88,7 @@ export function watchDiscoveryProcess(childProcess: ChildProcess): WatchedProces
   // so this copy exists to attach the end of the output to the error.
   let stderr = "";
   childProcess.stderr?.on("data", (chunk: Buffer) => {
-    stderr = (stderr + chunk.toString()).slice(-STDERR_TAIL_BYTES);
+    stderr = (stderr + chunk.toString()).slice(-STDERR_TAIL_CHARS);
   });
 
   // A process that fails to spawn emits "error" and then "close", never "exit", and
@@ -201,9 +212,10 @@ export async function detectFromPort(
   const abort: Promise<never>[] = serverExited ? [timedOut, serverExited] : [timedOut];
 
   try {
-    // Initial delay to wait for admin server to boot.
+    // Initial delay to wait for admin server to boot. Raced so that a timeout
+    // shorter than the delay is reported rather than left unhandled.
     if (initialDelay > 0) {
-      await new Promise((resolve) => setTimeout(resolve, initialDelay));
+      await Promise.race([sleep(initialDelay), ...abort]);
     }
 
     const url = `http://127.0.0.1:${port}/__/functions.yaml`;
@@ -212,10 +224,15 @@ export async function detectFromPort(
         res = await Promise.race([fetch(url), ...abort]);
         break;
       } catch (err: unknown) {
-        // A FirebaseError comes from the timeout or the server exiting. Any fetch
-        // failure is retried, because a server that dies mid-request hangs up
-        // (UND_ERR_SOCKET) and only serverExited can say why.
+        // A FirebaseError comes from the timeout or the server exiting. With
+        // serverExited, any fetch failure is retried, because a server that dies
+        // mid-request hangs up (UND_ERR_SOCKET) and only serverExited can say why.
+        // Without it, a server that stays up but keeps hanging up would be polled,
+        // re-running user code, until the timeout.
         if (err instanceof FirebaseError) {
+          throw err;
+        }
+        if (!serverExited && !isStartupError(err)) {
           throw err;
         }
         await Promise.race([sleep(RETRY_DELAY_MS), ...abort]);

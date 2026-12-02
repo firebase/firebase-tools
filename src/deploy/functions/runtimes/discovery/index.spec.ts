@@ -141,6 +141,42 @@ describe("detectFromPort", () => {
     expect(parsed).to.deep.equal(BUILD);
   });
 
+  it("fails fast on a hang-up when it cannot tell whether the server exited", async () => {
+    nock("http://127.0.0.1:8080").get("/__/functions.yaml").times(50).replyWithError({
+      message: "other side closed",
+      code: "UND_ERR_SOCKET",
+    });
+
+    // A 60s timeout means passing at all proves the hang-up was not retried.
+    await expect(
+      discovery.detectFromPort(8080, "project", "python312", 0, 60_000),
+    ).to.eventually.be.rejectedWith(/fetch failed|other side closed/);
+  });
+
+  it("reports a timeout shorter than the initial delay as a timeout", async () => {
+    nock("http://127.0.0.1:8080").get("/__/functions.yaml").reply(200, YAML_TEXT);
+
+    await expect(
+      discovery.detectFromPort(8080, "project", "python312", 300, 50),
+    ).to.eventually.be.rejectedWith(FirebaseError, /Timeout after 50/);
+  });
+
+  it("does not leave its timeout running once discovery succeeds", async () => {
+    nock("http://127.0.0.1:8080").get("/__/functions.yaml").reply(200, YAML_TEXT);
+    const setTimeoutSpy = sinon.spy(global, "setTimeout");
+    const clearTimeoutSpy = sinon.spy(global, "clearTimeout");
+    try {
+      await discovery.detectFromPort(8080, "project", "nodejs16", 0, 60_000);
+
+      const discoveryTimer = setTimeoutSpy.getCalls().find((c) => c.args[1] === 60_000);
+      expect(discoveryTimer).to.exist;
+      expect(clearTimeoutSpy).to.have.been.calledWith(discoveryTimer!.returnValue);
+    } finally {
+      setTimeoutSpy.restore();
+      clearTimeoutSpy.restore();
+    }
+  });
+
   it("reports the crash when the server exits instead of blaming the timeout", async () => {
     nock("http://127.0.0.1:8080").get("/__/functions.yaml").times(50).replyWithError({
       message: "Still booting",

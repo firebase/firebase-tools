@@ -138,6 +138,38 @@ describe("NodeDelegate", () => {
       await delegate.discoverBuild({}, {});
       expect(detectFromYamlMock).to.have.been.called;
     });
+
+    it("races HTTP discovery against the admin server exiting", async () => {
+      const originalOutputPath = process.env.FIREBASE_FUNCTIONS_DISCOVERY_OUTPUT_PATH;
+      delete process.env.FIREBASE_FUNCTIONS_DISCOVERY_OUTPUT_PATH;
+      getFunctionsSDKVersionMock.returns("4.0.0");
+      detectFromYamlMock.resolves(undefined);
+      const serverExited = new Promise<never>(() => undefined);
+      const kill = sinon.stub().resolves();
+      const delegate = new node.Delegate(
+        PROJECT_ID,
+        PROJECT_DIR,
+        SOURCE_DIR,
+        "nodejs16" as Runtime,
+      );
+      sinon.stub(delegate, "serveAdmin").resolves({ kill, serverExited });
+      const detectFromPort = sinon.stub(discovery, "detectFromPort").resolves({
+        endpoints: {},
+        params: [],
+        requiredAPIs: [],
+      } as any);
+      try {
+        await delegate.discoverBuild({}, {});
+        expect(detectFromPort).to.have.been.calledOnce;
+        expect(detectFromPort.firstCall.args[5]).to.equal(serverExited);
+        expect(kill).to.have.been.calledOnce;
+      } finally {
+        detectFromPort.restore();
+        if (originalOutputPath !== undefined) {
+          process.env.FIREBASE_FUNCTIONS_DISCOVERY_OUTPUT_PATH = originalOutputPath;
+        }
+      }
+    });
   });
 
   describe("serveAdmin", () => {
