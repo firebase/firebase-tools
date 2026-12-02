@@ -20,7 +20,7 @@ import * as registry from "../../src/emulator/registry";
 import * as secretManager from "../../src/gcp/secretManager";
 
 if ((process.env.DEBUG || "").toLowerCase().includes("spec")) {
-  const dropLogLevels = (info: logform.TransformableInfo) => info.message;
+  const dropLogLevels = (info: logform.TransformableInfo): string => `${info.message}`;
   logger.add(
     new winston.transports.Console({
       level: "debug",
@@ -92,7 +92,7 @@ interface UseFunctionOptions {
 async function useFunction(
   emu: FunctionsEmulator,
   triggerName: string,
-  triggerSource: () => {},
+  triggerSource: () => unknown,
   options: UseFunctionOptions = {},
 ): Promise<void> {
   const { regions = ["us-central1"], backend = TEST_BACKEND, triggerOverrides } = options;
@@ -644,7 +644,8 @@ describe("FunctionsEmulator", function () {
         };
       });
 
-      await supertest(emu.createHubServer())
+      const hubApp = emu.createHubServer();
+      await supertest(hubApp)
         .get("/backends")
         .expect(200)
         .then((res) => {
@@ -661,6 +662,14 @@ describe("FunctionsEmulator", function () {
               region: "us-central1",
             },
           ]);
+        });
+
+      await supertest(hubApp)
+        .get("/backends")
+        .set("Origin", "https://evil.example.com")
+        .expect(403)
+        .then((res) => {
+          expect(res.get("access-control-allow-origin")).to.be.undefined;
         });
     });
 

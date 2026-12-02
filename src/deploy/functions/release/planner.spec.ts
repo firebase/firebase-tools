@@ -57,6 +57,53 @@ describe("planner", () => {
       });
     });
 
+    it("flags a GCFv2 function left FAILED with no service by a failed create", () => {
+      const want: backend.Endpoint = { ...func("a", "b"), platform: "gcfv2" };
+      const have: backend.Endpoint = { ...want, state: "FAILED" };
+      expect(planner.calculateUpdate(want, have).failedCreate).to.be.true;
+    });
+
+    it("does not flag a FAILED GCFv2 function that still has a service", () => {
+      const want: backend.Endpoint = { ...func("a", "b"), platform: "gcfv2" };
+      const have: backend.Endpoint = { ...want, state: "FAILED", runServiceId: "a" };
+      expect(planner.calculateUpdate(want, have).failedCreate).to.be.undefined;
+    });
+
+    it("does not flag an ACTIVE GCFv2 function", () => {
+      const want: backend.Endpoint = { ...func("a", "b"), platform: "gcfv2" };
+      expect(planner.calculateUpdate(want, want).failedCreate).to.be.undefined;
+    });
+
+    it("does not flag a FAILED GCFv1 function", () => {
+      const want = func("a", "b");
+      const have: backend.Endpoint = { ...want, state: "FAILED" };
+      expect(planner.calculateUpdate(want, have).failedCreate).to.be.undefined;
+    });
+
+    it("does not flag a failed create that is being deleted and recreated", () => {
+      const have: backend.Endpoint = {
+        ...func("a", "b", {
+          eventTrigger: {
+            eventType: v2events.PUBSUB_PUBLISH_EVENT,
+            eventFilters: { topic: "topic" },
+            retry: false,
+          },
+        }),
+        platform: "gcfv2",
+        state: "FAILED",
+      };
+      const want = JSON.parse(JSON.stringify(have)) as backend.Endpoint;
+      delete want.state;
+      if (backend.isEventTriggered(want)) {
+        want.eventTrigger.eventFilters = { topic: "anotherTopic" };
+      }
+      expect(planner.calculateUpdate(want, have)).to.deep.equal({
+        endpoint: want,
+        unsafe: false,
+        deleteAndRecreate: have,
+      });
+    });
+
     it("knows to delete & recreate for v2 topic changes", () => {
       const original: backend.Endpoint = {
         ...func("a", "b", {
@@ -591,6 +638,24 @@ describe("planner", () => {
       );
     });
 
+    it("deletes the service account when opting out with a full codebase deploy alongside a filtered deploy in another codebase", async () => {
+      const wantBackend = backend.empty();
+      const haveBackend = backend.of(func("id", "region"));
+
+      const plan = await planner.createDeploymentPlan({
+        wantBackend,
+        haveBackend,
+        codebase: "codebaseA",
+        projectId: "my-project",
+        filters: [{ codebase: "codebaseA" }, { codebase: "codebaseB", idChunks: ["funcB"] }],
+        existingManagedSA: "firebase-fn-123@my-project.iam.gserviceaccount.com",
+      });
+
+      expect(plan.serviceAccountToDelete).to.equal(
+        "firebase-fn-123@my-project.iam.gserviceaccount.com",
+      );
+    });
+
     it("deletes the service account when opting out during an unfiltered deploy", async () => {
       const wantBackend = backend.empty();
       const haveBackend = backend.of(func("id", "region"));
@@ -608,9 +673,9 @@ describe("planner", () => {
       );
     });
 
-    it("does not delete the service account when requiredRoles is defined but empty", async () => {
+    it("deletes the service account when requiredRoles is defined but all functions in codebase are deleted", async () => {
       const wantBackend = backend.empty();
-      wantBackend.requiredRoles = [];
+      wantBackend.requiredRoles = ["roles/datastore.user"];
       const haveBackend = backend.of(func("id", "region"));
 
       const plan = await planner.createDeploymentPlan({
@@ -622,6 +687,24 @@ describe("planner", () => {
         managedSA: "firebase-fn-123@my-project.iam.gserviceaccount.com",
       });
 
+      expect(plan.serviceAccountToDelete).to.equal(
+        "firebase-fn-123@my-project.iam.gserviceaccount.com",
+      );
+    });
+
+    it("does not create a service account when both wantBackend and haveBackend are empty even if requiredRoles is defined", async () => {
+      const wantBackend = backend.empty();
+      wantBackend.requiredRoles = ["roles/datastore.user"];
+      const haveBackend = backend.empty();
+
+      const plan = await planner.createDeploymentPlan({
+        wantBackend,
+        haveBackend,
+        codebase,
+        projectId: "my-project",
+      });
+
+      expect(plan.serviceAccountToCreate).to.be.undefined;
       expect(plan.serviceAccountToDelete).to.be.undefined;
     });
   });
@@ -719,7 +802,9 @@ describe("planner", () => {
       const want: backend.Endpoint = { ...func("id", "region"), platform: "gcfv1" };
       const have: backend.Endpoint = { ...func("id", "region"), platform: "gcfv2" };
 
-      expect(() => planner.checkForIllegalUpdate(want, have)).to.throw();
+      expect(() => planner.checkForIllegalUpdate(want, have)).to.throw(
+        /cannot be downgraded from GCFv2 to GCFv1/,
+      );
     });
   });
 

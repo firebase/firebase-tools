@@ -7,6 +7,7 @@ import { latest } from "../deploy/functions/runtimes/supported";
 import { CODEBASE_LABEL } from "../functions/constants";
 import { Client } from "../apiv2";
 import { FirebaseError } from "../error";
+import * as poller from "../operation-poller";
 
 describe("runv2", () => {
   const PROJECT_ID = "project-id";
@@ -582,6 +583,77 @@ describe("runv2", () => {
         `/projects/${PROJECT_ID}/locations/-/services`,
         { queryParams: {} },
       );
+    });
+
+    it("should return all services when functionsOnly is false", async () => {
+      const mockServices = [
+        { name: "service1", labels: { "goog-managed-by": "cloud-functions" } },
+        { name: "service2", labels: {} },
+      ];
+      getStub.resolves({ status: 200, body: { services: mockServices } });
+
+      const services = await runv2.listServices(PROJECT_ID, false);
+
+      expect(services).to.deep.equal(mockServices);
+    });
+  });
+
+  describe("updateService and createService", () => {
+    let sandbox: sinon.SinonSandbox;
+    let postStub: sinon.SinonStub;
+    let patchStub: sinon.SinonStub;
+    let pollStub: sinon.SinonStub;
+
+    beforeEach(() => {
+      sandbox = sinon.createSandbox();
+      postStub = sandbox.stub(Client.prototype, "post");
+      patchStub = sandbox.stub(Client.prototype, "patch");
+      pollStub = sandbox.stub(poller, "pollOperation");
+    });
+
+    afterEach(() => {
+      sandbox.restore();
+    });
+
+    it("updateService uses explicit updateMask and pollTimeoutMs when provided", async () => {
+      patchStub.resolves({ body: { name: "operations/op1" } });
+      pollStub.resolves(BASE_RUN_SERVICE);
+
+      await runv2.updateService(BASE_RUN_SERVICE, {
+        updateMask: ["template", "traffic"],
+        pollTimeoutMs: 60000,
+      });
+
+      expect(patchStub).to.have.been.calledOnceWithExactly(
+        BASE_RUN_SERVICE.name,
+        BASE_RUN_SERVICE,
+        { queryParams: { updateMask: "template,traffic" } },
+      );
+      expect(pollStub).to.have.been.calledWithMatch({
+        operationResourceName: "operations/op1",
+        masterTimeout: 60000,
+      });
+    });
+
+    it("createService strips name from body and passes serviceId query param", async () => {
+      postStub.resolves({ body: { name: "operations/op2" } });
+      pollStub.resolves(BASE_RUN_SERVICE);
+
+      await runv2.createService(PROJECT_ID, LOCATION, SERVICE_ID, BASE_RUN_SERVICE, {
+        pollTimeoutMs: 60000,
+      });
+
+      const expectedBody: Partial<runv2.Service> = { ...BASE_RUN_SERVICE };
+      delete expectedBody.name;
+      expect(postStub).to.have.been.calledOnceWithExactly(
+        `/projects/${PROJECT_ID}/locations/${LOCATION}/services`,
+        expectedBody,
+        { queryParams: { serviceId: SERVICE_ID } },
+      );
+      expect(pollStub).to.have.been.calledWithMatch({
+        operationResourceName: "operations/op2",
+        masterTimeout: 60000,
+      });
     });
   });
 });

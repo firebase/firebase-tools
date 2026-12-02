@@ -3,10 +3,12 @@ import * as clc from "colorette";
 import {
   Executor,
   isCloudRunResourceExhausted,
-  isServiceAccount404,
+  isServiceAccountPropagationError,
   isTransientError,
+  parseErrorCode,
 } from "./executor";
-import { FirebaseError } from "../../../error";
+import * as ensure from "../ensure";
+import { FirebaseError, getErrMsg, getError, getErrStack } from "../../../error";
 
 import { SourceTokenScraper } from "./sourceTokenScraper";
 import { Timer } from "./timer";
@@ -79,6 +81,18 @@ const rethrowAs =
   (err: unknown): T => {
     logger.error((err as Error).message);
     throw new reporter.DeploymentError(endpoint, op, err);
+  };
+
+// A 404 while deleting means the resource is already gone — the desired end
+// state — so treat it as success rather than failing the deployment. See #4795.
+const rethrowAsUnlessNotFound =
+  <T>(endpoint: backend.Endpoint, op: reporter.OperationType) =>
+  (err: unknown): T | void => {
+    if (parseErrorCode(err) === 404) {
+      logger.debug(`Ignoring 404 for ${op} on ${endpoint.id}; resource already deleted.`);
+      return;
+    }
+    return rethrowAs<T>(endpoint, op)(err);
   };
 
 /** Fabricators make a customer's backend match a spec by applying a plan. */
@@ -229,6 +243,23 @@ export class Fabricator {
       await this.grantNewRoles(codebasePlan, codebase);
     }
 
+    const secretAccessPromises = Object.values(plan).flatMap((codebasePlan) =>
+      Object.entries(codebasePlan.secretAccessPlan || {}).map(([secret, serviceAccounts]) =>
+        this.executor.run(
+          () =>
+            ensure.grantSecretAccess({
+              projectId: this.projectId,
+              secret,
+              serviceAccounts,
+            }),
+          {
+            retryPredicates: [isTransientError, isServiceAccountPropagationError],
+          },
+        ),
+      ),
+    );
+    await Promise.all(secretAccessPromises);
+
     // Accumulate all regional changesets across all codebases
     const allChangesets: planner.Changeset[] = [];
     for (const codebasePlan of Object.values(plan)) {
@@ -244,19 +275,36 @@ export class Fabricator {
     const createAndUpdateResultsArray = await Promise.allSettled(createAndUpdatePromises);
 
     // Process results of Phase 1
+    const upsertErrors: Error[] = [];
     summary.results = createAndUpdateResultsArray.reduce<reporter.DeployResult[]>((acc, r) => {
       if (r.status === "fulfilled") {
         return [...acc, ...r.value];
       }
       // Handle rejection
+      upsertErrors.push(getError(r.reason));
       logger.debug(
         "Fabricator.applyUpserts returned an unhandled exception.",
-        JSON.stringify(r.reason, null, 2),
+        getErrStack(r.reason),
       );
       return acc;
     }, []);
 
     await this.cleanupUnusedServiceAccounts(plan, summary.results);
+
+    // If applyUpserts rejected outside wrapOperation, fail immediately instead of
+    // proceeding to function deletions with an incomplete result set and exiting 0.
+    if (upsertErrors.length) {
+      const opts =
+        upsertErrors.length === 1 ? { original: upsertErrors[0] } : { children: upsertErrors };
+      const msg =
+        upsertErrors.length === 1
+          ? `Fabricator.applyUpserts encountered an unhandled exception: ${upsertErrors[0].message}`
+          : "Fabricator.applyUpserts encountered unhandled exceptions";
+      throw new FirebaseError(msg, {
+        ...opts,
+        exit: 2,
+      });
+    }
 
     const hasFailures = summary.results.some((r) => r.error);
 
@@ -281,18 +329,35 @@ export class Fabricator {
       allChangesets.map((changes) => this.applyDeletes(changes)),
     );
 
+    const deleteErrors: Error[] = [];
     const deleteResults = deleteResultsArray.reduce<reporter.DeployResult[]>((acc, r) => {
       if (r.status === "fulfilled") {
         return [...acc, ...r.value];
       }
+      deleteErrors.push(getError(r.reason));
       logger.debug(
         "Fabricator.applyDeletes returned an unhandled exception. This should never happen",
-        JSON.stringify(r.reason, null, 2),
+        getErrStack(r.reason),
       );
       return acc;
     }, []);
 
     summary.results.push(...deleteResults);
+
+    // If applyDeletes rejected outside wrapOperation, fail instead of returning
+    // an incomplete summary that allows the deploy to succeed with exit code 0.
+    if (deleteErrors.length) {
+      const opts =
+        deleteErrors.length === 1 ? { original: deleteErrors[0] } : { children: deleteErrors };
+      const msg =
+        deleteErrors.length === 1
+          ? `Fabricator.applyDeletes encountered an unhandled exception: ${deleteErrors[0].message}`
+          : "Fabricator.applyDeletes encountered unhandled exceptions";
+      throw new FirebaseError(msg, {
+        ...opts,
+        exit: 2,
+      });
+    }
 
     // Similarly to grantNewRoles, we execute role removals sequentially to avoid concurrent
     // IAM policy update conflicts (409 Conflict / etag mismatch) on GCP.
@@ -339,11 +404,11 @@ export class Fabricator {
     const ops: Array<Promise<reporter.DeployResult>> = [];
 
     for (const endpoint of changes.endpointsToCreate) {
-      this.logOpStart("creating", endpoint);
       ops.push(
-        this.wrapOperation("create", endpoint, () =>
-          this.createEndpoint(endpoint, scraperV1, scraperV2),
-        ),
+        this.wrapOperation("create", endpoint, () => {
+          this.logOpStart("creating", endpoint);
+          return this.createEndpoint(endpoint, scraperV1, scraperV2);
+        }),
       );
     }
 
@@ -352,11 +417,11 @@ export class Fabricator {
     }
 
     for (const update of changes.endpointsToUpdate) {
-      this.logOpStart("updating", update.endpoint);
       ops.push(
-        this.wrapOperation("update", update.endpoint, () =>
-          this.updateEndpoint(update, scraperV1, scraperV2),
-        ),
+        this.wrapOperation("update", update.endpoint, () => {
+          this.logOpStart("updating", update.endpoint);
+          return this.updateEndpoint(update, scraperV1, scraperV2);
+        }),
       );
     }
 
@@ -367,8 +432,12 @@ export class Fabricator {
     const ops: Array<Promise<reporter.DeployResult>> = [];
 
     for (const endpoint of changes.endpointsToDelete) {
-      this.logOpStart("deleting", endpoint);
-      ops.push(this.wrapOperation("delete", endpoint, () => this.deleteEndpoint(endpoint)));
+      ops.push(
+        this.wrapOperation("delete", endpoint, () => {
+          this.logOpStart("deleting", endpoint);
+          return this.deleteEndpoint(endpoint);
+        }),
+      );
     }
 
     return Promise.all(ops);
@@ -425,7 +494,7 @@ export class Fabricator {
     if (update.endpoint.platform === "gcfv1") {
       await this.updateV1Function(update.endpoint, scraperV1);
     } else if (update.endpoint.platform === "gcfv2") {
-      await this.updateV2Function(update.endpoint, scraperV2);
+      await this.updateV2Function(update.endpoint, scraperV2, update.failedCreate);
     } else if (update.endpoint.platform === "run") {
       await this.updateRunFunction(update);
     } else {
@@ -462,18 +531,23 @@ export class Fabricator {
     }
     const resultFunction = await this.functionExecutor
       .run(
-        async () => {
-          // try to get the source token right before deploying
-          apiFunction.sourceToken = await scraper.getToken();
-          const op: { name: string } = await gcf.createFunction(apiFunction);
-          return poller.pollOperation<gcf.CloudFunction>({
-            ...gcfV1PollerOptions,
-            pollerName: `create-${endpoint.codebase}-${endpoint.region}-${endpoint.id}`,
-            operationResourceName: op.name,
-            onPoll: scraper.poller,
-          });
-        },
-        { retryPredicates: [isTransientError, isServiceAccount404] },
+        () =>
+          scraper.withToken(async (token) => {
+            // Clear any token from a previous attempt so retries do not send a stale token.
+            // Explicitly delete instead of setting undefined so proto.fieldMasks() omits it.
+            delete apiFunction.sourceToken;
+            if (token) {
+              apiFunction.sourceToken = token;
+            }
+            const op: { name: string } = await gcf.createFunction(apiFunction);
+            return await poller.pollOperation<gcf.CloudFunction>({
+              ...gcfV1PollerOptions,
+              pollerName: `create-${endpoint.codebase}-${endpoint.region}-${endpoint.id}`,
+              operationResourceName: op.name,
+              onPoll: scraper.poller,
+            });
+          }),
+        { retryPredicates: [isTransientError, isServiceAccountPropagationError] },
       )
       .catch(rethrowAs<gcf.CloudFunction>(endpoint, "create"));
 
@@ -593,24 +667,27 @@ export class Fabricator {
     while (!resultFunction) {
       resultFunction = await this.functionExecutor
         .run(
-          async () => {
-            if (experiments.isEnabled("functionsv2deployoptimizations")) {
-              apiFunction.buildConfig.sourceToken = await scraper.getToken();
-            }
-            const op: { name: string } = await gcfV2.createFunction(apiFunction);
-            return await poller.pollOperation<gcfV2.OutputCloudFunction>({
-              ...gcfV2PollerOptions,
-              pollerName: `create-${endpoint.codebase}-${endpoint.region}-${endpoint.id}`,
-              operationResourceName: op.name,
-              onPoll: scraper.poller,
-            });
-          },
-          { retryPredicates: [isTransientError, isServiceAccount404] },
+          () =>
+            scraper.withToken(async (token) => {
+              if (apiFunction.buildConfig) {
+                // Clear any token from a previous attempt so retries do not send a stale token.
+                // Explicitly delete instead of setting undefined so proto.fieldMasks() omits it.
+                delete apiFunction.buildConfig.sourceToken;
+                if (experiments.isEnabled("functionsv2deployoptimizations") && token) {
+                  apiFunction.buildConfig.sourceToken = token;
+                }
+              }
+              const op: { name: string } = await gcfV2.createFunction(apiFunction);
+              return await poller.pollOperation<gcfV2.OutputCloudFunction>({
+                ...gcfV2PollerOptions,
+                pollerName: `create-${endpoint.codebase}-${endpoint.region}-${endpoint.id}`,
+                operationResourceName: op.name,
+                onPoll: scraper.poller,
+              });
+            }),
+          { retryPredicates: [isTransientError, isServiceAccountPropagationError] },
         )
         .catch(async (err: any) => {
-          // Abort waiting on source token so other concurrent calls don't get stuck
-          scraper.abort();
-
           // If the createFunction call returns RPC error code RESOURCE_EXHAUSTED (8),
           // we have exhausted the underlying Cloud Run API quota. To retry, we need to
           // first delete the GCF function resource, then call createFunction again.
@@ -636,6 +713,10 @@ export class Fabricator {
       );
       return;
     }
+    await this.setV2InvokerCreate(endpoint, serviceName);
+  }
+
+  private async setV2InvokerCreate(endpoint: backend.Endpoint, serviceName: string): Promise<void> {
     if (backend.isHttpsTriggered(endpoint)) {
       const invoker = endpoint.httpsTrigger.invoker || ["public"];
       if (!invoker.includes("private")) {
@@ -695,16 +776,25 @@ export class Fabricator {
     const apiFunction = gcf.functionFromEndpoint(endpoint, sourceUrl);
 
     const resultFunction = await this.functionExecutor
-      .run(async () => {
-        apiFunction.sourceToken = await scraper.getToken();
-        const op: { name: string } = await gcf.updateFunction(apiFunction);
-        return await poller.pollOperation<gcf.CloudFunction>({
-          ...gcfV1PollerOptions,
-          pollerName: `update-${endpoint.codebase}-${endpoint.region}-${endpoint.id}`,
-          operationResourceName: op.name,
-          onPoll: scraper.poller,
-        });
-      })
+      .run(
+        () =>
+          scraper.withToken(async (token) => {
+            // Clear any token from a previous attempt so retries do not send a stale token.
+            // Explicitly delete instead of setting undefined so proto.fieldMasks() omits it.
+            delete apiFunction.sourceToken;
+            if (token) {
+              apiFunction.sourceToken = token;
+            }
+            const op: { name: string } = await gcf.updateFunction(apiFunction);
+            return await poller.pollOperation<gcf.CloudFunction>({
+              ...gcfV1PollerOptions,
+              pollerName: `update-${endpoint.codebase}-${endpoint.region}-${endpoint.id}`,
+              operationResourceName: op.name,
+              onPoll: scraper.poller,
+            });
+          }),
+        { retryPredicates: [isTransientError, isServiceAccountPropagationError] },
+      )
       .catch(rethrowAs<gcf.CloudFunction>(endpoint, "update"));
 
     endpoint.uri = resultFunction?.httpsTrigger?.url;
@@ -720,13 +810,20 @@ export class Fabricator {
       invoker = ["public"];
     }
     if (invoker) {
+      const invokerUpdate = invoker;
       await this.executor
-        .run(() => gcf.setInvokerUpdate(endpoint.project, backend.functionName(endpoint), invoker!))
+        .run(() =>
+          gcf.setInvokerUpdate(endpoint.project, backend.functionName(endpoint), invokerUpdate),
+        )
         .catch(rethrowAs(endpoint, "set invoker"));
     }
   }
 
-  async updateV2Function(endpoint: backend.Endpoint, scraper: SourceTokenScraper): Promise<void> {
+  async updateV2Function(
+    endpoint: backend.Endpoint,
+    scraper: SourceTokenScraper,
+    failedCreate = false,
+  ): Promise<void> {
     const storageSource = this.sources[endpoint.codebase!]?.storage;
     if (!storageSource) {
       logger.debug("Precondition failed. Cannot update a GCFv2 function without storage");
@@ -744,22 +841,33 @@ export class Fabricator {
 
     const resultFunction = await this.functionExecutor
       .run(
-        async () => {
-          if (experiments.isEnabled("functionsv2deployoptimizations")) {
-            apiFunction.buildConfig.sourceToken = await scraper.getToken();
-          }
-          const op: { name: string } = await gcfV2.updateFunction(apiFunction);
-          return await poller.pollOperation<gcfV2.OutputCloudFunction>({
-            ...gcfV2PollerOptions,
-            pollerName: `update-${endpoint.codebase}-${endpoint.region}-${endpoint.id}`,
-            operationResourceName: op.name,
-            onPoll: scraper.poller,
-          });
+        () =>
+          scraper.withToken(async (token) => {
+            if (apiFunction.buildConfig) {
+              // Clear any token from a previous attempt so retries do not send a stale token.
+              // Explicitly delete instead of setting undefined so proto.fieldMasks() omits it.
+              delete apiFunction.buildConfig.sourceToken;
+              if (experiments.isEnabled("functionsv2deployoptimizations") && token) {
+                apiFunction.buildConfig.sourceToken = token;
+              }
+            }
+            const op: { name: string } = await gcfV2.updateFunction(apiFunction);
+            return await poller.pollOperation<gcfV2.OutputCloudFunction>({
+              ...gcfV2PollerOptions,
+              pollerName: `update-${endpoint.codebase}-${endpoint.region}-${endpoint.id}`,
+              operationResourceName: op.name,
+              onPoll: scraper.poller,
+            });
+          }),
+        {
+          retryPredicates: [
+            isTransientError,
+            isCloudRunResourceExhausted,
+            isServiceAccountPropagationError,
+          ],
         },
-        { retryPredicates: [isTransientError, isCloudRunResourceExhausted, isServiceAccount404] },
       )
       .catch((err: any) => {
-        scraper.abort();
         logger.error((err as Error).message);
         throw new reporter.DeploymentError(endpoint, "update", err);
       });
@@ -773,6 +881,11 @@ export class Fabricator {
         "functions",
         "Updated function is not associated with a service. This deployment is in an unexpected state - please re-deploy your functions.",
       );
+      return;
+    }
+    // A failed create never reached setV2InvokerCreate, so finish it the way a create would.
+    if (failedCreate) {
+      await this.setV2InvokerCreate(endpoint, serviceName);
       return;
     }
     let invoker: string[] | undefined;
@@ -800,8 +913,9 @@ export class Fabricator {
     }
 
     if (invoker) {
+      const invokerUpdate = invoker;
       await this.executor
-        .run(() => run.setInvokerUpdate(endpoint.project, serviceName, invoker!))
+        .run(() => run.setInvokerUpdate(endpoint.project, serviceName, invokerUpdate))
         .catch(rethrowAs(endpoint, "set invoker"));
     }
   }
@@ -834,7 +948,13 @@ export class Fabricator {
           };
           await poller.pollOperation<void>(pollerOptions);
         },
-        { retryPredicates: [isTransientError, isCloudRunResourceExhausted, isServiceAccount404] },
+        {
+          retryPredicates: [
+            isTransientError,
+            isCloudRunResourceExhausted,
+            isServiceAccountPropagationError,
+          ],
+        },
       )
       .catch(rethrowAs(endpoint, "delete"));
   }
@@ -870,7 +990,7 @@ export class Fabricator {
           endpoint.uri = op.uri;
           endpoint.runServiceId = endpoint.id;
         },
-        { retryPredicates: [isTransientError, isServiceAccount404] },
+        { retryPredicates: [isTransientError, isServiceAccountPropagationError] },
       )
       .catch(rethrowAs(endpoint, "create"));
 
@@ -926,8 +1046,9 @@ export class Fabricator {
     }
 
     if (invoker) {
+      const invokerUpdate = invoker;
       await this.executor
-        .run(() => run.setInvokerUpdate(endpoint.project, serviceName, invoker!))
+        .run(() => run.setInvokerUpdate(endpoint.project, serviceName, invokerUpdate))
         .catch(rethrowAs(endpoint, "set invoker"));
     }
   }
@@ -1082,28 +1203,51 @@ export class Fabricator {
     const jobName = scheduler.jobNameForEndpoint(endpoint, this.appEngineLocation);
     await this.executor
       .run(() => scheduler.deleteJob(jobName))
-      .catch(rethrowAs(endpoint, "delete schedule"));
+      .catch(rethrowAsUnlessNotFound(endpoint, "delete schedule"));
 
     const topicName = scheduler.topicNameForEndpoint(endpoint);
     await this.executor
       .run(() => pubsub.deleteTopic(topicName))
-      .catch(rethrowAs(endpoint, "delete topic"));
+      .catch(rethrowAsUnlessNotFound(endpoint, "delete topic"));
   }
 
   async deleteScheduleV2(endpoint: backend.Endpoint & backend.ScheduleTriggered): Promise<void> {
     const jobName = scheduler.jobNameForEndpoint(endpoint, endpoint.region);
     await this.executor
       .run(() => scheduler.deleteJob(jobName))
-      .catch(rethrowAs(endpoint, "delete schedule"));
+      .catch(async (err: unknown) => {
+        // Cloud Scheduler answers 400, not 404, for a region it doesn't support. No job can
+        // exist there, so the function itself must still be deletable.
+        if (
+          parseErrorCode(err) === 400 &&
+          !(await this.schedulerSupportsRegion(endpoint.project, endpoint.region))
+        ) {
+          logger.debug(
+            `Cloud Scheduler does not support ${endpoint.region}; no schedule to delete for ${endpoint.id}.`,
+          );
+          return;
+        }
+        return rethrowAsUnlessNotFound(endpoint, "delete schedule")(err);
+      });
+  }
+
+  /**
+   * Whether Cloud Scheduler supports `region`. True if the lookup fails or lists no regions,
+   * so callers keep their original error.
+   */
+  private async schedulerSupportsRegion(projectId: string, region: string): Promise<boolean> {
+    try {
+      const regions = await scheduler.listLocations(projectId);
+      return regions.length === 0 || regions.includes(region);
+    } catch (err: unknown) {
+      logger.debug(`Failed to list Cloud Scheduler locations: ${getErrMsg(err)}`);
+      return true;
+    }
   }
 
   async disableTaskQueue(endpoint: backend.Endpoint & backend.TaskQueueTriggered): Promise<void> {
-    const update = {
-      name: cloudtasks.queueNameForEndpoint(endpoint),
-      state: "DISABLED" as cloudtasks.State,
-    };
     await this.executor
-      .run(() => cloudtasks.updateQueue(update))
+      .run(() => cloudtasks.disableQueue(cloudtasks.queueNameForEndpoint(endpoint)))
       .catch(rethrowAs(endpoint, "disable task queue"));
   }
 
@@ -1116,7 +1260,9 @@ export class Fabricator {
   }
 
   logOpStart(op: string, endpoint: backend.Endpoint): void {
-    const runtime = endpoint.runtime ? RUNTIMES[endpoint.runtime].friendly : "unknown";
+    const runtime = endpoint.runtime
+      ? RUNTIMES[endpoint.runtime]?.friendly ?? endpoint.runtime
+      : "unknown";
     const platform = getHumanFriendlyPlatformName(endpoint.platform);
     const label = helper.getFunctionLabel(endpoint);
     utils.logLabeledBullet(
