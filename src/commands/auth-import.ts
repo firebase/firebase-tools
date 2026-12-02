@@ -1,9 +1,6 @@
 import { parse } from "csv-parse";
-import { chain } from "stream-chain";
 import * as clc from "colorette";
 import * as fs from "fs-extra";
-import { pick } from "stream-json/filters/pick.js";
-import { streamArray } from "stream-json/streamers/stream-array.js";
 
 import { Command } from "../command";
 import { FirebaseError } from "../error";
@@ -11,6 +8,7 @@ import { logger } from "../logger";
 import { needProjectId } from "../projectUtils";
 import { Options } from "../options";
 import { requirePermissions } from "../requirePermissions";
+import { loadStreamJson } from "../streamJson";
 import {
   serialImportUsers,
   transArrayToUser,
@@ -78,8 +76,7 @@ export const command = new Command("auth:import [dataFile]")
                 return str === "" ? undefined : str;
               });
               const user = transArrayToUser(trimmed);
-              // TODO: Remove this casst once user can have an error.
-              const err = (user as any).error;
+              const err = user.error;
               if (err) {
                 return reject(
                   new FirebaseError(
@@ -103,6 +100,7 @@ export const command = new Command("auth:import [dataFile]")
         inStream.pipe(parser);
       });
     } else {
+      const { chain, pick, streamArray } = await loadStreamJson();
       userListArr = await new Promise<any[]>((resolve, reject) => {
         const pipeline = chain([
           inStream,
