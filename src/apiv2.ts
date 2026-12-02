@@ -533,8 +533,11 @@ export class Client {
                 : thrown instanceof Error
                   ? thrown
                   : new Error(thrown);
+            const loggedOptions = options.skipLog?.body
+              ? { ...fetchOptions, body: "[omitted]" }
+              : fetchOptions;
             logger.debug(
-              `*** [apiv2] error from fetch(${fetchURL}, ${JSON.stringify(fetchOptions)}): ${err}`,
+              `*** [apiv2] error from fetch(${fetchURL}, ${JSON.stringify(loggedOptions)}): ${err}`,
             );
             const isAbortError = err.name.includes("AbortError");
             if (isAbortError) {
