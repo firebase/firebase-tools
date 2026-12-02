@@ -3,7 +3,7 @@ import { FirebaseError } from "../error";
 
 // TODO: Consider making this use REP in the future so we can be used by more
 // customers.
-import { cloudbuildOrigin, runOrigin } from "../api";
+import { runOrigin } from "../api";
 import * as proto from "./proto";
 import { assertImplements, RecursiveKeyOf } from "../metaprogramming";
 import { LongRunningOperation, pollOperation } from "../operation-poller";
@@ -32,10 +32,12 @@ export interface Scaling {
 
 export interface Container {
   name: string;
-  image: string;
+  /** Unset when Cloud Run builds the image via `buildConfig`. */
+  image?: string;
   command?: string[];
   args?: string[];
   env?: EnvVar[];
+  ports?: Array<{ name?: string; containerPort?: number }>;
   resources?: {
     limits?: {
       cpu?: string; // e.g. "1", "2", "4"
@@ -50,8 +52,23 @@ export interface Container {
   sourceCode?: {
     cloudStorageSource: StorageSource;
   };
+  /** Build configuration for Cloud Run's unified build API (used with `sourceCode`). */
+  buildConfig?: ContainerBuildConfig;
   // Lots more. Most intereeseting is baseImageUri and maybe buildInfo.
 }
+
+/** Build configuration for building a container image from `Container.sourceCode`. */
+export interface ContainerBuildConfig {
+  /** Artifact Registry image URI without a tag (e.g. `us-central1-docker.pkg.dev/proj/repo/svc`). */
+  imageRepositoryUri: string;
+  /** Build-time env vars (not set at runtime). Secrets are not supported by Cloud Run's build API. */
+  environmentVariables?: PlaintextEnvVar[];
+  buildpacksBuild?: {
+    /** Base image to build on; required when `Container.baseImageUri` is set. */
+    buildBaseImageUri?: string;
+  };
+}
+
 export interface RevisionTemplate {
   revision?: string;
   labels?: Record<string, string>;
@@ -84,6 +101,20 @@ export interface BuildConfig {
   serviceAccount?: string;
 }
 
+export interface TrafficTarget {
+  type?: "TRAFFIC_TARGET_ALLOCATION_TYPE_LATEST" | "TRAFFIC_TARGET_ALLOCATION_TYPE_REVISION";
+  revision?: string;
+  percent?: number;
+  tag?: string;
+}
+
+export type IngressTraffic =
+  | "INGRESS_TRAFFIC_UNSPECIFIED"
+  | "INGRESS_TRAFFIC_ALL"
+  | "INGRESS_TRAFFIC_INTERNAL_ONLY"
+  | "INGRESS_TRAFFIC_INTERNAL_LOAD_BALANCER"
+  | "INGRESS_TRAFFIC_NONE";
+
 // NOTE: This is a minmal copy of Cloud Run needed for our current API usage.
 // Add more as needed.
 // TODO: Can consider a helper where we have a second RecursiveKeysOf field for
@@ -110,7 +141,10 @@ export interface Service {
 
   etag: string;
   template: RevisionTemplate;
+  traffic?: TrafficTarget[];
+  trafficStatuses?: TrafficTarget[];
   invokerIamDisabled?: boolean;
+  ingress?: IngressTraffic;
   // Is this redundant with the Build API?
   buildConfig?: BuildConfig;
   uri?: string;
@@ -132,76 +166,27 @@ export interface StorageSource {
   generation?: string;
 }
 
-export interface BuildpacksBuild {
-  // Deprecated, presumedly in favor of baseImage?
-  runtime?: string;
-  functionTarget?: string;
-  cacheImageUrl?: string;
-  baseImage?: string;
-
-  // NOTE: build-time environment variables, which are not currently used.
-  environmentVariables?: Record<string, string>;
-
-  enableAutomaticUpdates?: boolean;
-  projectDescriptor?: string;
-}
-
-export interface Build {
-  runtime?: string;
-  functionTarget?: string;
-  storageSource: StorageSource;
-  imageUri: string;
-  buildpacksBuild: BuildpacksBuild;
-}
-
-export interface SubmitBuildResponse {
-  buildOperation: string;
-  baseImageUri?: string;
-  baseImageWarning?: string;
-}
-
-/**
- * Submits a build to Cloud Build using the v2 API, tracking the long-running operation.
- * Used for building source code into container images.
- */
-export async function submitBuild(
-  projectId: string,
-  location: string,
-  build: Build,
-): Promise<void> {
-  const res = await client.post<Build, SubmitBuildResponse>(
-    `/projects/${projectId}/locations/${location}/builds`,
-    build,
-  );
-  if (res.status !== 200) {
-    throw new FirebaseError(`Failed to submit build: ${res.status} ${res.body}`);
-  }
-  await pollOperation({
-    apiOrigin: cloudbuildOrigin(),
-    apiVersion: "v1",
-    operationResourceName: res.body.buildOperation,
-  });
-}
-
 /**
  * Updates an existing Cloud Run service.
  * Tracks the long-running operation until completion.
  */
-export async function updateService(service: Omit<Service, ServiceOutputFields>): Promise<Service> {
-  const fieldMask = proto.fieldMasks(
-    service,
-    /* doNotRecurseIn...*/ "labels",
-    "annotations",
-    "tags",
-  );
-  // Always update revision name to ensure null generates a new unique revision name.
-  fieldMask.push("template.revision");
+export async function updateService(
+  service: Omit<Service, ServiceOutputFields>,
+  opts: { updateMask?: string[]; pollTimeoutMs?: number } = {},
+): Promise<Service> {
+  // If no explicit updateMask is provided, infer the mask from the fields set on the service.
+  let updateMask = opts.updateMask;
+  if (!updateMask) {
+    updateMask = proto.fieldMasks(service, /* doNotRecurseIn...*/ "labels", "annotations", "tags");
+    // Always update revision name to ensure null generates a new unique revision name.
+    updateMask.push("template.revision");
+  }
   const res = await client.patch<Omit<Service, ServiceOutputFields>, LongRunningOperation<Service>>(
     service.name,
     service,
     {
       queryParams: {
-        updateMask: fieldMask.join(","),
+        updateMask: updateMask.join(","),
       },
     },
   );
@@ -209,6 +194,7 @@ export async function updateService(service: Omit<Service, ServiceOutputFields>)
     apiOrigin: runOrigin(),
     apiVersion: API_VERSION,
     operationResourceName: res.body.name,
+    masterTimeout: opts.pollTimeoutMs,
   });
   return svc;
 }
@@ -222,6 +208,7 @@ export async function createService(
   location: string,
   serviceId: string,
   service: Omit<Service, ServiceOutputFields>,
+  opts: { pollTimeoutMs?: number } = {},
 ): Promise<Service> {
   // The create API expects the name to be empty or unset, as the parent is in the URL
   // and resource ID is a query param.
@@ -240,6 +227,7 @@ export async function createService(
     apiOrigin: runOrigin(),
     apiVersion: API_VERSION,
     operationResourceName: res.body.name,
+    masterTimeout: opts.pollTimeoutMs,
   });
   return svc;
 }
@@ -278,10 +266,10 @@ export async function getService(
 /**
  * Lists Cloud Run services in the given project.
  *
- * This method only returns services with the "goog-managed-by" label set to
+ * By default, this method only returns services with the "goog-managed-by" label set to
  * "cloud-functions" or "firebase-functions".
  */
-export async function listServices(projectId: string): Promise<Service[]> {
+export async function listServices(projectId: string, functionsOnly = true): Promise<Service[]> {
   const allServices: Service[] = [];
   let pageToken: string | undefined = undefined;
 
@@ -305,6 +293,7 @@ export async function listServices(projectId: string): Promise<Service[]> {
     if (res.body.services) {
       for (const service of res.body.services) {
         if (
+          !functionsOnly ||
           service.labels?.[CLIENT_NAME_LABEL] === "cloud-functions" ||
           service.labels?.[CLIENT_NAME_LABEL] === "cloudfunctions" ||
           service.labels?.[CLIENT_NAME_LABEL] === "firebase-functions"
