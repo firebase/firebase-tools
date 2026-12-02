@@ -7,7 +7,6 @@ import { Command } from "../command";
 import { Options } from "../options";
 import { needProjectId, needProjectNumber } from "../projectUtils";
 import { requirePermissions } from "../requirePermissions";
-import { isFirebaseManaged } from "../deploymentTool";
 import { logBullet, logSuccess } from "../utils";
 import { confirm } from "../prompt";
 import { destroySecretVersion } from "../gcp/secretManager";
@@ -31,9 +30,9 @@ export const command = new Command("functions:secrets:prune")
     logBullet("Loading secrets...");
 
     const haveBackend = await backend.existingBackend({ projectId } as args.Context);
-    const haveEndpoints = backend
-      .allEndpoints(haveBackend)
-      .filter((e) => isFirebaseManaged(e.labels || []));
+    // Check every function, not just ones the Firebase CLI deployed: a function
+    // deployed another way (e.g. gcloud) can still use a Firebase-managed secret.
+    const haveEndpoints = backend.allEndpoints(haveBackend);
 
     const pruned = await secrets.pruneSecrets({ projectNumber, projectId }, haveEndpoints);
 
