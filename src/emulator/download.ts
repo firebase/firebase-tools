@@ -52,6 +52,7 @@ export async function downloadEmulator(name: DownloadableEmulators): Promise<voi
   if (!emulator.opts.skipChecksumAndSize) {
     await downloadUtils.validateSize(tmpfile, emulator.opts.expectedSize);
     await downloadUtils.validateChecksum(tmpfile, emulator.opts.expectedChecksum, "md5");
+    await downloadUtils.validateChecksum(tmpfile, emulator.opts.expectedChecksumSHA256, "sha256");
   }
   if (emulator.opts.skipCache) {
     removeOldFiles(name, emulator, true);
