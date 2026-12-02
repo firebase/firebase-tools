@@ -291,6 +291,20 @@ export interface SecretEnvVar {
 }
 
 /**
+ * A secret mounted into a function as files rather than environment variables.
+ * The CLI never deploys these; they're read from existing functions so that
+ * pruning knows which secret versions they use.
+ * Based on https://cloud.google.com/functions/docs/reference/rest/v1/projects.locations.functions#secretvolume
+ */
+export interface SecretVolume {
+  mountPath: string;
+  projectId: string;
+  secret: string;
+  // If empty, the latest version is mounted at a file named after the secret.
+  versions?: { version: string; path: string }[];
+}
+
+/**
  * Returns full resource name of a secret version.
  */
 export function secretVersionName(s: SecretEnvVar): string {
@@ -302,6 +316,8 @@ export interface ServiceConfiguration {
   labels?: Record<string, string> | null;
   environmentVariables?: Record<string, string> | null;
   secretEnvironmentVariables?: SecretEnvVar[] | null;
+  // Read from existing functions only; never deployed. See SecretVolume.
+  secretVolumes?: SecretVolume[] | null;
   availableMemoryMb?: MemoryOptions | null;
   cpu?: number | "gcf_gen1" | null;
   timeoutSeconds?: number | null;

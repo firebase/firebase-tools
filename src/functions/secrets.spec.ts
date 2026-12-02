@@ -318,6 +318,68 @@ describe("functions/secret", () => {
       expect(pruned).to.have.length(2);
     });
 
+    it("does not include secret versions mounted as volumes", async () => {
+      listSecretsStub.resolves([secret1, secret2]);
+      listSecretVersionsStub.onFirstCall().resolves([secretVersion11, secretVersion12]);
+      listSecretVersionsStub.onSecondCall().resolves([secretVersion21]);
+
+      const pruned = await secrets.pruneSecrets({ projectId: "project", projectNumber: "12345" }, [
+        {
+          ...ENDPOINT,
+          secretVolumes: [
+            {
+              mountPath: "/etc/secrets",
+              projectId: "project",
+              secret: secret1.name,
+              versions: [
+                { version: "1", path: "v1" },
+                { version: "2", path: "v2" },
+              ],
+            },
+          ],
+        },
+      ]);
+
+      expect(pruned).to.have.deep.members([toSecretEnvVar(secretVersion21)]);
+      expect(pruned).to.have.length(1);
+    });
+
+    it("treats a secret volume without versions as using the latest version", async () => {
+      listSecretsStub.resolves([secret1]);
+      listSecretVersionsStub.resolves([secretVersion11, secretVersion12]);
+      getSecretVersionStub.withArgs("project", secret1.name, "latest").resolves(secretVersion12);
+
+      const pruned = await secrets.pruneSecrets({ projectId: "project", projectNumber: "12345" }, [
+        {
+          ...ENDPOINT,
+          secretVolumes: [{ mountPath: "/etc/secrets", projectId: "12345", secret: secret1.name }],
+        },
+      ]);
+
+      expect(pruned).to.deep.equal([toSecretEnvVar(secretVersion11)]);
+    });
+
+    it("ignores secret volumes from other projects", async () => {
+      listSecretsStub.resolves([secret1]);
+      listSecretVersionsStub.resolves([secretVersion11]);
+
+      const pruned = await secrets.pruneSecrets({ projectId: "project", projectNumber: "12345" }, [
+        {
+          ...ENDPOINT,
+          secretVolumes: [
+            {
+              mountPath: "/etc/secrets",
+              projectId: "other-project",
+              secret: secret1.name,
+              versions: [{ version: "1", path: "v1" }],
+            },
+          ],
+        },
+      ]);
+
+      expect(pruned).to.deep.equal([toSecretEnvVar(secretVersion11)]);
+    });
+
     it("resolves 'latest' secrets and properly prunes it", async () => {
       listSecretsStub.resolves([secret1, secret2]);
       listSecretVersionsStub.onFirstCall().resolves([secretVersion11, secretVersion12]);

@@ -312,6 +312,24 @@ describe("cloudfunctions", () => {
       ).to.deep.equal({ ...ENDPOINT, httpsTrigger: {} });
     });
 
+    it("should copy secret volumes", () => {
+      const secretVolumes: cloudfunctions.SecretVolume[] = [
+        {
+          mountPath: "/etc/secrets",
+          projectId: "project",
+          secret: "API_KEY",
+          versions: [{ version: "1", path: "api_key" }],
+        },
+      ];
+      expect(
+        cloudfunctions.endpointFromFunction({
+          ...HAVE_CLOUD_FUNCTION,
+          httpsTrigger: {},
+          secretVolumes,
+        }),
+      ).to.deep.equal({ ...ENDPOINT, httpsTrigger: {}, secretVolumes });
+    });
+
     it("should translate event triggers", () => {
       let want: backend.Endpoint = {
         ...ENDPOINT,

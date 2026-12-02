@@ -174,6 +174,29 @@ export function of(endpoints: backend.Endpoint[]): backend.SecretEnvVar[] {
 }
 
 /**
+ * Lists the secret versions that endpoints mount as volumes, in the same shape
+ * as secret environment variables. A volume that lists no versions mounts the
+ * latest one.
+ */
+function volumeSecretsOf(endpoints: backend.Endpoint[]): backend.SecretEnvVar[] {
+  const secrets: backend.SecretEnvVar[] = [];
+  for (const endpoint of endpoints) {
+    for (const volume of endpoint.secretVolumes || []) {
+      const versions = volume.versions?.length ? volume.versions.map((v) => v.version) : ["latest"];
+      for (const version of versions) {
+        secrets.push({
+          key: volume.mountPath,
+          projectId: volume.projectId,
+          secret: volume.secret,
+          version,
+        });
+      }
+    }
+  }
+  return secrets;
+}
+
+/**
  * Generates an object mapping secret's with their versions.
  */
 export function getSecretVersions(endpoint: backend.Endpoint): Record<string, string> {
@@ -246,9 +269,9 @@ export async function pruneSecrets(
     }
   }
 
-  // Prune all project-scoped secrets in use.
+  // Prune all project-scoped secrets in use, whether as env vars or mounted volumes.
   const secrets: SecretForPruning[] = [];
-  for (const secret of of(endpoints)) {
+  for (const secret of [...of(endpoints), ...volumeSecretsOf(endpoints)]) {
     if (!secret.version) {
       // All bets are off if secret version isn't available in the endpoint definition.
       // This should never happen for GCFv1 instances.

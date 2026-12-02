@@ -121,6 +121,7 @@ export interface ServiceConfig {
   availableCpu?: string | null;
   environmentVariables?: Record<string, string> | null;
   secretEnvironmentVariables?: SecretEnvVar[] | null;
+  secretVolumes?: backend.SecretVolume[] | null;
   maxInstanceCount?: number | null;
   minInstanceCount?: number | null;
   maxInstanceRequestConcurrency?: number | null;
@@ -728,6 +729,7 @@ export function endpointFromFunction(gcfFunction: OutputCloudFunction): backend.
       "ingressSettings",
       "environmentVariables",
       "secretEnvironmentVariables",
+      "secretVolumes",
       "timeoutSeconds",
       "uri",
     );

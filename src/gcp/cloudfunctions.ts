@@ -56,15 +56,7 @@ export interface SecretEnvVar {
   version?: string;
 }
 
-export interface SecretVolume {
-  mountPath: string;
-  projectId: string;
-  secret: string;
-  versions: {
-    version: string;
-    path: string;
-  }[];
-}
+export type SecretVolume = backend.SecretVolume;
 
 export type CloudFunctionStatus =
   | "ACTIVE"
@@ -567,6 +559,7 @@ export function endpointFromFunction(gcfFunction: CloudFunction): backend.Endpoi
     "labels",
     "environmentVariables",
     "secretEnvironmentVariables",
+    "secretVolumes",
     "sourceUploadUrl",
   );
 
