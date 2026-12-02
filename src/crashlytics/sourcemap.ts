@@ -1,6 +1,7 @@
 import * as fs from "fs";
 import * as path from "path";
 import { execSync } from "node:child_process";
+import { firebaseTelemetryAdminOrigin } from "../api";
 import { Client } from "../apiv2";
 import { FirebaseError } from "../error";
 import { logger } from "../logger";
@@ -44,9 +45,13 @@ export interface UploadRequest {
   projectId: string;
   mappingFile: string;
   obfuscatedFilePath: string;
-  bucketName: string;
   appVersion: string;
   options: CacheableOptions;
+}
+
+export interface GenerateUploadUriResponse {
+  uploadUri: string;
+  fileUri: string;
 }
 
 interface ListSourceMapsResponse {
@@ -56,8 +61,8 @@ interface ListSourceMapsResponse {
 
 export const CONCURRENCY = 25;
 
-const SOURCEMAP_RETENTION_DAYS = 180;
-const ENABLE_AUTOCLASS = true;
+const TELEMETRY_ADMIN_API_VERSION = "v1alpha";
+const MAX_UPLOAD_SIZE_BYTES = 50 * 1024 * 1024; // 50 MiB (52,428,800 bytes)
 
 // Special directory names used for Angular client-side build assets
 const ANGULAR_DIST_DIR = "dist";
@@ -122,52 +127,6 @@ export function getPackageVersion(): string | undefined {
   } catch (error) {
     return undefined;
   }
-}
-
-/**
- * Creates or gets the Google Cloud Storage bucket for Crashlytics source maps.
- */
-export async function upsertBucket(
-  projectId: string,
-  projectNumber: string,
-  options: CommandOptions,
-): Promise<string> {
-  let loc = "US-CENTRAL1";
-  if (options.bucketLocation) {
-    loc = options.bucketLocation.toUpperCase();
-  } else {
-    logLabeledBullet(
-      "crashlytics",
-      "No Google Cloud Storage bucket location specified. Defaulting to US-CENTRAL1.",
-    );
-  }
-
-  const baseName = `firebasecrashlytics-sourcemaps-${projectNumber}-${loc.toLowerCase()}`;
-  return await gcs.upsertBucket({
-    product: "crashlytics",
-    createMessage: `Creating Cloud Storage bucket in ${loc} to store Crashlytics source maps at ${baseName}...`,
-    projectId,
-    req: {
-      baseName,
-      purposeLabel: `crashlytics-sourcemaps-${loc.toLowerCase()}`,
-      location: loc,
-      lifecycle: {
-        rule: [
-          {
-            action: {
-              type: "Delete",
-            },
-            condition: {
-              age: SOURCEMAP_RETENTION_DAYS,
-            },
-          },
-        ],
-      },
-      autoclass: {
-        enabled: ENABLE_AUTOCLASS,
-      },
-    },
-  });
 }
 
 /**
@@ -392,12 +351,11 @@ export async function uploadSourceMaps(
   mappings: SourceMapMapping[],
   request: {
     projectId: string;
-    bucketName: string;
     appVersion: string;
     options: CommandOptions;
   },
 ): Promise<UploadResult> {
-  const { projectId, bucketName, appVersion, options } = request;
+  const { projectId, appVersion, options } = request;
   const limit = pLimit(CONCURRENCY);
   const results = await Promise.all(
     mappings.map((mapping) =>
@@ -406,7 +364,6 @@ export async function uploadSourceMaps(
           projectId,
           mappingFile: mapping.mapFilePath,
           obfuscatedFilePath: mapping.obfuscatedFilePath,
-          bucketName,
           appVersion,
           options,
         };
@@ -450,10 +407,11 @@ export async function uploadSourceMaps(
 }
 
 /**
- * Prepares zip archive bundle assets and performs file upload tasks to Google Cloud Storage.
+ * Prepares zip archive bundle assets and performs file upload tasks to Google Cloud Storage
+ * via a Firebase Telemetry generated signed upload URI.
  */
 export async function uploadMap(request: UploadRequest, attemptsRemaining = 0): Promise<boolean> {
-  const { projectId, mappingFile, obfuscatedFilePath, bucketName, appVersion, options } = request;
+  const { projectId, mappingFile, obfuscatedFilePath, appVersion, options } = request;
   const rootDir = options.projectRoot ?? process.cwd();
   const relativeToRoot = path.relative(rootDir, mappingFile);
   const resolvedCheckPath = path.resolve(rootDir, relativeToRoot);
@@ -475,24 +433,39 @@ export async function uploadMap(request: UploadRequest, attemptsRemaining = 0): 
 
   const tmpArchive = await archiveFile(filePath, { archivedFileName: "mapping.js.map" });
   const appId = options.app || "";
-  const gcsFile = `${appId}-${appVersion}-${normalizeFileName(obfuscatedPath)}.zip`;
   const uid = murmurHashV3(obfuscatedPath);
   const name = `projects/${projectId}/locations/global/mappingFiles/${uid}`;
 
-  const stream = fs.createReadStream(tmpArchive);
-  stream.on("error", (err) => {
-    logger.debug(`Stream error on tmpArchive: ${err instanceof Error ? err.message : String(err)}`);
-  });
-
+  let stream: fs.ReadStream | undefined;
   try {
-    const { bucket, object } = await gcs.uploadObject(
+    const { size } = await fs.promises.stat(tmpArchive);
+    if (size > MAX_UPLOAD_SIZE_BYTES) {
+      throw new FirebaseError(
+        `Archived mapping file ${filePath} (${size} bytes) exceeds maximum upload size of ${MAX_UPLOAD_SIZE_BYTES} bytes.`,
+      );
+    }
+
+    const { uploadUri, fileUri } = await generateUploadUri(projectId);
+    logger.debug(`Generated upload URI for ${filePath}: ${fileUri}`);
+
+    stream = fs.createReadStream(tmpArchive);
+    stream.on("error", (err) => {
+      logger.debug(
+        `Stream error on tmpArchive: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    });
+
+    await gcs.upload(
       {
-        file: gcsFile,
+        file: tmpArchive,
         stream,
       },
-      bucketName,
+      uploadUri,
+      {
+        "x-goog-content-length-range": `0,${MAX_UPLOAD_SIZE_BYTES}`,
+      },
+      true,
     );
-    const fileUri = `gs://${bucket}/${object}`;
     logger.debug(`Uploaded mapping file ${filePath} to GCS: ${fileUri}`);
 
     await registerSourceMap(
@@ -517,7 +490,7 @@ export async function uploadMap(request: UploadRequest, attemptsRemaining = 0): 
     }
     return false;
   } finally {
-    stream.destroy();
+    stream?.destroy();
     try {
       fs.rmSync(tmpArchive, { force: true });
     } catch (err) {
@@ -528,11 +501,30 @@ export async function uploadMap(request: UploadRequest, attemptsRemaining = 0): 
   }
 }
 
+function createTelemetryAdminClient(): Client {
+  return new Client({
+    urlPrefix: firebaseTelemetryAdminOrigin(),
+    auth: true,
+    apiVersion: TELEMETRY_ADMIN_API_VERSION,
+  });
+}
+
 /**
- * Normalizes file paths to avoid backslash and forward slash issues.
+ * Requests a signed GCS upload URI from the Firebase Telemetry Admin API.
  */
-export function normalizeFileName(fileName: string): string {
-  return fileName.replaceAll(/\//g, "-");
+export async function generateUploadUri(projectId: string): Promise<GenerateUploadUriResponse> {
+  const client = createTelemetryAdminClient();
+  const parent = `projects/${projectId}/locations/global`;
+  const res = await client.post<Record<string, never>, GenerateUploadUriResponse>(
+    `/${parent}/mappingFiles:generateUploadUri`,
+    {},
+  );
+  if (!res.body?.uploadUri || !res.body?.fileUri) {
+    throw new FirebaseError(
+      "Firebase Telemetry API returned an incomplete response when generating an upload URI.",
+    );
+  }
+  return res.body;
 }
 
 interface ErrorContext {
@@ -609,11 +601,7 @@ export async function registerSourceMap(
   sourceMap: SourceMap,
   options?: CacheableOptions,
 ): Promise<void> {
-  const client = new Client({
-    urlPrefix: "https://firebasetelemetryadmin.googleapis.com",
-    auth: true,
-    apiVersion: "v1alpha",
-  });
+  const client = createTelemetryAdminClient();
 
   const patchSourceMap = async (): Promise<void> => {
     await client.patch(sourceMap.name, sourceMap, { queryParams: { allowMissing: "true" } });

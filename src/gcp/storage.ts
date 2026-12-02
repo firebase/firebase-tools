@@ -248,7 +248,8 @@ export async function upload(
   ignoreQuotaProject?: boolean,
 ): Promise<{ generation: string | null }> {
   const url = new URL(uploadUrl, storageOrigin());
-  const isSignedUrl = url.searchParams.has("GoogleAccessId");
+  const isSignedUrl =
+    url.searchParams.has("GoogleAccessId") || url.searchParams.has("X-Goog-Signature");
   const localAPIClient = new Client({ urlPrefix: url.origin, auth: !isSignedUrl });
   const res = await localAPIClient.request({
     method: "PUT",
