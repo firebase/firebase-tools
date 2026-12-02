@@ -1,4 +1,5 @@
 - Added a check that fails a Dart functions deploy before upload when the compiled executable requires a program loader that does not exist on Cloud Run, such as one from the nixpkgs Dart SDK. (#10976)
+- Fixed the CLI sending requests to hosts listed in `NO_PROXY` through `HTTPS_PROXY`/`HTTP_PROXY`, which broke communication between emulators behind a proxy. (#11249)
 - Updated emulator downloads to also validate SHA-256 checksums in addition to MD5 and size.
 - Fixed OAuth token requests ignoring `HTTPS_PROXY` since v15.22.3, which made commands hang behind a proxy. (#11595)
 - Fixed regression where Next.js config bundling failed with '"external" must be an array of strings' due to nested dependency arrays. (#11574)
