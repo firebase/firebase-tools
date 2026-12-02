@@ -52,14 +52,11 @@ describe("GCS resumable upload PUT", () => {
   let uploadService: UploadService;
   let app: express.Express;
 
-  before(() => {
+  beforeEach(() => {
     // Object and bucket metadata build self links from the registered address.
     sinon
       .stub(EmulatorRegistry, "getInfo")
       .returns({ name: Emulators.STORAGE, host: "127.0.0.1", port: 9199 });
-  });
-
-  beforeEach(() => {
     uploadService = new UploadService(persistence);
     const adminStorageLayer = new StorageLayer(
       "demo-project",
@@ -75,8 +72,11 @@ describe("GCS resumable upload PUT", () => {
     app.use(createCloudEndpoints(emulator));
   });
 
-  after(async () => {
+  afterEach(() => {
     sinon.restore();
+  });
+
+  after(async () => {
     await persistence.deleteAll();
   });
 
