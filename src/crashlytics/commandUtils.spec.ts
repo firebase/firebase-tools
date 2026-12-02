@@ -14,6 +14,7 @@ import {
   parseEventFilters,
   parsePositiveIntOption,
   requireAppId,
+  shortEventId,
   withEventFilterOptions,
   writeOutputFileIfRequested,
 } from "./commandUtils";
@@ -45,6 +46,40 @@ describe("crashlytics commandUtils", () => {
         FirebaseError,
         "Must specify '--app <appId>'",
       );
+    });
+  });
+
+  describe("shortEventId", () => {
+    it("should return the {sessionId}_{eventId} segment of a mobile sampleEvent", () => {
+      expect(
+        shortEventId(`projects/1234567890/apps/${androidAppId}/events/69a1b2c3d4e5_abc123def456`),
+      ).to.equal("69a1b2c3d4e5_abc123def456");
+      expect(shortEventId(`projects/1234567890/apps/${iosAppId}/events/sess-1_789`)).to.equal(
+        "sess-1_789",
+      );
+    });
+
+    it("should strip the ?sessionEventKey query from a web sampleEvent", () => {
+      expect(
+        shortEventId(
+          `projects/my-project-42039/apps/${webAppId}/events/1tsuq1we3blj5?sessionEventKey=sess-abc`,
+        ),
+      ).to.equal("1tsuq1we3blj5");
+      expect(
+        shortEventId(`projects/my-project-42039/apps/${webAppId}/events/1tsuq1we3blj5`),
+      ).to.equal("1tsuq1we3blj5");
+    });
+
+    it("should pass through an already-short event ID", () => {
+      expect(shortEventId("1tsuq1we3blj5")).to.equal("1tsuq1we3blj5");
+      expect(shortEventId("1tsuq1we3blj5?sessionEventKey=sess-abc")).to.equal("1tsuq1we3blj5");
+    });
+
+    it("should return an empty string when there is no usable event ID", () => {
+      expect(shortEventId(undefined)).to.equal("");
+      expect(shortEventId("")).to.equal("");
+      expect(shortEventId(`projects/1234567890/apps/${androidAppId}/events/`)).to.equal("");
+      expect(shortEventId("?sessionEventKey=sess-abc")).to.equal("");
     });
   });
 

@@ -56,6 +56,17 @@ export function requireAppId(options: CrashlyticsCommandOptions): string {
 }
 
 /**
+ * Returns the short event ID (the last path segment, without any query string) from a
+ * `sampleEvent` resource name, for use with `crashlytics:events:get`.
+ *
+ * Mobile: `projects/{projectNumber}/apps/{appId}/events/{sessionId}_{eventId}` -> `{sessionId}_{eventId}`
+ * Web: `projects/{projectId}/apps/{appId}/events/{eventId}?sessionEventKey={sessionId}` -> `{eventId}`
+ */
+export function shortEventId(sampleEvent?: string): string {
+  return sampleEvent?.split("/").pop()?.split("?")[0] || "";
+}
+
+/**
  * Parses and validates an optional positive integer CLI flag (such as `--limit` or `--max-frames`).
  */
 export function parsePositiveIntOption(
