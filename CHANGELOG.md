@@ -8,3 +8,5 @@
   - Updated the Golang dependency version to 1.26.11.
 - Added the uploaded release, including its URLs and updated release notes, to the `result` field of `appdistribution:distribute --json` output.
 - Added Unity app and Crashlytics auto-detection to the Firebase MCP server, improved Flutter app and Crashlytics detection, and fixed MCP project directory resolution when no `firebase.json` is present.
+- Fixed the function discovery timeout error to name `FUNCTIONS_DISCOVERY_TIMEOUT` and report the elapsed time in seconds, the unit the variable accepts.
+- `FUNCTIONS_DISCOVERY_TIMEOUT` now accepts an explicit `s` or `ms` suffix, warns when a bare value looks like milliseconds, and ignores values it cannot parse with a warning.
