@@ -57,23 +57,6 @@ exports.Script_NodeJS = function() {
     });
 };
 
-function normalizeShellScriptArgs(args) {
-  args = [...args];
-
-  const index = args.indexOf("-c");
-  if (index !== -1) {
-    args.splice(index, 1);
-
-    if (args[index] === "--") {
-      args.splice(index, 1);
-    }
-  }
-
-  return args;
-}
-
-exports.normalizeShellScriptArgs = normalizeShellScriptArgs;
-
 /*
   -------------------------------------
   "sh" Command
@@ -91,7 +74,17 @@ exports.Script_ShellJS = async function() {
   const path = require("path");
   const child_process = require("child_process");
   const isWin = process.platform === "win32";
-  const args = normalizeShellScriptArgs(process.argv.slice(2));
+  const args = process.argv.slice(2);
+
+  // firepit ships this function via toString(), so helpers must live inside it.
+  const cIndex = args.indexOf("-c");
+  if (cIndex !== -1) {
+    args.splice(cIndex, 1);
+    // npm passes `-c -- <script>`.
+    if (args[cIndex] === "--") {
+      args.splice(cIndex, 1);
+    }
+  }
 
   if (!args[0]) {
     process.stderr.write("shell.js: no command provided\n");
