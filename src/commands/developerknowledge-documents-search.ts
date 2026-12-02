@@ -2,7 +2,11 @@ import * as clc from "colorette";
 
 import { Command } from "../command";
 import { formatChunk, parseLimit } from "../developerknowledge/utils";
-import { DEFAULT_SEARCH_LIMIT, searchDocumentChunks } from "../gcp/developerknowledge";
+import {
+  DEFAULT_DATA_SOURCE_FILTER,
+  DEFAULT_SEARCH_LIMIT,
+  searchDocumentChunks,
+} from "../gcp/developerknowledge";
 import { logger } from "../logger";
 import { Options } from "../options";
 import { getProjectId } from "../projectUtils";
@@ -14,9 +18,12 @@ export interface DeveloperKnowledgeSearchOptions extends Options {
 }
 
 export const command = new Command("developerknowledge:documents:search <query>")
-  .description("search Google developer documentation chunks")
+  .description("search Firebase and Google developer documentation chunks")
   .help(
-    `Searches Google's official Developer Knowledge corpus and returns relevant document chunks.
+    `Searches official documentation via the Developer Knowledge API and returns relevant document chunks.
+
+By default, searches are scoped to Firebase documentation (${DEFAULT_DATA_SOURCE_FILTER}).
+Pass --filter to override the filter, or pass --filter "" to search across all Google developer documentation.
 
 To retrieve the full Markdown content of a document, pass its resource name (\`documents/...\`)
 to \`firebase developerknowledge:documents:get\`.
@@ -24,12 +31,13 @@ to \`firebase developerknowledge:documents:get\`.
 Examples:
 
   firebase developerknowledge:documents:search "Firestore security rules"
-  firebase developerknowledge:documents:search "Cloud Functions v2" --filter 'data_source = "firebase.google.com"'
-  firebase developerknowledge:documents:search "App Hosting configuration" --limit 10`,
+  firebase developerknowledge:documents:search "App Hosting configuration" --limit 10
+  firebase developerknowledge:documents:search "Cloud Run IAM" --filter 'data_source = "docs.cloud.google.com"'
+  firebase developerknowledge:documents:search "Cloud Run IAM" --filter ""`,
   )
   .option(
     "--filter <expression>",
-    'apply an AIP-160 filter to search results (e.g., data_source = "firebase.google.com")',
+    `apply an AIP-160 filter to search results (default: '${DEFAULT_DATA_SOURCE_FILTER}'; pass "" for all Google developer docs)`,
   )
   .option(
     "--limit <number>",

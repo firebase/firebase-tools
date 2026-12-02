@@ -10,6 +10,7 @@ export const MAX_DOCUMENT_NAME_LENGTH = 500;
 export const MAX_BATCH_GET_DOCUMENTS = 20;
 export const DEFAULT_SEARCH_LIMIT = 5;
 export const MAX_SEARCH_PAGE_SIZE = 100;
+export const DEFAULT_DATA_SOURCE_FILTER = 'data_source = "firebase.google.com"';
 
 export type DocumentView =
   | "DOCUMENT_VIEW_UNSPECIFIED"
@@ -158,13 +159,15 @@ export function parseDocumentView(view?: string): DocumentView | undefined {
   return mapped;
 }
 
-function validateFilter(filter?: string): void {
-  if (filter && filter.length > MAX_FILTER_LENGTH) {
+function resolveFilter(filter?: string): string | undefined {
+  const effective = filter === undefined ? DEFAULT_DATA_SOURCE_FILTER : filter.trim() || undefined;
+  if (effective && effective.length > MAX_FILTER_LENGTH) {
     throw new FirebaseError(
       `Filter exceeds the maximum length of ${MAX_FILTER_LENGTH} characters.`,
       { exit: 1 },
     );
   }
+  return effective;
 }
 
 async function prepareRequestHeaders(projectId?: string): Promise<Record<string, string>> {
@@ -212,7 +215,7 @@ export async function searchDocumentChunks(
       { exit: 1 },
     );
   }
-  validateFilter(options.filter);
+  const filter = resolveFilter(options.filter);
 
   const limit = options.limit ?? DEFAULT_SEARCH_LIMIT;
   if (!Number.isInteger(limit) || limit < 1) {
@@ -231,8 +234,8 @@ export async function searchDocumentChunks(
       const queryParams = new URLSearchParams();
       queryParams.set("query", trimmedQuery);
       queryParams.set("pageSize", String(pageSize));
-      if (options.filter) {
-        queryParams.set("filter", options.filter);
+      if (filter) {
+        queryParams.set("filter", filter);
       }
       if (pageToken) {
         queryParams.set("pageToken", pageToken);
@@ -318,14 +321,14 @@ export async function answerQuery(
       { exit: 1 },
     );
   }
-  validateFilter(options.filter);
+  const filter = resolveFilter(options.filter);
 
   const headers = await prepareRequestHeaders(options.projectId);
   const client = getClient();
 
   const body: { query: string; filter?: string } = {
     query: trimmedQuery,
-    ...(options.filter ? { filter: options.filter } : {}),
+    ...(filter ? { filter } : {}),
   };
 
   try {

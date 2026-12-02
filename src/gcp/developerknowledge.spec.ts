@@ -8,6 +8,7 @@ import { FirebaseError } from "../error";
 import {
   answerQuery,
   batchGetDocuments,
+  DEFAULT_DATA_SOURCE_FILTER,
   normalizeDocumentName,
   parseDocumentView,
   searchDocumentChunks,
@@ -80,10 +81,14 @@ describe("gcp/developerknowledge", () => {
   });
 
   describe("searchDocumentChunks", () => {
-    it("searches without project header when projectId is omitted", async () => {
+    it("defaults filter to firebase.google.com and omits project header when projectId is omitted", async () => {
       const req = nock(developerKnowledgeOrigin())
         .get("/v1/documents:searchDocumentChunks")
-        .query({ query: "Firestore rules", pageSize: "5" })
+        .query({
+          query: "Firestore rules",
+          pageSize: "5",
+          filter: DEFAULT_DATA_SOURCE_FILTER,
+        })
         .matchHeader("x-goog-user-project", (val: unknown) => val === undefined)
         .reply(200, {
           results: [
@@ -104,6 +109,18 @@ describe("gcp/developerknowledge", () => {
       expect(chunks[0].parent).to.equal(
         "documents/firebase.google.com/docs/firestore/security/get-started",
       );
+    });
+
+    it("omits filter query param when filter is explicitly empty string", async () => {
+      const req = nock(developerKnowledgeOrigin())
+        .get("/v1/documents:searchDocumentChunks")
+        .query({ query: "Cloud Run", pageSize: "5" })
+        .reply(200, { results: [] });
+
+      const chunks = await searchDocumentChunks("Cloud Run", { filter: "" });
+
+      expect(req.isDone()).to.be.true;
+      expect(chunks).to.deep.equal([]);
     });
 
     it("ensures API, passes x-goog-user-project, filter, and paginates up to limit", async () => {
@@ -159,7 +176,11 @@ describe("gcp/developerknowledge", () => {
     it("adds a helpful project hint on 403 quota project error without projectId", async () => {
       nock(developerKnowledgeOrigin())
         .get("/v1/documents:searchDocumentChunks")
-        .query({ query: "Firestore", pageSize: "5" })
+        .query({
+          query: "Firestore",
+          pageSize: "5",
+          filter: DEFAULT_DATA_SOURCE_FILTER,
+        })
         .reply(403, {
           error: {
             code: 403,
@@ -236,11 +257,51 @@ describe("gcp/developerknowledge", () => {
   });
 
   describe("answerQuery", () => {
-    it("posts to /v1:answerQuery with x-goog-user-project and filter", async () => {
+    it("defaults filter to firebase.google.com when omitted", async () => {
       const req = nock(developerKnowledgeOrigin())
         .post("/v1:answerQuery", {
           query: "How do I deploy rules?",
-          filter: 'data_source = "firebase.google.com"',
+          filter: DEFAULT_DATA_SOURCE_FILTER,
+        })
+        .matchHeader("x-goog-user-project", "my-project")
+        .reply(200, {
+          answer: {
+            answerText: "Run `firebase deploy --only firestore:rules`.",
+          },
+        });
+
+      const resp = await answerQuery("How do I deploy rules?", {
+        projectId: "my-project",
+      });
+
+      expect(req.isDone()).to.be.true;
+      expect(resp.answer?.answerText).to.include("firebase deploy --only firestore:rules");
+    });
+
+    it("omits filter field when filter is explicitly empty string", async () => {
+      const req = nock(developerKnowledgeOrigin())
+        .post("/v1:answerQuery", {
+          query: "How do Cloud Run and Firebase integrate?",
+        })
+        .matchHeader("x-goog-user-project", "my-project")
+        .reply(200, {
+          answer: { answerText: "Use Firebase Hosting rewrites to Cloud Run." },
+        });
+
+      const resp = await answerQuery("How do Cloud Run and Firebase integrate?", {
+        filter: "",
+        projectId: "my-project",
+      });
+
+      expect(req.isDone()).to.be.true;
+      expect(resp.answer?.answerText).to.include("Cloud Run");
+    });
+
+    it("posts to /v1:answerQuery with x-goog-user-project and custom filter", async () => {
+      const req = nock(developerKnowledgeOrigin())
+        .post("/v1:answerQuery", {
+          query: "How do I deploy rules?",
+          filter: 'data_source = "docs.cloud.google.com"',
         })
         .matchHeader("x-goog-user-project", "my-project")
         .reply(200, {
@@ -259,7 +320,7 @@ describe("gcp/developerknowledge", () => {
         });
 
       const resp = await answerQuery("How do I deploy rules?", {
-        filter: 'data_source = "firebase.google.com"',
+        filter: 'data_source = "docs.cloud.google.com"',
         projectId: "my-project",
       });
 
