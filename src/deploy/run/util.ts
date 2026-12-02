@@ -4,6 +4,9 @@ import * as runv2 from "../../gcp/runv2";
 import { Options } from "../../options";
 import { logLabeledBullet } from "../../utils";
 
+/** Annotation on the Cloud Run Service storing the linked Firebase Web App ID (go/crff-autoinit). */
+export const FIREBASE_APP_ANNOTATION = "firebase.google.com/app-id";
+
 /**
  * Returns every Cloud Run service in firebase.json. Throws if one has no region or is listed twice.
  */
@@ -109,4 +112,18 @@ export function mainContainer(
   template: runv2.RevisionTemplate | undefined,
 ): runv2.Container | undefined {
   return template?.containers?.[0];
+}
+
+/**
+ * Extracts the region and service ID from a Cloud Run service resource name
+ * (projects/{project}/locations/{region}/services/{serviceId}).
+ */
+export function parseServiceName(name: string): { region: string; serviceId: string } {
+  const parts = name.split("/");
+  return { region: parts[3], serviceId: parts[5] };
+}
+
+/** Returns whether another product, like Cloud Functions or App Hosting, manages the service. */
+export function isManagedByAnotherProduct(service: runv2.Service): boolean {
+  return !!service.labels?.[runv2.CLIENT_NAME_LABEL];
 }
