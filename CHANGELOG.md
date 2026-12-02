@@ -1,3 +1,6 @@
+- Fixed `functions:secrets:set` and `functions:secrets:prune` not destroying unused versions of secrets created with v13.6.1 or later. In non-interactive mode, `functions:secrets:prune` now destroys versions only with `--force`. (#11066)
+- Fixed the CLI sending requests to hosts listed in `NO_PROXY` through `HTTPS_PROXY`/`HTTP_PROXY`, which broke communication between emulators behind a proxy. (#11249)
+- Updated emulator downloads to also validate SHA-256 checksums in addition to MD5 and size.
 - Fixed OAuth token requests ignoring `HTTPS_PROXY` since v15.22.3, which made commands hang behind a proxy. (#11595)
 - Fixed regression where Next.js config bundling failed with '"external" must be an array of strings' due to nested dependency arrays. (#11574)
 - Updated `hono` to 4.13.16 and `@hono/node-server` to 2.1.6 to resolve moderate severity security advisories.
@@ -7,4 +10,4 @@
   - Updated the Golang dependency version to 1.26.11.
 - Added the uploaded release, including its URLs and updated release notes, to the `result` field of `appdistribution:distribute --json` output.
 - Added Unity app and Crashlytics auto-detection to the Firebase MCP server, improved Flutter app and Crashlytics detection, and fixed MCP project directory resolution when no `firebase.json` is present.
-- Fixed `functions:secrets:set` and `functions:secrets:prune` not destroying unused versions of secrets created with v13.6.1 or later. In non-interactive mode, `functions:secrets:prune` now destroys versions only with `--force`. (#11066)
+- Updated `auth:import` Base64 validation to accept URL-safe Base64 (`-`, `_`) in addition to standard Base64 (`+`, `/`) for `passwordHash` and `salt`. (#11577)
