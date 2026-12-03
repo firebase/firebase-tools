@@ -118,7 +118,7 @@ export const command = new Command("firestore:databases:update <database>")
     }
     const databaseResp = operation.response as types.DatabaseResp | undefined;
     if (!databaseResp) {
-      throw new FirebaseError("Not found");
+      throw new FirebaseError("Not found", { exit: 1 });
     }
 
     logger.info(clc.bold(`Successfully updated ${printer.prettyDatabaseString(databaseResp)}`));
