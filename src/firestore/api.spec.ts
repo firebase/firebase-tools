@@ -1,6 +1,7 @@
 import { expect } from "chai";
 import * as nock from "nock";
 import { firestoreOrigin } from "../api";
+import { FirebaseError } from "../error";
 import { FirestoreApi } from "./api";
 import * as types from "./api-types";
 
@@ -116,6 +117,13 @@ describe("FirestoreApi", () => {
 
       expect(result).to.deep.equal(completedOperation);
       expect(nock.isDone()).to.be.true;
+    });
+
+    it("should throw FirebaseError when no update fields are specified", async () => {
+      await expect(api.updateDatabase(project, databaseId, {})).to.be.rejectedWith(
+        FirebaseError,
+        "No fields specified for update.",
+      );
     });
   });
 });

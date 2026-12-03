@@ -888,6 +888,9 @@ export class FirestoreApi {
       payload.mongodbCompatibleDataAccessMode = updates.mongodbCompatibleDataAccessMode;
       updateMask.push("mongodb_compatible_data_access_mode");
     }
+    if (updateMask.length === 0) {
+      throw new FirebaseError("No fields specified for update.");
+    }
     const res = await this.apiClient.patch<types.DatabaseReq, types.Operation>(url, payload, {
       queryParams: { updateMask: updateMask.join(",") },
     });

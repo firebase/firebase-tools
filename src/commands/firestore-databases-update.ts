@@ -54,56 +54,51 @@ export const command = new Command("firestore:databases:update <database>")
     }
 
     types.validateEnablementOption(options.deleteProtection, "delete-protection", helpCommandText);
-    let deleteProtectionState: types.DatabaseDeleteProtectionState | undefined;
-    if (options.deleteProtection === types.EnablementOption.ENABLED) {
-      deleteProtectionState = types.DatabaseDeleteProtectionState.ENABLED;
-    } else if (options.deleteProtection === types.EnablementOption.DISABLED) {
-      deleteProtectionState = types.DatabaseDeleteProtectionState.DISABLED;
-    }
+    const deleteProtectionState = mapEnablementOption(
+      options.deleteProtection,
+      types.DatabaseDeleteProtectionState.ENABLED,
+      types.DatabaseDeleteProtectionState.DISABLED,
+    );
 
     types.validateEnablementOption(
       options.pointInTimeRecovery,
       "point-in-time-recovery",
       helpCommandText,
     );
-    let pointInTimeRecoveryEnablement: types.PointInTimeRecoveryEnablement | undefined;
-    if (options.pointInTimeRecovery === types.EnablementOption.ENABLED) {
-      pointInTimeRecoveryEnablement = types.PointInTimeRecoveryEnablement.ENABLED;
-    } else if (options.pointInTimeRecovery === types.EnablementOption.DISABLED) {
-      pointInTimeRecoveryEnablement = types.PointInTimeRecoveryEnablement.DISABLED;
-    }
+    const pointInTimeRecoveryEnablement = mapEnablementOption(
+      options.pointInTimeRecovery,
+      types.PointInTimeRecoveryEnablement.ENABLED,
+      types.PointInTimeRecoveryEnablement.DISABLED,
+    );
 
     types.validateEnablementOption(options.realtimeUpdates, "realtime-updates", helpCommandText);
-    let realtimeUpdatesMode: types.RealtimeUpdatesMode | undefined;
-    if (options.realtimeUpdates === types.EnablementOption.ENABLED) {
-      realtimeUpdatesMode = types.RealtimeUpdatesMode.ENABLED;
-    } else if (options.realtimeUpdates === types.EnablementOption.DISABLED) {
-      realtimeUpdatesMode = types.RealtimeUpdatesMode.DISABLED;
-    }
+    const realtimeUpdatesMode = mapEnablementOption(
+      options.realtimeUpdates,
+      types.RealtimeUpdatesMode.ENABLED,
+      types.RealtimeUpdatesMode.DISABLED,
+    );
 
     types.validateEnablementOption(
       options.firestoreDataAccess,
       "firestore-data-access",
       helpCommandText,
     );
-    let firestoreDataAccessMode: types.DataAccessMode | undefined;
-    if (options.firestoreDataAccess === types.EnablementOption.ENABLED) {
-      firestoreDataAccessMode = types.DataAccessMode.ENABLED;
-    } else if (options.firestoreDataAccess === types.EnablementOption.DISABLED) {
-      firestoreDataAccessMode = types.DataAccessMode.DISABLED;
-    }
+    const firestoreDataAccessMode = mapEnablementOption(
+      options.firestoreDataAccess,
+      types.DataAccessMode.ENABLED,
+      types.DataAccessMode.DISABLED,
+    );
 
     types.validateEnablementOption(
       options.mongodbCompatibleDataAccess,
       "mongodb-compatible-data-access",
       helpCommandText,
     );
-    let mongodbCompatibleDataAccessMode: types.DataAccessMode | undefined;
-    if (options.mongodbCompatibleDataAccess === types.EnablementOption.ENABLED) {
-      mongodbCompatibleDataAccessMode = types.DataAccessMode.ENABLED;
-    } else if (options.mongodbCompatibleDataAccess === types.EnablementOption.DISABLED) {
-      mongodbCompatibleDataAccessMode = types.DataAccessMode.DISABLED;
-    }
+    const mongodbCompatibleDataAccessMode = mapEnablementOption(
+      options.mongodbCompatibleDataAccess,
+      types.DataAccessMode.ENABLED,
+      types.DataAccessMode.DISABLED,
+    );
 
     const operation: types.Operation = await api.updateDatabase(options.project, database, {
       deleteProtectionState,
@@ -130,6 +125,20 @@ export const command = new Command("firestore:databases:update <database>")
 
     return databaseResp;
   });
+
+function mapEnablementOption<T>(
+  option: types.EnablementOption | undefined,
+  enabledValue: T,
+  disabledValue: T,
+): T | undefined {
+  if (option === types.EnablementOption.ENABLED) {
+    return enabledValue;
+  }
+  if (option === types.EnablementOption.DISABLED) {
+    return disabledValue;
+  }
+  return undefined;
+}
 
 function logUpdateInProgress(database: string, operation: types.Operation): void {
   logger.info(clc.bold(`Successfully initiated update of database ${database}.`));
