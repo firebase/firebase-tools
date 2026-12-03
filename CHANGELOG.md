@@ -1,4 +1,5 @@
 - Fixed emulator crashes from unhandled promise rejections in the Pub/Sub, Eventarc, and Storage rules emulators and in `functions:shell`.
+- Fixed `firebase deploy --only firestore:<database>:rules` and `firestore:<database>:indexes` deploying both rules and indexes instead of only the specified resource. (#11447)
 - Updated the standalone binaries and Docker image to Node.js 24.22.
 - Fixed the CLI sending requests to hosts listed in `NO_PROXY` through `HTTPS_PROXY`/`HTTP_PROXY`, which broke communication between emulators behind a proxy. (#11249)
 - Updated emulator downloads to also validate SHA-256 checksums in addition to MD5 and size.
