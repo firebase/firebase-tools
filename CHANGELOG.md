@@ -1,1 +1,2 @@
 - Updated `qs`, `fast-uri`, `ip-address` and `stream-json` to resolve moderate severity security advisories.
+- Fixed missing Firepit assets from 15.38.0 release.
