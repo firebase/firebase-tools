@@ -1,0 +1,1 @@
+- Added `--location` option to `crashlytics:sourcemap:upload` to specify the region for registering sourcemap files.
