@@ -355,7 +355,8 @@ export class FirebaseMcpServer {
   }
 
   async mcpListTools(): Promise<ListToolsResult> {
-    await Promise.all([this.detectActiveFeatures(), this.detectProjectRoot()]);
+    await this.detectProjectRoot();
+    await this.detectActiveFeatures();
     const hasActiveProject = !!(await this.getProjectId());
     await this.trackGA4("mcp_list_tools");
     const skipAutoAuthForStudio = isFirebaseStudio();
@@ -433,7 +434,8 @@ export class FirebaseMcpServer {
   }
 
   async mcpListPrompts(): Promise<ListPromptsResult> {
-    await Promise.all([this.detectActiveFeatures(), this.detectProjectRoot()]);
+    await this.detectProjectRoot();
+    await this.detectActiveFeatures();
     const hasActiveProject = !!(await this.getProjectId());
     await this.trackGA4("mcp_list_prompts");
     const skipAutoAuthForStudio = isFirebaseStudio();
@@ -647,13 +649,19 @@ export class FirebaseMcpServer {
         while (this._pendingMessages.length) {
           const message = this._pendingMessages.shift();
           if (!message) continue;
-          this.server.sendLoggingMessage({
-            level: message.level,
-            data: message.data,
-          });
+          this.server
+            .sendLoggingMessage({
+              level: message.level,
+              data: message.data,
+            })
+            .catch(() => {
+              // Logging must never throw; the transport may already be closed.
+            });
         }
 
-        void this.server.sendLoggingMessage({ level, data });
+        this.server.sendLoggingMessage({ level, data }).catch(() => {
+          // Logging must never throw; the transport may already be closed.
+        });
       } else {
         this._pendingMessages.push({ level, data });
       }
@@ -664,6 +672,6 @@ export class FirebaseMcpServer {
         logLevel,
         (message: unknown) => logAtLevel(logLevel, message),
       ]),
-    ) as Record<LoggingLevel, (message: unknown) => Promise<void>>;
+    ) as Record<LoggingLevel, (message: unknown) => void>;
   }
 }

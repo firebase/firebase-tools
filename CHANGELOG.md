@@ -1,13 +1,16 @@
 - Fixed `firebase deploy --only firestore:<database>:rules` and `firestore:<database>:indexes` deploying both rules and indexes instead of only the specified resource. (#11447)
-- Fixed Hosting commands failing when unable to ensure the Firebase Hosting API is enabled, logging a warning instead. (#11335)
-- Updated `firebase init hosting` and `firebase init hosting:github` to ensure the Firebase Hosting API is enabled during setup.
-- Added an optional `filterExpression` parameter to the Crashlytics MCP `list_events` tool to filter by custom keys.
-- Fixed Crashlytics filter validation rejecting web app version names without a build number.
-- Improved Auth emulator startup time by compiling validation schemas lazily. (#11176)
-- Updated the Firebase SQL Connect local toolkit to v3.4.26, which includes the following changes:
-  - Internal improvements and bug fixes.
-- Fixed the emulators startup message showing 127.0.0.1 for the Emulator UI and Hub when they listen on 0.0.0.0; it now also prints the address they listen on. (#6222)
-- Fixed a race condition across a second boundary during `accounts:signUp` in the Auth emulator where `validSince` could exceed `auth_time`. (#11413)
-- Added local machine config persistence to `appcheck:debugtokens:create`, `--local` support to `appcheck:debugtokens:list`, and `appcheck:debugtokens:prune` to clean up stale local debug tokens.
-- Fixed `database:import` failing with an unhandled promise rejection when a batch write fails.
-- Fixed emulator crashes when a Firestore rules reload or emulator HTTP handler throws.
+- Updated the standalone binaries and Docker image to Node.js 24.22.
+- Fixed the CLI sending requests to hosts listed in `NO_PROXY` through `HTTPS_PROXY`/`HTTP_PROXY`, which broke communication between emulators behind a proxy. (#11249)
+- Updated emulator downloads to also validate SHA-256 checksums in addition to MD5 and size.
+- Fixed OAuth token requests ignoring `HTTPS_PROXY` since v15.22.3, which made commands hang behind a proxy. (#11595)
+- Fixed regression where Next.js config bundling failed with '"external" must be an array of strings' due to nested dependency arrays. (#11574)
+- Updated `hono` to 4.13.16 and `@hono/node-server` to 2.1.6 to resolve moderate severity security advisories.
+- Added defensive JVM flags (`-XX:+IgnoreUnrecognizedVMOptions -XX:UseAVX=2`) when starting Java-based emulators to mitigate CVE-2026-114938 on unpatched OpenJDK 17.0.6+ runtimes.
+- Updated Firebase Hosting custom domain lookup to use the public `/customDomains` API endpoint instead of `/domains`.
+- Updated the Firebase SQL Connect local toolkit to v3.4.29, which includes the following changes:
+  - Updated the Golang dependency version to 1.26.11.
+- Added the uploaded release, including its URLs and updated release notes, to the `result` field of `appdistribution:distribute --json` output.
+- Added Unity app and Crashlytics auto-detection to the Firebase MCP server, improved Flutter app and Crashlytics detection, and fixed MCP project directory resolution when no `firebase.json` is present.
+- Fixed Secret Manager secret values being written to `firebase-debug.log` and `--debug` output when a secret is set or accessed.
+- Updated `auth:import` Base64 validation to accept URL-safe Base64 (`-`, `_`) in addition to standard Base64 (`+`, `/`) for `passwordHash` and `salt`. (#11577)
+- Added support for the Python 3.15 runtime for Cloud Functions and made it the default for new Python projects.
