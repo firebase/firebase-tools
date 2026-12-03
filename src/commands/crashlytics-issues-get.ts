@@ -4,6 +4,7 @@ import { Command } from "../command";
 import {
   CrashlyticsCommandOptions,
   requireAppId,
+  shortEventId,
   writeOutputFileIfRequested,
 } from "../crashlytics/commandUtils";
 import { getIssue } from "../crashlytics/issues";
@@ -12,7 +13,8 @@ import { FirebaseError } from "../error";
 import { logger } from "../logger";
 import { requireAuth } from "../requireAuth";
 
-function logIssue(issue: Issue): void {
+function logIssue(appId: string, issue: Issue): void {
+  const sampleEventId = shortEventId(issue.sampleEvent);
   const table = new Table({
     head: ["Field", "Value"],
     style: { head: ["green"] },
@@ -36,7 +38,7 @@ function logIssue(issue: Issue): void {
         .join(", "),
     ],
     ["Notes Count", issue.notesCount !== undefined ? String(issue.notesCount) : undefined],
-    ["Sample Event", issue.sampleEvent],
+    ["Sample Event", sampleEventId],
     ["Console URI", issue.uri],
   ];
 
@@ -47,6 +49,12 @@ function logIssue(issue: Issue): void {
   }
 
   logger.info(table.toString());
+
+  if (sampleEventId) {
+    logger.info(
+      `Run 'firebase crashlytics:events:get --app ${appId} ${sampleEventId}' to inspect the sample event.`,
+    );
+  }
 }
 
 export const command = new Command("crashlytics:issues:get <issueId>")
@@ -64,7 +72,7 @@ export const command = new Command("crashlytics:issues:get <issueId>")
 
     const issue = await getIssue(appId, trimmedIssueId);
     if (!(await writeOutputFileIfRequested(issue, options))) {
-      logIssue(issue);
+      logIssue(appId, issue);
     }
     return issue;
   });

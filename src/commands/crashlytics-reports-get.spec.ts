@@ -141,7 +141,7 @@ describe("crashlytics:reports:get", () => {
           issue: {
             id: "web_issue_1",
             title: "TypeError: x is undefined",
-            sampleEvent: `projects/my-project/apps/${webAppId}/events/evt1`,
+            sampleEvent: `projects/my-project/apps/${webAppId}/events/evt1?sessionEventKey=sess-1`,
           },
           metrics: metrics({ eventsCount: 10, impactedUsersCount: 5 }),
           subgroups: [],
@@ -153,6 +153,9 @@ describe("crashlytics:reports:get", () => {
 
     expect(loggedOutput()).to.include("web_issue_1");
     expect(loggedOutput()).to.not.include("Error Type");
+    expect(loggedOutput()).to.include("evt1");
+    expect(loggedOutput()).to.not.include("projects/my-project");
+    expect(loggedOutput()).to.not.include("sessionEventKey");
   });
 
   it("should add a reports:list hint when the report name is invalid", async () => {
