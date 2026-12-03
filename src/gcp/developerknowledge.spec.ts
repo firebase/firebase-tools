@@ -65,17 +65,17 @@ describe("gcp/developerknowledge", () => {
   });
 
   describe("parseDocumentView", () => {
-    it("returns undefined when omitted", () => {
-      expect(parseDocumentView(undefined)).to.be.undefined;
+    it("defaults to DOCUMENT_VIEW_FULL when omitted", () => {
+      expect(parseDocumentView(undefined)).to.equal("DOCUMENT_VIEW_FULL");
     });
 
-    it("maps basic, content, and full case-insensitively", () => {
+    it("maps basic and full case-insensitively", () => {
       expect(parseDocumentView("basic")).to.equal("DOCUMENT_VIEW_BASIC");
-      expect(parseDocumentView("CONTENT")).to.equal("DOCUMENT_VIEW_CONTENT");
       expect(parseDocumentView("Full")).to.equal("DOCUMENT_VIEW_FULL");
     });
 
     it("throws on invalid values", () => {
+      expect(() => parseDocumentView("content")).to.throw(FirebaseError, "Invalid --view value");
       expect(() => parseDocumentView("summary")).to.throw(FirebaseError, "Invalid --view value");
     });
   });
@@ -212,6 +212,23 @@ describe("gcp/developerknowledge", () => {
   });
 
   describe("batchGetDocuments", () => {
+    it("defaults view to DOCUMENT_VIEW_FULL when omitted", async () => {
+      const req = nock(developerKnowledgeOrigin())
+        .get("/v1/documents:batchGet")
+        .query({
+          names: "documents/firebase.google.com/docs/cli",
+          view: "DOCUMENT_VIEW_FULL",
+        })
+        .reply(200, {
+          documents: [{ name: "documents/firebase.google.com/docs/cli", title: "Firebase CLI" }],
+        });
+
+      const resp = await batchGetDocuments(["documents/firebase.google.com/docs/cli"]);
+
+      expect(req.isDone()).to.be.true;
+      expect(resp.documents).to.have.length(1);
+    });
+
     it("sends repeated names query params and view", async () => {
       const req = nock(developerKnowledgeOrigin())
         .get("/v1/documents:batchGet")

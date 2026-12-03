@@ -18,11 +18,12 @@ export type DocumentView =
   | "DOCUMENT_VIEW_CONTENT"
   | "DOCUMENT_VIEW_FULL";
 
-export type DocumentViewName = "basic" | "content" | "full";
+export type DocumentViewName = "basic" | "full";
+
+export const DEFAULT_DOCUMENT_VIEW: DocumentView = "DOCUMENT_VIEW_FULL";
 
 const DOCUMENT_VIEW_MAP: Record<DocumentViewName, DocumentView> = {
   basic: "DOCUMENT_VIEW_BASIC",
-  content: "DOCUMENT_VIEW_CONTENT",
   full: "DOCUMENT_VIEW_FULL",
 };
 
@@ -142,11 +143,12 @@ export function normalizeDocumentName(input: string): string {
 }
 
 /**
- * Parses a CLI `--view` flag value into the API DocumentView enum value.
+ * Parses a CLI `--view` flag value into the API DocumentView enum value,
+ * defaulting to `DOCUMENT_VIEW_FULL` when omitted.
  */
-export function parseDocumentView(view?: string): DocumentView | undefined {
+export function parseDocumentView(view?: string): DocumentView {
   if (!view) {
-    return undefined;
+    return DEFAULT_DOCUMENT_VIEW;
   }
   const key = view.trim().toLowerCase() as DocumentViewName;
   const mapped = DOCUMENT_VIEW_MAP[key];
@@ -289,9 +291,7 @@ export async function batchGetDocuments(
   for (const name of normalizedNames) {
     queryParams.append("names", name);
   }
-  if (options.view) {
-    queryParams.set("view", options.view);
-  }
+  queryParams.set("view", options.view ?? DEFAULT_DOCUMENT_VIEW);
 
   try {
     const res = await client.get<BatchGetDocumentsResponse>("/v1/documents:batchGet", {

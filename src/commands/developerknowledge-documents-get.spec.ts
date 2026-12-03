@@ -49,6 +49,17 @@ describe("developerknowledge:documents:get", () => {
     expect(fns).to.include(requireAuthModule.requireAuth);
   });
 
+  it("defaults --view to DOCUMENT_VIEW_FULL when omitted", async () => {
+    await command.runner()(["documents/firebase.google.com/docs/cli"], {});
+
+    expect(
+      batchGetStub.calledOnceWithExactly(["documents/firebase.google.com/docs/cli"], {
+        view: "DOCUMENT_VIEW_FULL",
+        projectId: undefined,
+      }),
+    ).to.be.true;
+  });
+
   it("normalizes document names, passes --view, and returns BatchGetDocumentsResponse", async () => {
     const result = (await command.runner()(["https://firebase.google.com/docs/cli"], {
       view: "basic",

@@ -35,7 +35,7 @@ Examples:
     documents/firebase.google.com/docs/firestore/security/get-started \\
     documents/firebase.google.com/docs/firestore/security/rules-structure`,
   )
-  .option("--view <view>", "fields to include in the response: basic, content (default), or full")
+  .option("--view <view>", "fields to include in the response: basic or full (default)")
   .before(requireAuth)
   .action(
     async (
