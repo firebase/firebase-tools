@@ -479,7 +479,7 @@ export async function uploadMap(request: UploadRequest, attemptsRemaining = 0): 
   const appId = options.app || "";
   const gcsFile = `${appId}-${appVersion}-${normalizeFileName(obfuscatedPath)}.zip`;
   const uid = murmurHashV3(obfuscatedPath);
-  const location = options.location || DEFAULT_LOCATION;
+  const location = (options.location?.trim() || DEFAULT_LOCATION).toLowerCase();
   const name = `projects/${projectId}/locations/${location}/mappingFiles/${uid}`;
 
   const stream = fs.createReadStream(tmpArchive);
