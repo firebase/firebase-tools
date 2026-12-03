@@ -1,8 +1,10 @@
 import * as chai from "chai";
 import nock from "../test/helpers/nock";
 import * as chaiAsPromised from "chai-as-promised";
+import { load } from "js-yaml";
 
 import {
+  EventFormatOptions,
   listEvents,
   batchGetEvents,
   normalizeEventResourceName,
@@ -206,32 +208,148 @@ describe("events", () => {
       })),
     });
 
+    // Formats a single event and parses the YAML back so tests can inspect individual fields.
+    const formatOne = (event: Event, options?: EventFormatOptions): Record<string, unknown> =>
+      (load(toText([event], options)) as Array<Record<string, unknown>>)[0];
+
+    it("should format unnamed, whitespace, and threadId thread headers without extra spaces", () => {
+      const event: Event = {
+        eventId: "evt_threads",
+        threads: [
+          { crashed: true, frames: makeFrames(1) },
+          { name: "", crashed: true, frames: makeFrames(1) },
+          { name: "   ", crashed: true, frames: makeFrames(1) },
+          { name: "  main  ", crashed: true, frames: makeFrames(1) },
+          { crashed: false, frames: makeFrames(1) },
+          { threadId: 42, crashed: true, frames: makeFrames(1) },
+          { threadId: 0, crashed: true, frames: makeFrames(1) },
+          { name: "   ", threadId: 7, crashed: false, frames: makeFrames(1) },
+          { name: "worker-1", threadId: 99, crashed: false, frames: makeFrames(1) },
+          { title: "EXC_BAD_ACCESS", crashed: true, frames: makeFrames(1) },
+        ],
+      };
+
+      const text = formatOne(event, { full: true });
+      const frame = "at com.example.App.fn0 (App.kt:1)";
+      expect(text.threads).to.equal(
+        [
+          `Thread: (crashed)\n${frame}`,
+          `Thread: (crashed)\n${frame}`,
+          `Thread: (crashed)\n${frame}`,
+          `Thread: main (crashed)\n${frame}`,
+          `Thread:\n${frame}`,
+          `Thread: 42 (crashed)\n${frame}`,
+          `Thread: 0 (crashed)\n${frame}`,
+          `Thread: 7\n${frame}`,
+          `Thread: worker-1\n${frame}`,
+          `Thread: (crashed)\n${frame}`,
+        ].join("\n\n"),
+      );
+    });
+
     it("should only include crashed or blamed threads for FATAL events", () => {
-      const text = toText(makeFatalEvent());
+      const text = formatOne(makeFatalEvent());
       expect(text.threads).to.include("Thread: main (crashed)");
       expect(text.threads).to.not.include("worker-1");
       expect(text.threads).to.include("... frames omitted ...");
     });
 
     it("should keep only the most recent 100 logs", () => {
-      const text = toText(makeFatalEvent());
-      expect(text.logs.split("\n")).to.have.length(100);
+      const text = formatOne(makeFatalEvent());
+      expect(text.logs).to.be.a("string");
+      expect((text.logs as string).split("\n")).to.have.length(100);
       expect(text.logs).to.include("log-104");
       expect(text.logs).to.not.include("log-0\n");
     });
 
     it("should keep only the most recent 10 breadcrumbs", () => {
-      const text = toText(makeFatalEvent());
-      expect(text.breadcrumbs.split("\n")).to.have.length(10);
+      const text = formatOne(makeFatalEvent());
+      expect(text.breadcrumbs).to.be.a("string");
+      expect((text.breadcrumbs as string).split("\n")).to.have.length(10);
       expect(text.breadcrumbs).to.include("crumb-11 { step: 11 }");
     });
 
     it("should include all threads, frames, logs, and breadcrumbs when full is true", () => {
-      const text = toText(makeFatalEvent(), { full: true });
+      const text = formatOne(makeFatalEvent(), { full: true });
       expect(text.threads).to.include("Thread: worker-1");
       expect(text.threads).to.not.include("... frames omitted ...");
-      expect(text.logs.split("\n")).to.have.length(105);
-      expect(text.breadcrumbs.split("\n")).to.have.length(12);
+      expect((text.logs as string).split("\n")).to.have.length(105);
+      expect((text.breadcrumbs as string).split("\n")).to.have.length(12);
+    });
+
+    it("should preserve scalar and nested object fields for clean single-pass YAML serialization", () => {
+      const eventName = "projects/894118895927/apps/1:894118895927:ios:abc/events/evt_1";
+      const event: Event = {
+        name: eventName,
+        platform: "IOS",
+        eventId: "evt_1",
+        eventTime: "2026-11-20T18:35:04Z",
+        device: { manufacturer: "Apple", model: "iPhone16,2" },
+        memory: { used: 1024, free: 2048 },
+        issue: { id: "iss_1", errorType: ErrorType.FATAL },
+        customKeys: { env: "prod" },
+        blameFrame: { symbol: "com.example.App.fn0", file: "App.kt", line: 1, blamed: true },
+        threads: [{ name: "main", crashed: true, frames: makeFrames(2) }],
+        exceptions: [
+          {
+            type: "java.lang.IllegalStateException",
+            exceptionMessage: "boom",
+            frames: makeFrames(2),
+          },
+        ],
+        errors: [{ title: "NSCocoaErrorDomain", frames: makeFrames(2) }],
+        logs: [
+          { logTime: "2026-11-20T18:35:00Z", message: "first log" },
+          { logTime: "2026-11-20T18:35:03Z", message: "second log" },
+        ],
+        breadcrumbs: [
+          {
+            eventTime: "2026-11-20T18:35:01Z",
+            title: "tap",
+            params: { button: "submit" },
+          },
+        ],
+      };
+
+      const yamlText = toText([event]);
+      expect(yamlText).to.include(`- name: ${eventName}\n`);
+      expect(yamlText).to.include("  platform: IOS\n");
+      expect(yamlText).to.include("  device:\n    manufacturer: Apple\n    model: iPhone16,2\n");
+      expect(yamlText).to.not.include("name: |");
+      expect(yamlText).to.not.include("platform: |");
+      expect(yamlText).to.not.include("device: |");
+      expect(yamlText).to.not.include("issue: |");
+      expect(yamlText).to.not.include("blameFrame: |");
+
+      const parsed = load(yamlText) as Array<Record<string, unknown>>;
+      expect(parsed).to.have.length(1);
+      expect(parsed[0].name).to.equal(eventName);
+      expect(parsed[0].platform).to.equal("IOS");
+      expect(parsed[0].device).to.deep.equal({ manufacturer: "Apple", model: "iPhone16,2" });
+      expect(parsed[0].memory).to.deep.equal({ used: 1024, free: 2048 });
+      expect(parsed[0].issue).to.deep.equal({ id: "iss_1", errorType: ErrorType.FATAL });
+      expect(parsed[0].customKeys).to.deep.equal({ env: "prod" });
+      expect(parsed[0].blameFrame).to.deep.equal(event.blameFrame);
+      expect(parsed[0].threads).to.equal(
+        "Thread: main (crashed)\nat com.example.App.fn0 (App.kt:1)\nat com.example.App.fn1 (App.kt:2)",
+      );
+      expect(parsed[0].exceptions).to.equal(
+        "java.lang.IllegalStateException: boom\nat com.example.App.fn0 (App.kt:1)\nat com.example.App.fn1 (App.kt:2)",
+      );
+      expect(parsed[0].errors).to.equal(
+        "Error: NSCocoaErrorDomain\nat com.example.App.fn0 (App.kt:1)\nat com.example.App.fn1 (App.kt:2)",
+      );
+      expect(parsed[0].logs).to.equal(
+        "[2026-11-20T18:35:00Z] first log\n[2026-11-20T18:35:03Z] second log",
+      );
+      expect(parsed[0].breadcrumbs).to.equal("[2026-11-20T18:35:01Z] tap { button: submit }");
+    });
+
+    it("should serialize events with undefined optional fields cleanly", () => {
+      const event: Event = { eventId: "evt_1", device: undefined };
+      const yamlText = toText([event]);
+      const parsed = load(yamlText) as Array<Record<string, unknown>>;
+      expect(parsed).to.deep.equal([{ eventId: "evt_1" }]);
     });
   });
 
