@@ -101,6 +101,8 @@ export function parsePositiveIntOption(
 /**
  * Writes raw JSON to `options.output` (`-o, --output <path>`) when requested,
  * prompting for confirmation if the destination file already exists unless `--force` is set.
+ * In non-interactive mode (`--non-interactive`, `--json`, or no TTY), an existing file is only
+ * overwritten with `--force`; otherwise an actionable error pointing at `--force` is thrown.
  * @return true if `-o, --output` was specified (whether written or aborted), false otherwise.
  */
 export async function writeOutputFileIfRequested(
@@ -115,6 +117,11 @@ export async function writeOutputFileIfRequested(
   }
   const outputPath = options.output.trim();
   if (fs.existsSync(outputPath)) {
+    if (!options.force && (options.nonInteractive || prompt.isNonInteractive())) {
+      throw new FirebaseError(`File ${outputPath} already exists. Pass --force to overwrite.`, {
+        exit: 1,
+      });
+    }
     const shouldOverwrite = await prompt.confirm({
       message: `File ${outputPath} already exists. Overwrite?`,
       force: options.force,
