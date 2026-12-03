@@ -503,6 +503,10 @@ export class Command {
       const options = last(args);
       await this.prepare(options);
 
+      if (this.name === "ext:dev:register") {
+        await showDeprecationWarningBefore(this.name, options, args);
+      }
+
       if (this.isDeprecated && !options.json && !getInheritedOption(options, "json")) {
         const baseMessage = `The ${clc.bold(this.name)} command is deprecated and will be removed in a future major version.`;
         logWarning(
@@ -510,7 +514,7 @@ export class Command {
         );
       }
 
-      if (this.name.startsWith("ext:")) {
+      if (this.name.startsWith("ext:") && this.name !== "ext:dev:register") {
         await showDeprecationWarningBefore(this.name, options, args);
       }
 

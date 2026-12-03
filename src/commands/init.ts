@@ -74,7 +74,7 @@ let choices: {
   },
   {
     value: "extensions",
-    name: "Extensions: (deprecated) Set up an empty Extensions manifest",
+    name: "Extensions: Set up an empty Extensions manifest",
     checked: false,
   },
   {
