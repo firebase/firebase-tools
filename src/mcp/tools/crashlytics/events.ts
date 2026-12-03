@@ -1,12 +1,6 @@
 import { CallToolResult } from "@modelcontextprotocol/sdk/types";
-import { dump } from "js-yaml";
 import { z } from "zod";
-import {
-  batchGetEvents,
-  EVENT_DUMP_OPTIONS,
-  listEvents,
-  toText,
-} from "../../../crashlytics/events";
+import { batchGetEvents, listEvents, toText } from "../../../crashlytics/events";
 import {
   ApplicationIdSchema,
   EventFilterSchema,
@@ -73,9 +67,8 @@ export const list_events = tool(
       pageSize,
       filterExpression,
     );
-    const eventsContent = response.events?.map((e) => toText(e)) || [];
     return {
-      content: [{ type: "text", text: dump(eventsContent, EVENT_DUMP_OPTIONS) }],
+      content: [{ type: "text", text: toText(response.events || []) }],
     };
   },
 );
@@ -125,9 +118,8 @@ export const batch_get_events = tool(
     }
     // Otherwise continue and get events
     const response: BatchGetEventsResponse = await batchGetEvents(appId, names);
-    const eventsContent = response.events?.map((e) => toText(e)) || [];
     return {
-      content: [{ type: "text", text: dump(eventsContent, EVENT_DUMP_OPTIONS) }],
+      content: [{ type: "text", text: toText(response.events || []) }],
     };
   },
 );
