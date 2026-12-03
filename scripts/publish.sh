@@ -175,9 +175,9 @@ if [[ $VERSION != "preview" ]]; then
   echo "Made sure there is a changelog."
 fi
 
-echo "Running npm install..."
-npm install
-echo "Ran npm install."
+echo "Running npm ci..."
+npm ci
+echo "Ran npm ci."
 
 echo "Running tests..."
 npm test
