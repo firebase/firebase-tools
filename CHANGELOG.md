@@ -1,5 +1,7 @@
 - Fixed the function discovery timeout error to name `FUNCTIONS_DISCOVERY_TIMEOUT` and report the elapsed time in seconds, the unit the variable accepts.
 - `FUNCTIONS_DISCOVERY_TIMEOUT` now accepts an explicit `s` or `ms` suffix, warns when a bare value looks like milliseconds, and ignores values it cannot parse with a warning.
+- Updated the official Firebase CLI Docker image to `node:24-alpine` and OpenJDK 25 (`openjdk25-jre-headless`).
+- Fixed `firebase deploy --only firestore:<database>:rules` and `firestore:<database>:indexes` deploying both rules and indexes instead of only the specified resource. (#11447)
 - Updated the standalone binaries and Docker image to Node.js 24.22.
 - Fixed the CLI sending requests to hosts listed in `NO_PROXY` through `HTTPS_PROXY`/`HTTP_PROXY`, which broke communication between emulators behind a proxy. (#11249)
 - Updated emulator downloads to also validate SHA-256 checksums in addition to MD5 and size.
