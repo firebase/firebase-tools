@@ -31,6 +31,14 @@ import { Account } from "../types/auth";
 import { ensure } from "../ensureApiEnabled";
 import { getCredentialPathAsync } from "../defaultCredentials";
 import { isEnabled } from "../experiments";
+import * as semver from "semver";
+
+/**
+ * The first SQL Connect toolkit version that publishes onMutationExecuted
+ * events to the Eventarc emulator's Google event path, where
+ * firebase-functions onMutationExecuted triggers are registered.
+ */
+export const MIN_TOOLKIT_VERSION_FOR_EVENTARC_TRIGGERS = "3.4.28";
 
 export interface DataConnectEmulatorArgs {
   projectId: string;
@@ -102,6 +110,13 @@ export class DataConnectEmulator implements EmulatorInstance {
     }
     const env = await DataConnectEmulator.getEnv(this.args.account, this.args.extraEnv);
     const eventarcEmulator = getEventarcEmulatorAddress();
+    if (eventarcEmulator && !toolkitSupportsEventarcTriggers(this.getVersion())) {
+      this.logger.logLabeled(
+        "WARN",
+        "dataconnect",
+        `The fsceventtriggers experiment requires SQL Connect toolkit v${MIN_TOOLKIT_VERSION_FOR_EVENTARC_TRIGGERS} or later, but v${this.getVersion()} is in use. onMutationExecuted triggers will not fire in the emulator.`,
+      );
+    }
     await start(
       Emulators.DATACONNECT,
       {
@@ -446,6 +461,20 @@ async function getInfo(client: Client): Promise<GetInfoResponse | void> {
   } catch (err) {
     return;
   }
+}
+
+/**
+ * Returns true if the given SQL Connect toolkit version publishes
+ * onMutationExecuted events where firebase-functions triggers can receive
+ * them. Unparseable versions (e.g. local dev builds) are assumed to be new
+ * enough.
+ */
+export function toolkitSupportsEventarcTriggers(version: string): boolean {
+  const parsed = semver.coerce(version);
+  if (!parsed) {
+    return true;
+  }
+  return semver.gte(parsed, MIN_TOOLKIT_VERSION_FOR_EVENTARC_TRIGGERS);
 }
 
 /**
