@@ -24,7 +24,7 @@ export async function createOrUpdateTelemetryConfig(
 ): Promise<TelemetryConfig> {
   const client = new Client({ urlPrefix: firebaseTelemetryAdminOrigin(), apiVersion: API_VERSION });
   const configId = appId.replace(/[:.]/g, "-");
-  const resolvedLocation = location || DEFAULT_LOCATION;
+  const resolvedLocation = (location.trim() || DEFAULT_LOCATION).toLowerCase();
   const configName = `projects/${projectId}/locations/${resolvedLocation}/configs/${configId}`;
   const configBody: TelemetryConfig = {
     name: configName,
