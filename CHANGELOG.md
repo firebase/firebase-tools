@@ -1,0 +1,1 @@
+- Updated API requests to default to setting the `x-goog-user-project` quota header to the active Firebase project.
