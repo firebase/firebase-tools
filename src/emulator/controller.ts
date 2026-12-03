@@ -1108,11 +1108,17 @@ export function getListenConfig(
   }
 
   let portVal = options.config.src.emulators?.[emulator]?.port;
-  if (emulator === Emulators.APPHOSTING && !portVal) {
+  if (emulator === Emulators.APPHOSTING) {
     // A port set in the start command counts as the configured port.
     const apphosting = options.config.src.emulators?.apphosting;
     const startCommand = apphosting?.startCommand || apphosting?.startCommandOverride || "";
-    portVal = getStartCommandPort(startCommand);
+    const startCommandPort = getStartCommandPort(startCommand);
+    if (portVal && startCommandPort && portVal !== startCommandPort) {
+      throw new FirebaseError(
+        `The start command sets port ${startCommandPort}, but \`firebase.json#emulators.apphosting.port\` is ${portVal}. Set them to the same port.`,
+      );
+    }
+    portVal ||= startCommandPort;
   }
   let port: number;
   let portFixed: boolean;

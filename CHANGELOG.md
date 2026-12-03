@@ -11,4 +11,4 @@
 - Added Unity app and Crashlytics auto-detection to the Firebase MCP server, improved Flutter app and Crashlytics detection, and fixed MCP project directory resolution when no `firebase.json` is present.
 - Updated `auth:import` Base64 validation to accept URL-safe Base64 (`-`, `_`) in addition to standard Base64 (`+`, `/`) for `passwordHash` and `salt`. (#11577)
 - Added support for the Python 3.15 runtime for Cloud Functions and made it the default for new Python projects.
-- The App Hosting emulator now uses a port set in `startCommand` instead of rejecting it, and errors if it differs from `emulators.apphosting.port` (#11180).
+- The App Hosting emulator now uses a port set in `startCommand` instead of rejecting it, and errors if it differs from `emulators.apphosting.port`. (#11180)

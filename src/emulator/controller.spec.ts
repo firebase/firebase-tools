@@ -4,6 +4,7 @@ import { expect } from "chai";
 import { FakeEmulator } from "./testing/fakeEmulator";
 import { getListenConfig, shouldStart } from "./controller";
 import { Options } from "../options";
+import { FirebaseError } from "../error";
 
 function createMockOptions(
   only: string | undefined,
@@ -116,14 +117,24 @@ describe("EmulatorController", () => {
       });
     });
 
-    it("should prefer the configured App Hosting port over the start command", () => {
+    it("should use the port set in the deprecated App Hosting start command override", () => {
+      const options = createMockOptions("apphosting", {
+        apphosting: { startCommandOverride: "next dev -p 4000" },
+      });
+      expect(getListenConfig(options, Emulators.APPHOSTING)).to.deep.include({
+        port: 4000,
+        portFixed: true,
+      });
+    });
+
+    it("should reject a start command port that differs from the configured App Hosting port", () => {
       const options = createMockOptions("apphosting", {
         apphosting: { port: 5004, startCommand: "ng serve --port 4000" },
       });
-      expect(getListenConfig(options, Emulators.APPHOSTING)).to.deep.include({
-        port: 5004,
-        portFixed: true,
-      });
+      expect(() => getListenConfig(options, Emulators.APPHOSTING)).to.throw(
+        FirebaseError,
+        /The start command sets port 4000, but `firebase.json#emulators.apphosting.port` is 5004/,
+      );
     });
 
     it("should pick the App Hosting port if the start command uses $PORT", () => {

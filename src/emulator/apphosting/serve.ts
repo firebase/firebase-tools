@@ -35,7 +35,8 @@ interface StartOptions {
 
 // Matches `--port 5004`, `--port=5004`, `-p 5004` or `-p '5004'` as a standalone flag and captures
 // the number. Skips values that aren't a plain port, like `$PORT` or `-p 8080:80`.
-const START_COMMAND_PORT_REGEX = /(?:^|\s)(?:--port|-p)(?:=|\s+)["']?(\d+)(?![\d:])/;
+const START_COMMAND_PORT_REGEX =
+  /(?:^|\s)(?:--port|-p)(?:=|\s+)(?:"(\d+)"|'(\d+)'|(\d+))(?=$|[\s;&|)])/g;
 
 /**
  * Spins up a project locally by running the project's dev command.
@@ -44,8 +45,8 @@ const START_COMMAND_PORT_REGEX = /(?:^|\s)(?:--port|-p)(?:=|\s+)["']?(\d+)(?![\d
  *  - Dev server runs on "localhost" when the package manager's dev command is
  *    run
  *  - Dev server will respect the PORT environment variable
- *    - This is not the case for Angular. When an `ng serve`
- *       custom command is detected, we add --port <PORT> instead.
+ *    - This is not the case for Angular below v22. When an `ng serve`
+ *       custom command without `--port` is detected, we add --port <PORT> instead.
  */
 export async function start(options?: StartOptions): Promise<{ hostname: string; port: number }> {
   const hostname = DEFAULT_HOST;
@@ -59,12 +60,12 @@ export async function start(options?: StartOptions): Promise<{ hostname: string;
   let startCommand;
   if (options?.startCommand) {
     startCommand = options?.startCommand;
-    // A port set in the start command is the emulator port (see getListenConfig in ../controller),
-    // unless `firebase.json#emulators.apphosting.port` sets a different one.
+    // getListenConfig in ../controller makes a start command port the emulator port, so this only
+    // fails if the emulator moved off it.
     const startCommandPort = getStartCommandPort(startCommand);
     if (startCommandPort !== undefined && startCommandPort !== port) {
       throw new FirebaseError(
-        `The start command sets port ${startCommandPort}, but the emulator uses port ${port} (\`firebase.json#emulators.apphosting.port\`). Set them to the same port.`,
+        `The start command sets port ${startCommandPort}, but the App Hosting emulator is using port ${port}. Ensure \`startCommand\`, \`firebase.json#emulators.apphosting.port\`, and other emulator ports do not conflict.`,
       );
     }
     // Angular below v22 does not respect the NodeJS.ProcessEnv.PORT set below. Port needs to be
@@ -130,11 +131,18 @@ export async function start(options?: StartOptions): Promise<{ hostname: string;
 }
 
 /**
- * The port a start command sets with `--port` or `-p`, if it is a plain number.
+ * The port a start command sets with `--port` or `-p`, if it is a valid port number.
+ * If it sets more than one, the last one wins.
  */
 export function getStartCommandPort(startCommand: string): number | undefined {
-  const match = START_COMMAND_PORT_REGEX.exec(startCommand);
-  return match ? Number(match[1]) : undefined;
+  let port: number | undefined;
+  for (const match of startCommand.matchAll(START_COMMAND_PORT_REGEX)) {
+    const value = Number(match[1] ?? match[2] ?? match[3]);
+    if (value >= 1 && value <= 65535) {
+      port = value;
+    }
+  }
+  return port;
 }
 
 function availablePort(host: string, port: number): Promise<boolean> {

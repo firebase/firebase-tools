@@ -116,7 +116,7 @@ describe("serve", () => {
 
       await expect(serve.start({ startCommand })).to.be.rejectedWith(
         FirebaseError,
-        /The start command sets port 5004, but the emulator uses port 5002/,
+        /The start command sets port 5004, but the App Hosting emulator is using port 5002/,
       );
 
       expect(spawnWithCommandStringStub).to.not.be.called;
@@ -215,11 +215,22 @@ describe("serve", () => {
       ["ng serve --port=4200", 4200],
       ["next dev -p 4200", 4200],
       ["npm run dev -- --port 4200", 4200],
+      ["next dev -p=4200", 4200],
       ["next dev -p '4200'", 4200],
       ['ng serve --port="4200"', 4200],
+      ["next dev --port 3000 --port 4200", 4200],
+      ["helper -p 5432 && next dev -p 4200", 4200],
       ["npm run dev", undefined],
       ["npm run dev -- --port $PORT", undefined],
+      ["npm run dev -- --port %PORT%", undefined],
       ["docker run -p 8080:80 app", undefined],
+      ["docker run -p 127.0.0.1:8080:80 app", undefined],
+      ["docker run -p 8080/tcp app", undefined],
+      ["cmd -p 12345-my-project", undefined],
+      ["ng serve --port 4200abc", undefined],
+      [`ng serve --port '4200"`, undefined],
+      ["ng serve --port 0", undefined],
+      ["ng serve --port 99999", undefined],
     ];
 
     for (const [startCommand, expected] of cases) {
