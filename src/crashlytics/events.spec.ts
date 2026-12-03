@@ -378,8 +378,9 @@ describe("events", () => {
     });
 
     it("should include exact maxFrames frames before the omission marker", () => {
-      const text = toText(makeFatalEvent(), { maxFrames: 5 });
-      const lines = text.threads.split("\n");
+      const text = formatOne(makeFatalEvent(), { maxFrames: 5 });
+      expect(text.threads).to.be.a("string");
+      const lines = (text.threads as string).split("\n");
       expect(lines).to.have.length(7);
       expect(lines[0]).to.equal("Thread: main (crashed)");
       expect(lines[5]).to.equal("at com.example.App.fn4 (App.kt:5)");
