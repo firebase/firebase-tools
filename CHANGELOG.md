@@ -1,1 +1,3 @@
+- [BREAKING] Removed support for running emulators with Java versions prior to 25.
+- Updated Firestore emulator to v1.23.0, which adds support for Datastore mode merge joins and multiple inequality indexes, Pipelines API window functions, and Enterprise data types for all database editions. The minimum required Java JRE version for the emulator is now 25.
 - Dropped support for Node.js 20 and upgraded Google Cloud dependencies (`@google-cloud/pubsub` to v6, `@google-cloud/cloud-sql-connector` to `^1.13.1`, `google-auth-library` to v11, and `gaxios` to v8) to eliminate deprecated `uuid@9` and `rimraf@5` / `glob@10` transitive dependencies (#11570).
