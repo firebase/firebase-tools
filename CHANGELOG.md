@@ -1,2 +1,1 @@
 - Fixed emulator crashes from unhandled promise rejections in the Pub/Sub, Eventarc, and Storage rules emulators and in `functions:shell`.
-- Fixed missing Firepit assets from 15.38.0 release.
