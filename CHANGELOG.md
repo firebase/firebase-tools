@@ -1,4 +1,5 @@
 - Fixed the deploy error for functions with too little CPU for more than 1GiB of memory so it names the affected functions.
+- Updated the standalone binaries and Docker image to Node.js 24.22.
 - Fixed the CLI sending requests to hosts listed in `NO_PROXY` through `HTTPS_PROXY`/`HTTP_PROXY`, which broke communication between emulators behind a proxy. (#11249)
 - Updated emulator downloads to also validate SHA-256 checksums in addition to MD5 and size.
 - Fixed OAuth token requests ignoring `HTTPS_PROXY` since v15.22.3, which made commands hang behind a proxy. (#11595)
@@ -10,3 +11,6 @@
   - Updated the Golang dependency version to 1.26.11.
 - Added the uploaded release, including its URLs and updated release notes, to the `result` field of `appdistribution:distribute --json` output.
 - Added Unity app and Crashlytics auto-detection to the Firebase MCP server, improved Flutter app and Crashlytics detection, and fixed MCP project directory resolution when no `firebase.json` is present.
+- Fixed Secret Manager secret values being written to `firebase-debug.log` and `--debug` output when a secret is set or accessed.
+- Updated `auth:import` Base64 validation to accept URL-safe Base64 (`-`, `_`) in addition to standard Base64 (`+`, `/`) for `passwordHash` and `salt`. (#11577)
+- Added support for the Python 3.15 runtime for Cloud Functions and made it the default for new Python projects.
