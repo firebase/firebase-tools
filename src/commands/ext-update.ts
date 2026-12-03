@@ -30,7 +30,7 @@ import { displayDeveloperTOSWarning } from "../extensions/tos";
  */
 export const command = new Command("ext:update <extensionInstanceId> [updateSource]")
   .description(
-    "update an existing extension instance to the latest version, or to a specific version if provided",
+    "(deprecated) update an existing extension instance to the latest version, or to a specific version if provided",
   )
   .before(requirePermissions, [
     "firebaseextensions.instances.update",

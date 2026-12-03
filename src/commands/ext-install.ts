@@ -35,7 +35,7 @@ import { displayDeveloperTOSWarning } from "../extensions/tos";
  * Command for installing an extension
  */
 export const command = new Command("ext:install [extensionRefOrLocalPath]")
-  .description("add an extension to firebase.json")
+  .description("(deprecated) add an extension to firebase.json")
   .option("--local", "deprecated")
   .withForce()
   .before(requirePermissions, ["firebaseextensions.instances.create"])

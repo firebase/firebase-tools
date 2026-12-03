@@ -17,7 +17,7 @@ const FUNCTION_TYPE_REGEX = /\..+\.function/;
 
 export const command = new Command("ext:info <extensionName>")
   .description(
-    "display information about an extension by name (extensionName@x.y.z for a specific version)",
+    "(deprecated) display information about an extension by name (extensionName@x.y.z for a specific version)",
   )
   .option("--markdown", "output info in Markdown suitable for constructing a README file")
   .before(checkMinRequiredVersion, "extMinVersion")

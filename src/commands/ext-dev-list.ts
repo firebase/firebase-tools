@@ -13,7 +13,7 @@ import { requireAuth } from "../requireAuth";
  * List all extensions uploaded under publisher ID.
  */
 export const command = new Command("ext:dev:list <publisherId>")
-  .description("list all extensions uploaded under publisher ID")
+  .description("(deprecated) list all extensions uploaded under publisher ID")
   .before(requireAuth)
   .action(async (publisherId: string) => {
     let extensions;

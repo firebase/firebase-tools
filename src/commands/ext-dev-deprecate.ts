@@ -20,7 +20,7 @@ interface ExtDevDeprecateOptions extends Options {
  * Deprecate all extension versions that match the version predicate.
  */
 export const command = new Command("ext:dev:deprecate <extensionRef> [versionPredicate]")
-  .description("deprecate extension versions that match the version predicate")
+  .description("(deprecated) deprecate extension versions that match the version predicate")
   .option("-m, --message <deprecationMessage>", "deprecation message")
   .option(
     "-f, --force",

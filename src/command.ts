@@ -16,7 +16,6 @@ import { reconcileStudioFirebaseProject } from "./management/studio";
 import { requireAuth } from "./requireAuth";
 import { Options } from "./options";
 import { isFirebaseStudio, detectAIAgent } from "./env";
-import * as experiments from "./experiments";
 import { showDeprecationWarningBefore, showDeprecationWarningAfter } from "./extensions/warnings";
 import { setNonInteractive } from "./prompt";
 import { logger } from "./logger";
@@ -481,7 +480,8 @@ export class Command {
       const options = last(args);
       await this.prepare(options);
 
-      if (this.name.startsWith("ext:") && experiments.isEnabled("extdeprecationwarnings")) {
+      const isExtCommand = this.name === "ext" || this.name.startsWith("ext:");
+      if (isExtCommand) {
         await showDeprecationWarningBefore(this.name, options, args);
       }
 
@@ -490,7 +490,7 @@ export class Command {
       }
       const result = await this.actionFn(...args);
 
-      if (this.name.startsWith("ext:") && experiments.isEnabled("extdeprecationwarnings")) {
+      if (isExtCommand) {
         showDeprecationWarningAfter(this.name, options);
       }
 

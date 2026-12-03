@@ -1,0 +1,1 @@
+- Deprecated Firebase Extensions (`ext` and `ext:*`) CLI commands and graduated extension deprecation warnings out of experiments.

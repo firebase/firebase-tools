@@ -13,7 +13,7 @@ import { logger } from "../logger";
 import { select } from "../prompt";
 
 export const command = new Command("ext:dev:usage <publisherId>")
-  .description("get usage statistics for an extension")
+  .description("(deprecated) get usage statistics for an extension")
   .help(
     "use this command to get the usage of extensions you published. " +
       "Specify the publisher ID you used to publish your extensions, " +

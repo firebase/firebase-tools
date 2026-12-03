@@ -15,7 +15,7 @@ import { FirebaseError } from "../error";
  * Undeprecate all extension versions that match the version predicate.
  */
 export const command = new Command("ext:dev:undeprecate <extensionRef> <versionPredicate>")
-  .description("undeprecate extension versions that match the version predicate")
+  .description("(deprecated) undeprecate extension versions that match the version predicate")
   .before(requireAuth)
   .before(ensureExtensionsPublisherApiEnabled)
   .action(async (extensionRef: string, versionPredicate: string, options: any) => {

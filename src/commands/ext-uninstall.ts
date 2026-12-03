@@ -19,7 +19,9 @@ import { ExtensionInstance } from "../extensions/types";
 import { confirm } from "../prompt";
 
 export const command = new Command("ext:uninstall <extensionInstanceId>")
-  .description("uninstall an extension that is installed in your Firebase project by instance ID")
+  .description(
+    "(deprecated) uninstall an extension that is installed in your Firebase project by instance ID",
+  )
   .option("--local", "deprecated")
   .option(
     "--immediate",

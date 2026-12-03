@@ -252,15 +252,21 @@ describe("showDeprecationWarningBefore & showDeprecationWarningAfter", () => {
     expect(warnStub).to.not.have.been.called;
   });
 
-  it("should show footer warning in showDeprecationWarningAfter for ext:list and ext:export", () => {
-    warnings.showDeprecationWarningAfter("ext:list", {});
+  it("should show footer warning in showDeprecationWarningAfter for ext, ext:list, and ext:export", () => {
+    warnings.showDeprecationWarningAfter("ext", {});
     expect(warnStub).to.have.been.calledWithMatch(/Notice: Firebase Extensions will shut down/);
     expect(warnStub).to.have.been.calledWithMatch(/Learn more & view migration steps:/);
 
-    warnings.showDeprecationWarningAfter("ext:export", {});
+    warnings.showDeprecationWarningAfter("ext:list", {});
     expect(warnStub).to.have.been.calledTwice;
 
+    warnings.showDeprecationWarningAfter("ext:export", {});
+    expect(warnStub).to.have.been.calledThrice;
+
     warnStub.resetHistory();
+    warnings.showDeprecationWarningAfter("ext", { json: true });
+    expect(warnStub).to.not.have.been.called;
+
     warnings.showDeprecationWarningAfter("ext:export", { mode: "functions" });
     expect(warnStub).to.not.have.been.called;
   });

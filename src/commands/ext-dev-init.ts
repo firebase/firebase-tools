@@ -26,7 +26,7 @@ function readCommonTemplates() {
  * Command for setting up boilerplate code for a new extension.
  */
 export const command = new Command("ext:dev:init")
-  .description("initialize files for writing an extension in the current directory")
+  .description("(deprecated) initialize files for writing an extension in the current directory")
   .before(checkMinRequiredVersion, "extDevMinVersion")
   .action(async (options: any) => {
     const cwd = options.cwd || process.cwd();

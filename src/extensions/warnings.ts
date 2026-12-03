@@ -81,7 +81,7 @@ const WARN_STRONGLY_BEFORE_COMMANDS = new Set([
 ]);
 
 /** Commands that display a post-execution footer warning notice after completion. */
-const WARN_AFTER_COMMANDS = new Set(["ext:list", "ext:info", "ext:export"]);
+const WARN_AFTER_COMMANDS = new Set(["ext", "ext:list", "ext:info", "ext:export"]);
 
 /**
  * Checks if deprecation warnings should be silenced (e.g. non-interactive, JSON, non-TTY, quiet mode, or CI).

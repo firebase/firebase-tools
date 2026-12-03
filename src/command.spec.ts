@@ -9,6 +9,7 @@ import { configstore } from "./configstore";
 
 import { Command, CLIClient, validateProjectId } from "./command";
 import { FirebaseError } from "./error";
+import * as extWarnings from "./extensions/warnings";
 
 describe("Command", () => {
   let command: Command;
@@ -269,6 +270,54 @@ describe("Command", () => {
 
     expect(result).to.deep.eq({
       except: "firestore,hosting,auth",
+    });
+  });
+
+  describe("extensions deprecation warnings", () => {
+    let beforeStub: sinon.SinonStub;
+    let afterStub: sinon.SinonStub;
+    let rcStub: sinon.SinonStub;
+    let configstoreStub: sinon.SinonStub;
+
+    beforeEach(() => {
+      configstoreStub = sinon.stub(configstore, "get").returns({});
+      rcStub = sinon
+        .stub(rc, "loadRC")
+        .returns(new rc.RC(undefined, { projects: { default: "default-project" } }));
+      beforeStub = sinon.stub(extWarnings, "showDeprecationWarningBefore").resolves();
+      afterStub = sinon.stub(extWarnings, "showDeprecationWarningAfter");
+    });
+
+    afterEach(() => {
+      beforeStub.restore();
+      afterStub.restore();
+      rcStub.restore();
+      configstoreStub.restore();
+      nock.cleanAll();
+    });
+
+    it("should invoke deprecation warning hooks for the bare ext command", async () => {
+      const extCommand = new Command("ext").action(() => "ok");
+      await extCommand.runner()({});
+
+      expect(beforeStub).to.have.been.calledOnceWith("ext");
+      expect(afterStub).to.have.been.calledOnceWith("ext");
+    });
+
+    it("should invoke deprecation warning hooks for ext:* commands", async () => {
+      const extListCommand = new Command("ext:list").action(() => "ok");
+      await extListCommand.runner()({});
+
+      expect(beforeStub).to.have.been.calledOnceWith("ext:list");
+      expect(afterStub).to.have.been.calledOnceWith("ext:list");
+    });
+
+    it("should not invoke deprecation warning hooks for non-ext commands", async () => {
+      const run = command.action(() => "ok").runner();
+      await run({});
+
+      expect(beforeStub).to.not.have.been.called;
+      expect(afterStub).to.not.have.been.called;
     });
   });
 

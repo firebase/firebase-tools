@@ -26,7 +26,7 @@ import { displayDeveloperTOSWarning } from "../extensions/tos";
  * Command for configuring an existing extension instance
  */
 export const command = new Command("ext:configure <extensionInstanceId>")
-  .description("configure an existing extension instance")
+  .description("(deprecated) configure an existing extension instance")
   .withForce()
   .option("--local", "deprecated")
   .before(requirePermissions, [
