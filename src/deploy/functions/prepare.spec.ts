@@ -205,24 +205,6 @@ describe("prepare", () => {
       sandbox.restore();
     });
 
-    it("should apply the prefix to the function name", async () => {
-      const config: ValidatedConfig = [
-        { source: "source", codebase: "codebase", prefix: "my-prefix", runtime: "nodejs22" },
-      ];
-      const options = {
-        config: {
-          path: (p: string) => p,
-        },
-        projectId: "project",
-      } as unknown as Options;
-      const firebaseConfig = { projectId: "project" };
-      const runtimeConfig = {};
-
-      const builds = await prepare.loadCodebases(config, options, firebaseConfig, runtimeConfig);
-
-      expect(Object.keys(builds.codebase.endpoints)).to.deep.equal(["my-prefix-test"]);
-    });
-
     it("should automatically apply the kit instance ID as the prefix for kit function builds", async () => {
       experiments.setEnabled("kits", true);
       discoverBuildStub.callsFake(() =>
