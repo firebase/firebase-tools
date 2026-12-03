@@ -14,6 +14,7 @@ import {
   parseEventFilters,
   parsePositiveIntOption,
   requireAppId,
+  shortEventId,
   withEventFilterOptions,
   writeOutputFileIfRequested,
 } from "./commandUtils";
@@ -23,6 +24,7 @@ const expect = chai.expect;
 
 describe("crashlytics commandUtils", () => {
   const androidAppId = "1:1234567890:android:abcdef1234567890";
+  const iosAppId = "1:1234567890:ios:abcdef1234567890";
   const webAppId = "1:1234567890:web:abcdef1234567890";
 
   afterEach(() => {
@@ -44,6 +46,65 @@ describe("crashlytics commandUtils", () => {
         FirebaseError,
         "Must specify '--app <appId>'",
       );
+    });
+  });
+
+  describe("shortEventId", () => {
+    it("should return the {sessionId}_{eventId} segment of a mobile sampleEvent", () => {
+      expect(
+        shortEventId(`projects/1234567890/apps/${androidAppId}/events/69a1b2c3d4e5_abc123def456`),
+      ).to.equal("69a1b2c3d4e5_abc123def456");
+      expect(shortEventId(`projects/1234567890/apps/${iosAppId}/events/sess-1_789`)).to.equal(
+        "sess-1_789",
+      );
+    });
+
+    it("should strip the ?sessionEventKey query from a web sampleEvent", () => {
+      expect(
+        shortEventId(
+          `projects/my-project-42039/apps/${webAppId}/events/1tsuq1we3blj5?sessionEventKey=sess-abc`,
+        ),
+      ).to.equal("1tsuq1we3blj5");
+      expect(
+        shortEventId(`projects/my-project-42039/apps/${webAppId}/events/1tsuq1we3blj5`),
+      ).to.equal("1tsuq1we3blj5");
+    });
+
+    it("should pass through an already-short event ID", () => {
+      expect(shortEventId("1tsuq1we3blj5")).to.equal("1tsuq1we3blj5");
+      expect(shortEventId("1tsuq1we3blj5?sessionEventKey=sess-abc")).to.equal("1tsuq1we3blj5");
+      expect(shortEventId("1tsuq1we3blj5?sessionEventKey=a/b")).to.equal("1tsuq1we3blj5");
+    });
+
+    it("should extract the event ID even when another path segment is named events", () => {
+      expect(shortEventId(`projects/events/apps/${androidAppId}/events/evt_1`)).to.equal("evt_1");
+    });
+
+    it("should return an empty string for malformed or non-event resource paths", () => {
+      expect(shortEventId(`projects/1234567890/apps/${androidAppId}`)).to.equal("");
+      expect(shortEventId("projects/1234567890")).to.equal("");
+      expect(shortEventId(`projects/1234567890/apps/${androidAppId}/issues/issue_123`)).to.equal(
+        "",
+      );
+      expect(shortEventId(`projects/1234567890/apps/${androidAppId}/events/evt_1/extra`)).to.equal(
+        "",
+      );
+      expect(shortEventId(`projects/1234567890/apps/${androidAppId}/events/evt_1/`)).to.equal("");
+      expect(shortEventId(`projects/events/apps/${androidAppId}`)).to.equal("");
+      expect(
+        shortEventId(`projects/1234567890/apps/${androidAppId}?redirect=/events/evt_1`),
+      ).to.equal("");
+    });
+
+    it("should return an empty string when there is no usable event ID", () => {
+      expect(shortEventId(undefined)).to.equal("");
+      expect(shortEventId("")).to.equal("");
+      expect(shortEventId("   ")).to.equal("");
+      expect(shortEventId(`projects/1234567890/apps/${androidAppId}/events/`)).to.equal("");
+      expect(
+        shortEventId(`projects/1234567890/apps/${androidAppId}/events/?sessionEventKey=sess-abc`),
+      ).to.equal("");
+      expect(shortEventId("?sessionEventKey=sess-abc")).to.equal("");
     });
   });
 
@@ -203,6 +264,42 @@ describe("crashlytics commandUtils", () => {
       expect(filter?.browserFilterDisplayNames).to.deep.equal(["Chrome (123)", "Firefox (120)"]);
     });
 
+    it("should preserve commas inside parentheses for Apple device names", () => {
+      const single = parseEventFilters(
+        { deviceNames: "Apple (iPhone16,2)" } as CrashlyticsFilterCommandOptions,
+        iosAppId,
+      );
+      expect(single?.deviceDisplayNames).to.deep.equal(["Apple (iPhone16,2)"]);
+
+      const multiple = parseEventFilters(
+        {
+          deviceNames: "Apple (iPhone16,2), Apple (iPad12,1),Apple (Watch7,5), ",
+        } as CrashlyticsFilterCommandOptions,
+        iosAppId,
+      );
+      expect(multiple?.deviceDisplayNames).to.deep.equal([
+        "Apple (iPhone16,2)",
+        "Apple (iPad12,1)",
+        "Apple (Watch7,5)",
+      ]);
+    });
+
+    it("should still reject malformed device names with unbalanced parentheses", () => {
+      expect(() =>
+        parseEventFilters(
+          { deviceNames: "Apple (iPhone16,2" } as CrashlyticsFilterCommandOptions,
+          iosAppId,
+        ),
+      ).to.throw(FirebaseError, "--device-names must match pattern 'manufacturer (device)'");
+
+      expect(() =>
+        parseEventFilters(
+          { deviceNames: "bad), Apple (iPhone16,2)" } as CrashlyticsFilterCommandOptions,
+          iosAppId,
+        ),
+      ).to.throw(FirebaseError, "--device-names must match pattern 'manufacturer (device)'");
+    });
+
     it("should throw FirebaseError on invalid enum values", () => {
       expect(() =>
         parseEventFilters(
@@ -264,6 +361,13 @@ describe("crashlytics commandUtils", () => {
         FirebaseError,
         "--variant-id, --device-names, --device-form-factors are only supported for Android and Apple apps",
       );
+
+      expect(() =>
+        parseEventFilters(
+          { errorTypes: "FATAL" } as CrashlyticsFilterCommandOptions,
+          "1:1234567890:web:abcdef",
+        ),
+      ).to.throw(FirebaseError, "--error-types is only supported for Android and Apple apps");
     });
 
     it("should reject web-only flags for mobile apps", () => {
