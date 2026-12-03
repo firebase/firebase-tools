@@ -48,21 +48,25 @@ export const command = new Command("functions:secrets:prune")
         pruned.map((sv) => `${sv.secret}@${sv.version}`).join("\n\t"),
     );
 
-    // Without a person to confirm, destroying needs an explicit --force.
-    const confirmed =
-      !options.force && (options.nonInteractive || isNonInteractive())
-        ? false
-        : await confirm({
-            message: `Do you want to destroy unused secret versions?`,
-            default: true,
-            force: options.force,
-          });
+    const destroyCommands = pruned
+      .map((sv) => `firebase functions:secrets:destroy ${sv.secret}@${sv.version}`)
+      .join("\n\t");
+    // confirm() returns its default when non-interactive, so --force is checked here.
+    if (!options.force && (options.nonInteractive || isNonInteractive())) {
+      throw new FirebaseError(
+        "Pass --force to destroy unused secret versions in non-interactive mode, " +
+          "or run the following commands:\n\t" +
+          destroyCommands,
+      );
+    }
+    const confirmed = await confirm({
+      message: `Do you want to destroy unused secret versions?`,
+      default: true,
+      force: options.force,
+    });
     if (!confirmed) {
       logBullet(
-        "Run the following commands to destroy each unused secret version:\n\t" +
-          pruned
-            .map((sv) => `firebase functions:secrets:destroy ${sv.secret}@${sv.version}`)
-            .join("\n\t"),
+        "Run the following commands to destroy each unused secret version:\n\t" + destroyCommands,
       );
       return;
     }

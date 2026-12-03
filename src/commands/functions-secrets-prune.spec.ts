@@ -2,6 +2,7 @@ import { expect } from "chai";
 import * as sinon from "sinon";
 
 import * as args from "../deploy/functions/args";
+import { FirebaseError } from "../error";
 import * as backend from "../deploy/functions/backend";
 import * as secrets from "../functions/secrets";
 import * as gcf from "../gcp/cloudfunctions";
@@ -44,19 +45,27 @@ describe("functions:secrets:prune", () => {
     sandbox.restore();
   });
 
-  it("destroys nothing in non-interactive mode without --force", async () => {
-    await run({ nonInteractive: true });
+  it("throws and destroys nothing in non-interactive mode without --force", async () => {
+    await expect(run({ nonInteractive: true })).to.be.rejectedWith(
+      FirebaseError,
+      /--force[\s\S]*firebase functions:secrets:destroy MY_SECRET@1/,
+    );
 
     expect(destroySecretVersionStub).to.not.have.been.called;
-    expect(utils.logBullet).to.have.been.calledWithMatch(
-      /firebase functions:secrets:destroy MY_SECRET@1/,
-    );
   });
 
-  it("destroys nothing without a terminal and without --force", async () => {
+  it("throws and destroys nothing without a terminal and without --force", async () => {
     sandbox.stub(prompt, "isNonInteractive").returns(true);
 
-    await run({});
+    await expect(run({})).to.be.rejectedWith(FirebaseError, /--force/);
+
+    expect(destroySecretVersionStub).to.not.have.been.called;
+  });
+
+  it("does not throw in non-interactive mode when nothing is unused", async () => {
+    (secrets.pruneSecrets as sinon.SinonStub).resolves([]);
+
+    await run({ nonInteractive: true });
 
     expect(destroySecretVersionStub).to.not.have.been.called;
   });
