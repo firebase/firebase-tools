@@ -315,3 +315,20 @@ export function validateEnablementOption(
     throw new FirebaseError(`Invalid value for flag --${flagName}. ${helpCommandText}`);
   }
 }
+
+/**
+ * Maps an EnablementOption flag value to its corresponding API enum value.
+ */
+export function mapEnablementOption<T>(
+  option: EnablementOption | undefined,
+  enabledValue: T,
+  disabledValue: T,
+): T | undefined {
+  if (option === EnablementOption.ENABLED) {
+    return enabledValue;
+  }
+  if (option === EnablementOption.DISABLED) {
+    return disabledValue;
+  }
+  return undefined;
+}

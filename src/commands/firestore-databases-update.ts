@@ -54,7 +54,7 @@ export const command = new Command("firestore:databases:update <database>")
     }
 
     types.validateEnablementOption(options.deleteProtection, "delete-protection", helpCommandText);
-    const deleteProtectionState = mapEnablementOption(
+    const deleteProtectionState = types.mapEnablementOption(
       options.deleteProtection,
       types.DatabaseDeleteProtectionState.ENABLED,
       types.DatabaseDeleteProtectionState.DISABLED,
@@ -65,14 +65,14 @@ export const command = new Command("firestore:databases:update <database>")
       "point-in-time-recovery",
       helpCommandText,
     );
-    const pointInTimeRecoveryEnablement = mapEnablementOption(
+    const pointInTimeRecoveryEnablement = types.mapEnablementOption(
       options.pointInTimeRecovery,
       types.PointInTimeRecoveryEnablement.ENABLED,
       types.PointInTimeRecoveryEnablement.DISABLED,
     );
 
     types.validateEnablementOption(options.realtimeUpdates, "realtime-updates", helpCommandText);
-    const realtimeUpdatesMode = mapEnablementOption(
+    const realtimeUpdatesMode = types.mapEnablementOption(
       options.realtimeUpdates,
       types.RealtimeUpdatesMode.ENABLED,
       types.RealtimeUpdatesMode.DISABLED,
@@ -83,7 +83,7 @@ export const command = new Command("firestore:databases:update <database>")
       "firestore-data-access",
       helpCommandText,
     );
-    const firestoreDataAccessMode = mapEnablementOption(
+    const firestoreDataAccessMode = types.mapEnablementOption(
       options.firestoreDataAccess,
       types.DataAccessMode.ENABLED,
       types.DataAccessMode.DISABLED,
@@ -94,7 +94,7 @@ export const command = new Command("firestore:databases:update <database>")
       "mongodb-compatible-data-access",
       helpCommandText,
     );
-    const mongodbCompatibleDataAccessMode = mapEnablementOption(
+    const mongodbCompatibleDataAccessMode = types.mapEnablementOption(
       options.mongodbCompatibleDataAccess,
       types.DataAccessMode.ENABLED,
       types.DataAccessMode.DISABLED,
@@ -125,20 +125,6 @@ export const command = new Command("firestore:databases:update <database>")
 
     return databaseResp;
   });
-
-function mapEnablementOption<T>(
-  option: types.EnablementOption | undefined,
-  enabledValue: T,
-  disabledValue: T,
-): T | undefined {
-  if (option === types.EnablementOption.ENABLED) {
-    return enabledValue;
-  }
-  if (option === types.EnablementOption.DISABLED) {
-    return disabledValue;
-  }
-  return undefined;
-}
 
 function logUpdateInProgress(database: string, operation: types.Operation): void {
   logger.info(clc.bold(`Successfully initiated update of database ${database}.`));

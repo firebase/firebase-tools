@@ -95,24 +95,22 @@ export const command = new Command("firestore:databases:create <database>")
       "firestore-data-access",
       helpCommandText,
     );
-    let userFirestoreDataAccess: types.DataAccessMode | undefined;
-    if (options.firestoreDataAccess === types.EnablementOption.ENABLED) {
-      userFirestoreDataAccess = types.DataAccessMode.ENABLED;
-    } else if (options.firestoreDataAccess === types.EnablementOption.DISABLED) {
-      userFirestoreDataAccess = types.DataAccessMode.DISABLED;
-    }
+    const userFirestoreDataAccess = types.mapEnablementOption(
+      options.firestoreDataAccess,
+      types.DataAccessMode.ENABLED,
+      types.DataAccessMode.DISABLED,
+    );
 
     types.validateEnablementOption(
       options.mongodbCompatibleDataAccess,
       "mongodb-compatible-data-access",
       helpCommandText,
     );
-    let userMongodbDataAccess: types.DataAccessMode | undefined;
-    if (options.mongodbCompatibleDataAccess === types.EnablementOption.ENABLED) {
-      userMongodbDataAccess = types.DataAccessMode.ENABLED;
-    } else if (options.mongodbCompatibleDataAccess === types.EnablementOption.DISABLED) {
-      userMongodbDataAccess = types.DataAccessMode.DISABLED;
-    }
+    const userMongodbDataAccess = types.mapEnablementOption(
+      options.mongodbCompatibleDataAccess,
+      types.DataAccessMode.ENABLED,
+      types.DataAccessMode.DISABLED,
+    );
 
     let firestoreDataAccessMode: types.DataAccessMode | undefined = userFirestoreDataAccess;
     if (firestoreDataAccessMode == null) {
@@ -130,12 +128,11 @@ export const command = new Command("firestore:databases:create <database>")
     }
 
     types.validateEnablementOption(options.realtimeUpdates, "realtime-updates", helpCommandText);
-    let realtimeUpdatesMode: types.RealtimeUpdatesMode | undefined;
-    if (options.realtimeUpdates === types.EnablementOption.ENABLED) {
-      realtimeUpdatesMode = types.RealtimeUpdatesMode.ENABLED;
-    } else if (options.realtimeUpdates === types.EnablementOption.DISABLED) {
-      realtimeUpdatesMode = types.RealtimeUpdatesMode.DISABLED;
-    }
+    let realtimeUpdatesMode = types.mapEnablementOption(
+      options.realtimeUpdates,
+      types.RealtimeUpdatesMode.ENABLED,
+      types.RealtimeUpdatesMode.DISABLED,
+    );
     // If not specified by the user, default realtimeUpdatesMode to ENABLED when
     // firestoreDataAccessMode == ENABLED.
     if (
