@@ -6,6 +6,7 @@ import {
   parseEventFilters,
   parsePositiveIntOption,
   requireAppId,
+  shortEventId,
   withEventFilterOptions,
   writeOutputFileIfRequested,
 } from "../crashlytics/commandUtils";
@@ -72,11 +73,6 @@ function truncate(value?: string, max = MAX_CELL_LENGTH): string {
     return "";
   }
   return value.length > max ? `${value.slice(0, max - 1)}…` : value;
-}
-
-/** Returns the short event ID from a sampleEvent resource name, for use with `crashlytics:events:get`. */
-function shortEventId(sampleEvent?: string): string {
-  return sampleEvent?.split("/").pop()?.split("?")[0] || "";
 }
 
 function formatDeviceCategory(deviceType?: string): string {
