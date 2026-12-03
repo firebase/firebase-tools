@@ -9,11 +9,13 @@
                 "nodejs20",
                 "nodejs22",
                 "nodejs24",
+                "nodejs26",
                 "python310",
                 "python311",
                 "python312",
                 "python313",
-                "python314"
+                "python314",
+                "python315"
             ],
             "type": "string"
         },
@@ -1001,11 +1003,13 @@
                         "nodejs20",
                         "nodejs22",
                         "nodejs24",
+                        "nodejs26",
                         "python310",
                         "python311",
                         "python312",
                         "python313",
-                        "python314"
+                        "python314",
+                        "python315"
                     ],
                     "type": "string"
                 },
@@ -1089,11 +1093,13 @@
                         "nodejs20",
                         "nodejs22",
                         "nodejs24",
+                        "nodejs26",
                         "python310",
                         "python311",
                         "python312",
                         "python313",
-                        "python314"
+                        "python314",
+                        "python315"
                     ],
                     "type": "string"
                 },
