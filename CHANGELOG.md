@@ -1,0 +1,1 @@
+- Updated `firebase init genkit` sample code to use `gemini-3.8-flash`, since `gemini-2.5-flash` has been retired on Vertex AI.
