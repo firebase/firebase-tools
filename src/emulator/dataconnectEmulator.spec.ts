@@ -1,7 +1,7 @@
 import { expect } from "chai";
 import * as sinon from "sinon";
 
-import { getEventarcEmulatorAddress } from "./dataconnectEmulator";
+import { getEventarcEmulatorAddress, toolkitSupportsEventarcTriggers } from "./dataconnectEmulator";
 import { EventarcEmulator } from "./eventarcEmulator";
 import { EmulatorRegistry } from "./registry";
 import { Emulators } from "./types";
@@ -92,6 +92,26 @@ describe("dataconnectEmulator", () => {
         .returns(new EventarcEmulator({ host: "::1", port: 9303 }));
 
       expect(getEventarcEmulatorAddress()).to.equal("[::1]:9303");
+    });
+  });
+
+  describe("toolkitSupportsEventarcTriggers", () => {
+    it("rejects toolkit versions before 3.4.28", () => {
+      expect(toolkitSupportsEventarcTriggers("3.4.27")).to.be.false;
+      expect(toolkitSupportsEventarcTriggers("3.3.99")).to.be.false;
+      expect(toolkitSupportsEventarcTriggers("2.9.0")).to.be.false;
+    });
+
+    it("accepts 3.4.28 and later", () => {
+      expect(toolkitSupportsEventarcTriggers("3.4.28")).to.be.true;
+      expect(toolkitSupportsEventarcTriggers("3.4.29")).to.be.true;
+      expect(toolkitSupportsEventarcTriggers("3.5.0")).to.be.true;
+      expect(toolkitSupportsEventarcTriggers("4.0.0")).to.be.true;
+    });
+
+    it("assumes unparseable versions are new enough", () => {
+      expect(toolkitSupportsEventarcTriggers("local")).to.be.true;
+      expect(toolkitSupportsEventarcTriggers("")).to.be.true;
     });
   });
 });
