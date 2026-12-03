@@ -11,6 +11,7 @@ import {
   filterToUrlSearchParams,
 } from "./filters";
 import { FirebaseError } from "../error";
+import { stringDistance } from "../utils";
 
 const DEFAULT_PAGE_SIZE = 10;
 
@@ -35,6 +36,120 @@ export const ReportInputSchema = z.object({
 export type ReportInput = z.infer<typeof ReportInputSchema>;
 
 export const reportsCache = new Map<string, ListReportsResponse>();
+
+/** A report available for an app, as returned by `listReports`. */
+export interface AvailableReport {
+  name: string;
+  usage?: string;
+}
+
+/** Inputs shorter than this are too ambiguous for the subsequence fallback in `suggestReportName`. */
+const MIN_SUBSEQUENCE_SUGGESTION_LENGTH = 6;
+
+function isSubsequence(needle: string, haystack: string): boolean {
+  let i = 0;
+  for (const c of haystack) {
+    if (c === needle[i]) i++;
+    if (i === needle.length) return true;
+  }
+  return false;
+}
+
+/**
+ * Suggests the valid report name the user most likely meant, or undefined if none is a
+ * confident match. Matching is case-insensitive and tries, in order:
+ * 1. An exact case-insensitive match (`topissues` -> `topIssues`).
+ * 2. The closest name by edit distance, within 3 edits and 40% of its length
+ *    (`topissue` -> `topIssues`, `appSumary` -> `appSummary`).
+ * 3. The only name containing every character of the input in order
+ *    (`topDevices` -> `topAppleDevices` on Apple, `topAndroidDevices` on Android).
+ * @param reportName The report name the user requested
+ * @param validReportNames The report names available for the app
+ */
+export function suggestReportName(
+  reportName: string,
+  validReportNames: string[],
+): string | undefined {
+  const input = reportName.trim().toLowerCase();
+  if (!input) return undefined;
+  const caseInsensitiveMatch = validReportNames.find((n) => n.toLowerCase() === input);
+  if (caseInsensitiveMatch) return caseInsensitiveMatch;
+
+  let closest: string | undefined;
+  let closestDistance = Infinity;
+  for (const name of validReportNames) {
+    const distance = stringDistance(input, name.toLowerCase());
+    if (distance < closestDistance) {
+      closest = name;
+      closestDistance = distance;
+    }
+  }
+  if (closest && closestDistance <= Math.min(3, Math.floor(closest.length * 0.4))) {
+    return closest;
+  }
+
+  if (input.length >= MIN_SUBSEQUENCE_SUGGESTION_LENGTH) {
+    const supersequences = validReportNames.filter((n) => isSubsequence(input, n.toLowerCase()));
+    if (supersequences.length === 1) return supersequences[0];
+  }
+  return undefined;
+}
+
+/**
+ * Error thrown by `getReport` when the report name is empty or not available for the app.
+ *
+ * Its message lists every valid report with its usage description, so MCP agents can discover
+ * the available reports by passing an empty report name (see the Crashlytics reports guide).
+ * CLI callers should show `conciseMessage()` instead and point to `crashlytics:reports:list`.
+ */
+export class InvalidReportError extends FirebaseError {
+  private readonly suggestion?: string;
+
+  constructor(
+    readonly reportName: string,
+    readonly appId: string,
+    readonly validReports: AvailableReport[],
+  ) {
+    const suggestion = suggestReportName(
+      reportName,
+      validReports.map((r) => r.name),
+    );
+    const descriptions = validReports
+      .map((r) => (r.usage ? `  * ${r.name} - ${r.usage}` : `  * ${r.name}`))
+      .join("\n");
+    super(
+      reportName
+        ? [
+            ...invalidReportIntro(reportName, appId, suggestion),
+            "Valid reports are:",
+            descriptions,
+          ].join("\n")
+        : // Empty report names are how MCP agents list the available reports; keep this format stable.
+          `Invalid Crashlytics report: ${reportName}. Valid reports are:\n${descriptions}`,
+    );
+    this.suggestion = suggestion;
+  }
+
+  /**
+   * A short message for terminals: the valid report names only (no usage descriptions) and a
+   * "Did you mean" suggestion when there is a confident match.
+   */
+  conciseMessage(): string {
+    const intro = this.reportName
+      ? invalidReportIntro(this.reportName, this.appId, this.suggestion)
+      : [`Invalid Crashlytics report: a report name is required for app ${this.appId}.`];
+    const names = this.validReports.map((r) => r.name).join(", ");
+    return [...intro, `Valid reports for this app: ${names}`].join("\n");
+  }
+}
+
+function invalidReportIntro(reportName: string, appId: string, suggestion?: string): string[] {
+  const lines = [`Invalid Crashlytics report '${reportName}' for app ${appId}.`];
+  if (suggestion) {
+    lines.push(`Did you mean '${suggestion}'?`);
+  }
+  return lines;
+}
 
 /**
  * Removes fields from the report which confuse the model
@@ -113,12 +228,7 @@ export async function getReport(
     .filter((r): r is { name: string; usage: string | undefined } => Boolean(r.name));
 
   if (!reportName || !validReports.some((r) => r.name === reportName)) {
-    const validReportsList = validReports
-      .map((r) => (r.usage ? `  * ${r.name} - ${r.usage}` : `  * ${r.name}`))
-      .join("\n");
-    throw new FirebaseError(
-      `Invalid Crashlytics report: ${reportName}. Valid reports are:\n${validReportsList}`,
-    );
+    throw new InvalidReportError(reportName, appId, validReports);
   }
 
   const queryParams = filterToUrlSearchParams(filter);
