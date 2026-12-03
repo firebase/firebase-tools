@@ -15,6 +15,7 @@ import {
   noKeepAliveAgent,
 } from "./apiv2";
 import { FirebaseError } from "./error";
+import { logger } from "./logger";
 import { streamToString, stringToStream } from "./utils";
 
 describe("apiv2", () => {
@@ -167,6 +168,65 @@ describe("apiv2", () => {
       });
       await expect(r).to.eventually.be.rejectedWith(FirebaseError, /Failed to make request/);
       expect(nock.isDone()).to.be.true;
+    });
+
+    describe("with skipLog.queryParams", () => {
+      let debugStub: sinon.SinonStub;
+
+      beforeEach(() => {
+        debugStub = sinon.stub(logger, "debug");
+      });
+
+      afterEach(() => {
+        debugStub.restore();
+      });
+
+      async function failedRequest(): Promise<string> {
+        const c = new Client({ urlPrefix: "https://example.com" });
+        const err = await c
+          .request({
+            method: "GET",
+            path: "/path/to/foo",
+            queryParams: { key: "query-value" },
+            skipLog: { queryParams: true },
+            retries: 1,
+            retryMinTimeout: 10,
+            retryMaxTimeout: 15,
+          })
+          .then(
+            () => expect.fail("request should have failed"),
+            (e: FirebaseError) => e,
+          );
+        expect(nock.isDone()).to.be.true;
+        return [...debugStub.args.map((args) => args.join(" ")), err.message].join("\n");
+      }
+
+      it("should leave the query out when the connection fails", async () => {
+        nock("https://example.com")
+          .get("/path/to/foo")
+          .query({ key: "query-value" })
+          .twice()
+          .replyWithError({ message: "Premature close", code: "ERR_STREAM_PREMATURE_CLOSE" });
+
+        const output = await failedRequest();
+
+        expect(output).to.include("error from fetch(https://example.com/path/to/foo,");
+        expect(output).to.include("without keep-alive");
+        expect(output).to.include("Failed to make request to https://example.com/path/to/foo");
+        expect(output).not.to.include("query-value");
+      });
+
+      it("should leave the query out of an HTTP error", async () => {
+        nock("https://example.com")
+          .get("/path/to/foo")
+          .query({ key: "query-value" })
+          .reply(400, { error: { message: "bad request" } });
+
+        const output = await failedRequest();
+
+        expect(output).to.include("Request to https://example.com/path/to/foo had HTTP Error: 400");
+        expect(output).not.to.include("query-value");
+      });
     });
 
     it("should resend a multipart body when retrying after a premature close", async () => {
