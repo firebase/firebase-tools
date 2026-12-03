@@ -27,12 +27,16 @@ let lastOptions: Options;
  */
 export function authClientOptions(config: GoogleAuthOptions): GoogleAuthOptions {
   const agent = apiv2.authTransporterAgent();
+  const existingTransporterOptions =
+    config.clientOptions && "transporterOptions" in config.clientOptions
+      ? config.clientOptions.transporterOptions
+      : undefined;
   return {
     ...config,
     clientOptions: {
       ...config.clientOptions,
       transporterOptions: {
-        ...config.clientOptions?.transporterOptions,
+        ...existingTransporterOptions,
         ...(agent !== undefined ? { agent } : {}),
       },
     },
