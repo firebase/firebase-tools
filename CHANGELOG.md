@@ -1,0 +1,1 @@
+- Fixed `firebase deploy` skipping functions as unchanged when only their runtime changed in `firebase.json`. (#11597)
