@@ -1,4 +1,5 @@
 - Fixed emulator crashes from unhandled promise rejections in the Pub/Sub, Eventarc, and Storage rules emulators and in `functions:shell`.
+- Updated the official Firebase CLI Docker image to `node:24-alpine` and OpenJDK 25 (`openjdk25-jre-headless`).
 - Fixed `firebase deploy --only firestore:<database>:rules` and `firestore:<database>:indexes` deploying both rules and indexes instead of only the specified resource. (#11447)
 - Updated the standalone binaries and Docker image to Node.js 24.22.
 - Fixed the CLI sending requests to hosts listed in `NO_PROXY` through `HTTPS_PROXY`/`HTTP_PROXY`, which broke communication between emulators behind a proxy. (#11249)
