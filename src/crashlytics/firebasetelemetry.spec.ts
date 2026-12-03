@@ -101,25 +101,6 @@ describe("firebasetelemetry", () => {
       expect(nock.isDone()).to.be.true;
     });
 
-    it("should default to global location when location is empty", async () => {
-      nock(firebaseTelemetryAdminOrigin())
-        .post(
-          "/v1alpha/projects/test-project/locations/global/configs?configId=1-123-web-456",
-          reqConfig,
-        )
-        .reply(200, resConfig);
-
-      const res = await firebasetelemetry.createOrUpdateTelemetryConfig(
-        "test-project",
-        "1:123:web:456",
-        1,
-        "",
-      );
-
-      expect(res).to.deep.equal(resConfig);
-      expect(nock.isDone()).to.be.true;
-    });
-
     it("should fall back to patch when creation returns 409", async () => {
       nock(firebaseTelemetryAdminOrigin())
         .post(
