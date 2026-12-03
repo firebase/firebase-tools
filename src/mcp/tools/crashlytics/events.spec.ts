@@ -4,6 +4,7 @@ import * as sinon from "sinon";
 import * as events from "../../../crashlytics/events";
 import { ErrorType, Event } from "../../../crashlytics/types";
 import { McpContext } from "../../types";
+import { FILTER_EXPRESSION_SYNTAX_HINT } from "../../../crashlytics/filterExpression";
 import { batch_get_events, list_events } from "./events";
 
 const APP_ID = "1:1234567890:ios:abcdef1234567890";
@@ -100,6 +101,40 @@ describe("crashlytics events MCP tools", () => {
       expect(parsed[0].threads).to.equal(
         "Thread: main (crashed)\nat App.crash (App.swift:42)\nat App.main (App.swift:10)",
       );
+    });
+  });
+
+  describe("list_events filterExpression validation", () => {
+    it("returns an actionable error without calling the API for an invalid filterExpression", async () => {
+      const result = await list_events.fn(
+        {
+          appId: APP_ID,
+          filter: { issueId: ISSUE_ID },
+          filterExpression: 'custom_keys.a = "1" OR custom_keys.b = "2"',
+        },
+        MOCK_CONTEXT,
+      );
+
+      expect(result.isError).to.be.true;
+      const text = (result.content[0] as { text: string }).text;
+      expect(text).to.match(
+        /^Error: Invalid filterExpression: OR cannot combine different fields \('custom_keys.a' and 'custom_keys.b'\)/,
+      );
+      expect(text).to.include(FILTER_EXPRESSION_SYNTAX_HINT);
+      expect(listEventsStub.called).to.be.false;
+    });
+
+    it("passes a valid filterExpression through to listEvents", async () => {
+      listEventsStub.resolves({ events: [] });
+      const filterExpression = 'crashlytics_session_id = "sid-1" AND custom_keys.env:*';
+
+      const result = await list_events.fn(
+        { appId: APP_ID, filter: { issueId: ISSUE_ID }, filterExpression },
+        MOCK_CONTEXT,
+      );
+
+      expect(result.isError).to.be.undefined;
+      expect(listEventsStub.firstCall.args[3]).to.equal(filterExpression);
     });
   });
 });

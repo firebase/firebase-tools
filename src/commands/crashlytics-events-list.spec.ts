@@ -128,16 +128,65 @@ describe("crashlytics:events:list", () => {
       new FirebaseError("Request contains an invalid argument.", { status: 400 }),
     );
 
+    // Valid syntax that the API can still reject, e.g. a reserved key on a web app.
+    await expect(
+      command.runner()({
+        app: "1:1234567890:web:abcdef",
+        issueId: "issue_1",
+        filter: 'custom_keys.severity = "ERROR"',
+      }),
+    ).to.be.rejectedWith(
+      FirebaseError,
+      "Request contains an invalid argument.\nSee 'firebase crashlytics:events:list --help' for --filter syntax and examples.",
+    );
+  });
+
+  it("should trim --filter and pass it to listEvents", async () => {
+    await command.runner()({
+      app: appId,
+      issueId: "issue_1",
+      filter: '  custom_keys.env = "prod" OR custom_keys.env = "staging"  ',
+    });
+
+    expect(listEventsStub.firstCall.args[3]).to.equal(
+      'custom_keys.env = "prod" OR custom_keys.env = "staging"',
+    );
+  });
+
+  it("should reject an invalid --filter with the reason before calling the API", async () => {
+    await expect(
+      command.runner()({ app: appId, issueId: "issue_1", filter: 'custom_keys.env != "x"' }),
+    ).to.be.rejectedWith(
+      FirebaseError,
+      "Invalid --filter: unsupported comparator '!=' in 'custom_keys.env != ...' (negation is not supported). " +
+        "Only '=' (equals) and ':' (has) are supported.\n" +
+        "See 'firebase crashlytics:events:list --help' for --filter syntax and examples.",
+    );
     await expect(
       command.runner()({
         app: appId,
         issueId: "issue_1",
-        filter: "invalid_filter",
+        filter: 'custom_keys.a = "1" OR custom_keys.b = "2"',
       }),
     ).to.be.rejectedWith(
       FirebaseError,
-      "See 'firebase crashlytics:events:list --help' for --filter syntax and examples.",
+      "Invalid --filter: OR cannot combine different fields ('custom_keys.a' and 'custom_keys.b').",
     );
+    expect(listEventsStub.called).to.be.false;
+  });
+
+  it("should reject crashlytics_session_id in --filter for web apps only", async () => {
+    const filter = 'crashlytics_session_id = "sid-1"';
+    await expect(
+      command.runner()({ app: "1:1234567890:web:abcdef", issueId: "issue_1", filter }),
+    ).to.be.rejectedWith(
+      FirebaseError,
+      "Invalid --filter: 'crashlytics_session_id' is not supported for web apps.",
+    );
+    expect(listEventsStub.called).to.be.false;
+
+    await command.runner()({ app: appId, issueId: "issue_1", filter });
+    expect(listEventsStub.firstCall.args[3]).to.equal(filter);
   });
 
   it("should log empty state message when no events match", async () => {

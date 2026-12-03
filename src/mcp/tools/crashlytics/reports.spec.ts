@@ -4,6 +4,7 @@ import * as sinon from "sinon";
 import * as reports from "../../../crashlytics/reports";
 import { TimeGranularity } from "../../../crashlytics/types";
 import { McpContext } from "../../types";
+import { FILTER_EXPRESSION_SYNTAX_HINT } from "../../../crashlytics/filterExpression";
 import { get_report } from "./reports";
 
 const APP_ID = "1:1234567890:android:abcdef1234567890";
@@ -116,6 +117,44 @@ describe("crashlytics get_report MCP tool", () => {
       filters: {},
       usage: "This report response contains no results.",
       groups: [],
+    });
+  });
+
+  describe("filterExpression validation", () => {
+    it("returns an actionable error without calling the API for an invalid filterExpression", async () => {
+      const result = await get_report.fn(
+        {
+          appId: WEB_APP_ID,
+          report: "topVersions",
+          filterExpression: 'custom_keys.env != "prod"',
+          pageSize: 10,
+        },
+        MOCK_CONTEXT,
+      );
+
+      expect(result.isError).to.be.true;
+      const text = (result.content[0] as { text: string }).text;
+      expect(text).to.match(/^Error: Invalid filterExpression: unsupported comparator '!='/);
+      expect(text).to.include(FILTER_EXPRESSION_SYNTAX_HINT);
+      expect(getReportStub.called).to.be.false;
+    });
+
+    it("rejects filterExpression for reports on mobile apps", async () => {
+      const result = await get_report.fn(
+        {
+          appId: APP_ID,
+          report: "topVersions",
+          filterExpression: 'custom_keys.env = "prod"',
+          pageSize: 10,
+        },
+        MOCK_CONTEXT,
+      );
+
+      expect(result.isError).to.be.true;
+      expect((result.content[0] as { text: string }).text).to.equal(
+        `Error: filterExpression is only supported for web apps, but ${APP_ID} is an Android or Apple app.`,
+      );
+      expect(getReportStub.called).to.be.false;
     });
   });
 });

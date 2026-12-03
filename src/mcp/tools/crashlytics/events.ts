@@ -2,6 +2,10 @@ import { CallToolResult } from "@modelcontextprotocol/sdk/types";
 import { z } from "zod";
 import { batchGetEvents, listEvents, toText } from "../../../crashlytics/events";
 import {
+  FILTER_EXPRESSION_SYNTAX_HINT,
+  validateFilterExpression,
+} from "../../../crashlytics/filterExpression";
+import {
   ApplicationIdSchema,
   EventFilterSchema,
   FilterExpressionSchema,
@@ -50,6 +54,11 @@ export const list_events = tool(
     } else {
       try {
         filter = validateEventFilters(filter, appId);
+        validateFilterExpression(filterExpression, {
+          appId,
+          name: "filterExpression",
+          hint: FILTER_EXPRESSION_SYNTAX_HINT,
+        });
       } catch (error: unknown) {
         const message = error instanceof Error ? error.message : String(error);
         result.isError = true;

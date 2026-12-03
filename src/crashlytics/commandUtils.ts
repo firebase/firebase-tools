@@ -7,6 +7,7 @@ import * as prompt from "../prompt";
 import { AppPlatform } from "../management/apps";
 import { parseAppPlatform } from "./utils";
 import { EventFilter, validateEventFilters } from "./filters";
+import { validateFilterExpression } from "./filterExpression";
 
 export const VALID_ERROR_TYPES = ["FATAL", "NON_FATAL", "ANR"] as const;
 export type IssueErrorType = (typeof VALID_ERROR_TYPES)[number];
@@ -212,6 +213,28 @@ function parseTimeOption(raw: string | undefined, flagName: string): string | un
     );
   }
   return date.toISOString();
+}
+
+/**
+ * Validates the `--filter` custom key expression for a Crashlytics command before calling the API.
+ * @param filter the raw `--filter` value
+ * @param appId the Firebase App ID
+ * @param commandName the command whose help documents the syntax, e.g. "crashlytics:events:list"
+ * @param report the report name, when validating a filter for `crashlytics:reports:get`
+ * @return the trimmed expression, or undefined if no filter was given
+ */
+export function parseFilterExpressionOption(
+  filter: unknown,
+  appId: string,
+  commandName: string,
+  report?: string,
+): string | undefined {
+  return validateFilterExpression(typeof filter === "string" ? filter : undefined, {
+    appId,
+    report,
+    name: "--filter",
+    hint: `See 'firebase ${commandName} --help' for --filter syntax and examples.`,
+  });
 }
 
 /**

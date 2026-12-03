@@ -2,6 +2,7 @@ import { Command } from "../command";
 import {
   CrashlyticsFilterCommandOptions,
   parseEventFilters,
+  parseFilterExpressionOption,
   parsePositiveIntOption,
   requireAppId,
   withEventFilterOptions,
@@ -52,7 +53,9 @@ Custom Key Filtering (--filter):
   - Key presence:   --filter 'custom_keys.experiment_id:*'
   - Multiple keys:  --filter 'custom_keys.env = "prod" AND custom_keys.role = "admin"'
   - Multiple vals:  --filter 'custom_keys.env = "prod" OR custom_keys.env = "staging"'
-  OR is only supported between values of the same key.`,
+  - Both:           --filter 'custom_keys.role = "admin" AND (custom_keys.env = "prod" OR custom_keys.env = "staging")'
+  Values must be double-quoted. Only '=' and ':' are supported (no NOT, !=, <, >, or wildcards
+  in values), and OR is only supported between values of the same key.`,
   )
   .before(requireAuth)
   .action(async (options: EventsListOptions): Promise<ListEventsResponse> => {
@@ -72,8 +75,11 @@ Custom Key Filtering (--filter):
     const maxFrames = parsePositiveIntOption(options.maxFrames, "--max-frames", {
       defaultValue: DEFAULT_MAX_FRAMES,
     });
-    const filterExpression =
-      typeof options.filter === "string" ? options.filter.trim() || undefined : undefined;
+    const filterExpression = parseFilterExpressionOption(
+      options.filter,
+      appId,
+      "crashlytics:events:list",
+    );
 
     let response: ListEventsResponse;
     try {

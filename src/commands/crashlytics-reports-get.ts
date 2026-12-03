@@ -4,6 +4,7 @@ import { Command } from "../command";
 import {
   CrashlyticsFilterCommandOptions,
   parseEventFilters,
+  parseFilterExpressionOption,
   parsePositiveIntOption,
   requireAppId,
   shortEventId,
@@ -12,7 +13,7 @@ import {
 } from "../crashlytics/commandUtils";
 import { getReport } from "../crashlytics/reports";
 import { IntervalMetrics, Report, ReportGroup } from "../crashlytics/types";
-import { FirebaseError, getErrMsg, getError } from "../error";
+import { FirebaseError, getErrMsg, getError, getErrStatus } from "../error";
 import { logger } from "../logger";
 import { requireAuth } from "../requireAuth";
 
@@ -30,6 +31,7 @@ export const REPORTS_REQUIRING_ISSUE_ID: readonly string[] = [
 ];
 
 export interface ReportsGetOptions extends CrashlyticsFilterCommandOptions {
+  filter?: string;
   limit?: string | number;
 }
 
@@ -268,6 +270,10 @@ export const command = withEventFilterOptions(new Command("crashlytics:reports:g
   .description("get a Crashlytics report, such as top issues or top versions")
   .option("--app <appId>", "the Firebase App ID")
   .option(
+    "--filter <expression>",
+    "AIP-160 filter expression for custom keys (e.g. 'custom_keys.env = \"prod\"', web only, not supported for topIssues)",
+  )
+  .option(
     "-n, --limit <number>",
     `maximum number of groups to return (1-${MAX_LIMIT}, default: ${DEFAULT_LIMIT})`,
   )
@@ -283,11 +289,21 @@ Available reports differ between Android/Apple and web apps. Run
 --issue-id is required for the topVariants, topBrowsers, and topCustomKeys reports,
 not supported for topIssues (use 'crashlytics:issues:get' instead), and optional for all other reports.
 
+Custom Key Filtering (--filter, web apps only, not supported for topIssues):
+  Filter web reports by Crashlytics custom keys using AIP-160 syntax:
+  - Exact match:    --filter 'custom_keys.env = "prod"'
+  - Key presence:   --filter 'custom_keys.experiment_id:*'
+  - Multiple keys:  --filter 'custom_keys.env = "prod" AND custom_keys.role = "admin"'
+  - Multiple vals:  --filter 'custom_keys.env = "prod" OR custom_keys.env = "staging"'
+  Values must be double-quoted. Only '=' and ':' are supported (no NOT, !=, <, >, or wildcards
+  in values), and OR is only supported between values of the same key.
+
 Examples:
   firebase crashlytics:reports:get --app <appId> topIssues
   firebase crashlytics:reports:get --app <appId> --limit 5 --error-types FATAL topIssues
   firebase crashlytics:reports:get --app <appId> --issue-id <issueId> topVariants
-  firebase crashlytics:reports:get --app <appId> --start-time 2026-11-01T00:00:00Z appSummary`,
+  firebase crashlytics:reports:get --app <appId> --start-time 2026-11-01T00:00:00Z appSummary
+  firebase crashlytics:reports:get --app <webAppId> --filter 'custom_keys.env = "prod"' topVersions`,
   )
   .before(requireAuth)
   .action(async (reportName: string, options: ReportsGetOptions): Promise<Report> => {
@@ -318,15 +334,29 @@ Examples:
       );
     }
 
+    const filterExpression = parseFilterExpressionOption(
+      options.filter,
+      appId,
+      "crashlytics:reports:get",
+      report,
+    );
+
     let response: Report;
     try {
-      response = await getReport(report, appId, filter, limit);
+      response = await getReport(report, appId, filter, limit, undefined, filterExpression);
     } catch (err: unknown) {
       const message = getErrMsg(err);
       if (message.startsWith("Invalid Crashlytics report")) {
         throw new FirebaseError(
           `${message}\nRun 'firebase crashlytics:reports:list --app ${appId}' for report descriptions.`,
           { exit: 1, original: getError(err) },
+        );
+      }
+      const status = getErrStatus(err);
+      if (filterExpression && (status === 400 || message.includes("INVALID_ARGUMENT"))) {
+        throw new FirebaseError(
+          `${message}\nSee 'firebase crashlytics:reports:get --help' for --filter syntax and examples.`,
+          { exit: 1, status, original: getError(err) },
         );
       }
       throw err;

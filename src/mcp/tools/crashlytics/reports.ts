@@ -1,5 +1,9 @@
 import { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { dump, DumpOptions } from "js-yaml";
+import {
+  FILTER_EXPRESSION_SYNTAX_HINT,
+  validateFilterExpression,
+} from "../../../crashlytics/filterExpression";
 import { EventFilter, validateEventFilters } from "../../../crashlytics/filters";
 import { getReport, ReportInputSchema, simplifyReport } from "../../../crashlytics/reports";
 import { Report } from "../../../crashlytics/types";
@@ -45,6 +49,12 @@ export const get_report = tool(
     }
     try {
       filter = validateEventFilters(filter || {}, appId);
+      validateFilterExpression(filterExpression, {
+        appId,
+        report,
+        name: "filterExpression",
+        hint: FILTER_EXPRESSION_SYNTAX_HINT,
+      });
     } catch (error: unknown) {
       const message = error instanceof Error ? error.message : String(error);
       result.isError = true;
