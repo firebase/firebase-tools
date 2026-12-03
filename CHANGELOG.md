@@ -1,0 +1,1 @@
+- Added `--location` option to `crashlytics:setup` to specify the region for configuring Crashlytics telemetry.
