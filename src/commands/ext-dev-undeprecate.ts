@@ -4,6 +4,7 @@ import * as semver from "semver";
 import * as refs from "../extensions/refs";
 import * as utils from "../utils";
 import { Command } from "../command";
+import { EXT_PUBLISHER_DEPRECATION_MESSAGE } from "../extensions/warnings";
 import { confirm } from "../prompt";
 import { ensureExtensionsPublisherApiEnabled, logPrefix } from "../extensions/extensionsHelper";
 import { undeprecateExtensionVersion, listExtensionVersions } from "../extensions/publisherApi";
@@ -15,7 +16,8 @@ import { FirebaseError } from "../error";
  * Undeprecate all extension versions that match the version predicate.
  */
 export const command = new Command("ext:dev:undeprecate <extensionRef> <versionPredicate>")
-  .description("(deprecated) undeprecate extension versions that match the version predicate")
+  .deprecated(EXT_PUBLISHER_DEPRECATION_MESSAGE)
+  .description("undeprecate extension versions that match the version predicate")
   .before(requireAuth)
   .before(ensureExtensionsPublisherApiEnabled)
   .action(async (extensionRef: string, versionPredicate: string, options: any) => {

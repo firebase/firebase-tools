@@ -2,6 +2,7 @@ import * as clc from "colorette";
 
 import { checkMinRequiredVersion } from "../checkMinRequiredVersion";
 import { Command } from "../command";
+import { EXT_DEPRECATION_MESSAGE } from "../extensions/warnings";
 import { needProjectId } from "../projectUtils";
 import { logPrefix } from "../extensions/extensionsHelper";
 import { listExtensions } from "../extensions/listExtensions";
@@ -11,8 +12,9 @@ import * as utils from "../utils";
 import { CommanderStatic } from "commander";
 
 export const command = new Command("ext")
+  .deprecated(EXT_DEPRECATION_MESSAGE)
   .description(
-    "(deprecated) display information on how to use ext commands and extensions installed to your project",
+    "display information on how to use ext commands and extensions installed to your project",
   )
   .before(checkMinRequiredVersion, "extMinVersion")
   .action(async (options: any) => {

@@ -1,5 +1,6 @@
 import { checkMinRequiredVersion } from "../checkMinRequiredVersion";
 import { Command } from "../command";
+import { EXT_DEPRECATION_MESSAGE } from "../extensions/warnings";
 import * as planner from "../deploy/extensions/planner";
 import { saveEtags } from "../extensions/etags";
 import {
@@ -33,9 +34,8 @@ import * as experiments from "../experiments";
 import { ensureInstanceUpToDate } from "../extensions/migrate";
 
 export const command = new Command("ext:export")
-  .description(
-    "(deprecated) export Extension instances installed on a project to a local Firebase directory",
-  )
+  .deprecated(EXT_DEPRECATION_MESSAGE)
+  .description("export Extension instances installed on a project to a local Firebase directory")
   .option(
     `--mode <target>`,
     `experimental: controls the target system of the export (supports "extensions", "functions")`,

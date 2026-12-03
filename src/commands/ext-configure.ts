@@ -1,5 +1,6 @@
 import { checkMinRequiredVersion } from "../checkMinRequiredVersion";
 import { Command } from "../command";
+import { EXT_DEPRECATION_MESSAGE } from "../extensions/warnings";
 import { FirebaseError } from "../error";
 import { needProjectId, getProjectId } from "../projectUtils";
 import * as extensionsApi from "../extensions/extensionsApi";
@@ -26,7 +27,8 @@ import { displayDeveloperTOSWarning } from "../extensions/tos";
  * Command for configuring an existing extension instance
  */
 export const command = new Command("ext:configure <extensionInstanceId>")
-  .description("(deprecated) configure an existing extension instance")
+  .deprecated(EXT_DEPRECATION_MESSAGE)
+  .description("configure an existing extension instance")
   .withForce()
   .option("--local", "deprecated")
   .before(requirePermissions, [

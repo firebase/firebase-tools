@@ -2,6 +2,7 @@ import * as clc from "colorette";
 
 import { checkMinRequiredVersion } from "../checkMinRequiredVersion";
 import { Command } from "../command";
+import { EXT_DEPRECATION_MESSAGE } from "../extensions/warnings";
 import * as extensionsApi from "../extensions/extensionsApi";
 import { ensureExtensionsApiEnabled, logPrefix } from "../extensions/extensionsHelper";
 import { isLocalExtension, getLocalExtensionSpec } from "../extensions/localHelper";
@@ -16,8 +17,9 @@ import { ExtensionSpec, ExtensionVersion } from "../extensions/types";
 const FUNCTION_TYPE_REGEX = /\..+\.function/;
 
 export const command = new Command("ext:info <extensionName>")
+  .deprecated(EXT_DEPRECATION_MESSAGE)
   .description(
-    "(deprecated) display information about an extension by name (extensionName@x.y.z for a specific version)",
+    "display information about an extension by name (extensionName@x.y.z for a specific version)",
   )
   .option("--markdown", "output info in Markdown suitable for constructing a README file")
   .before(checkMinRequiredVersion, "extMinVersion")

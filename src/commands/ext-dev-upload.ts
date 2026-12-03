@@ -3,6 +3,7 @@ import { marked } from "marked";
 import { markedTerminal } from "marked-terminal";
 
 import { Command } from "../command";
+import { EXT_PUBLISHER_DEPRECATION_MESSAGE } from "../extensions/warnings";
 import {
   ReleaseStage,
   logPrefix,
@@ -31,7 +32,8 @@ marked.use(markedTerminal() as any);
  * Command for publishing an extension version.
  */
 export const command = new Command("ext:dev:upload <extensionRef>")
-  .description(`(deprecated) upload a new version of an extension`)
+  .deprecated(EXT_PUBLISHER_DEPRECATION_MESSAGE)
+  .description(`upload a new version of an extension`)
   .option(`-s, --stage <stage>`, `release stage (supports "alpha", "beta", "rc", and "stable")`)
   .option(`--repo <repo>`, `Public GitHub repo URI that contains the extension source`)
   .option(`--ref <ref>`, `commit hash, branch, or tag to build from the repo (defaults to HEAD)`)

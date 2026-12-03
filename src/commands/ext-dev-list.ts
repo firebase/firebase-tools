@@ -2,6 +2,7 @@ import * as clc from "colorette";
 import * as Table from "cli-table3";
 
 import { Command } from "../command";
+import { EXT_PUBLISHER_DEPRECATION_MESSAGE } from "../extensions/warnings";
 import { FirebaseError, getErrMsg } from "../error";
 import { last, logLabeledBullet } from "../utils";
 import { listExtensions } from "../extensions/publisherApi";
@@ -13,7 +14,8 @@ import { requireAuth } from "../requireAuth";
  * List all extensions uploaded under publisher ID.
  */
 export const command = new Command("ext:dev:list <publisherId>")
-  .description("(deprecated) list all extensions uploaded under publisher ID")
+  .deprecated(EXT_PUBLISHER_DEPRECATION_MESSAGE)
+  .description("list all extensions uploaded under publisher ID")
   .before(requireAuth)
   .action(async (publisherId: string) => {
     let extensions;

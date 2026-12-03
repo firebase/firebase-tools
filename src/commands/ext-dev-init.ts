@@ -3,6 +3,7 @@ import { markedTerminal } from "marked-terminal";
 
 import { checkMinRequiredVersion } from "../checkMinRequiredVersion";
 import { Command } from "../command";
+import { EXT_PUBLISHER_DEPRECATION_MESSAGE } from "../extensions/warnings";
 import { Config } from "../config";
 import { FirebaseError, getErrMsg, getError } from "../error";
 import { confirm, select } from "../prompt";
@@ -26,7 +27,8 @@ function readCommonTemplates() {
  * Command for setting up boilerplate code for a new extension.
  */
 export const command = new Command("ext:dev:init")
-  .description("(deprecated) initialize files for writing an extension in the current directory")
+  .deprecated(EXT_PUBLISHER_DEPRECATION_MESSAGE)
+  .description("initialize files for writing an extension in the current directory")
   .before(checkMinRequiredVersion, "extDevMinVersion")
   .action(async (options: any) => {
     const cwd = options.cwd || process.cwd();

@@ -2,6 +2,7 @@ import * as Table from "cli-table3";
 import * as clc from "colorette";
 import * as utils from "../utils";
 import { Command } from "../command";
+import { EXT_PUBLISHER_DEPRECATION_MESSAGE } from "../extensions/warnings";
 import { Aligner, CmQuery, queryTimeSeries, TimeSeriesView } from "../gcp/cloudmonitoring";
 import { requireAuth } from "../requireAuth";
 import { checkMinRequiredVersion } from "../checkMinRequiredVersion";
@@ -13,7 +14,8 @@ import { logger } from "../logger";
 import { select } from "../prompt";
 
 export const command = new Command("ext:dev:usage <publisherId>")
-  .description("(deprecated) get usage statistics for an extension")
+  .deprecated(EXT_PUBLISHER_DEPRECATION_MESSAGE)
+  .description("get usage statistics for an extension")
   .help(
     "use this command to get the usage of extensions you published. " +
       "Specify the publisher ID you used to publish your extensions, " +
