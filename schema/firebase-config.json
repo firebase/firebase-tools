@@ -1013,6 +1013,13 @@
                     ],
                     "type": "string"
                 },
+                "runtimeUpdatePolicy": {
+                    "enum": [
+                        "automatic",
+                        "on-deploy"
+                    ],
+                    "type": "string"
+                },
                 "source": {
                     "description": "Local directory containing the kit source code.",
                     "type": "string"
@@ -1100,6 +1107,13 @@
                         "python313",
                         "python314",
                         "python315"
+                    ],
+                    "type": "string"
+                },
+                "runtimeUpdatePolicy": {
+                    "enum": [
+                        "automatic",
+                        "on-deploy"
                     ],
                     "type": "string"
                 },
@@ -1219,6 +1233,13 @@
                 },
                 "runtime": {
                     "$ref": "#/definitions/ActiveRuntime"
+                },
+                "runtimeUpdatePolicy": {
+                    "enum": [
+                        "automatic",
+                        "on-deploy"
+                    ],
+                    "type": "string"
                 }
             },
             "required": [
