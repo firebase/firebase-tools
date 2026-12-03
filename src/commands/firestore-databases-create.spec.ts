@@ -442,6 +442,98 @@ describe("firestore:databases:create", () => {
     });
   });
 
+  it("should create a standard database with realtimeUpdates ENABLED", async () => {
+    const options = {
+      project: PROJECT,
+      location: LOCATION,
+      realtimeUpdates: "ENABLED",
+      json: true,
+    };
+    const expectedDatabase = mockDatabaseResp({});
+    firestoreApiStub.createDatabase.resolves(expectedDatabase);
+
+    const result = (await command.runner()(DATABASE, options)) as types.DatabaseResp;
+
+    expect(result).to.deep.equal(expectedDatabase);
+    sinon.assert.calledOnceWithExactly(firestoreApiStub.createDatabase, {
+      project: PROJECT,
+      databaseId: DATABASE,
+      locationId: LOCATION,
+      type: types.DatabaseType.FIRESTORE_NATIVE,
+      databaseEdition: types.DatabaseEdition.STANDARD,
+      deleteProtectionState: types.DatabaseDeleteProtectionState.DISABLED,
+      pointInTimeRecoveryEnablement: types.PointInTimeRecoveryEnablement.DISABLED,
+      realtimeUpdatesMode: types.RealtimeUpdatesMode.ENABLED,
+      firestoreDataAccessMode: types.DataAccessMode.UNSPECIFIED,
+      mongodbCompatibleDataAccessMode: types.DataAccessMode.UNSPECIFIED,
+      cmekConfig: undefined,
+    });
+  });
+
+  it("should create a standard database with realtimeUpdates DISABLED", async () => {
+    const options = {
+      project: PROJECT,
+      location: LOCATION,
+      realtimeUpdates: "DISABLED",
+      json: true,
+    };
+    const expectedDatabase = mockDatabaseResp({
+      realtimeUpdatesMode: types.RealtimeUpdatesMode.DISABLED,
+    });
+    firestoreApiStub.createDatabase.resolves(expectedDatabase);
+
+    const result = (await command.runner()(DATABASE, options)) as types.DatabaseResp;
+
+    expect(result).to.deep.equal(expectedDatabase);
+    sinon.assert.calledOnceWithExactly(firestoreApiStub.createDatabase, {
+      project: PROJECT,
+      databaseId: DATABASE,
+      locationId: LOCATION,
+      type: types.DatabaseType.FIRESTORE_NATIVE,
+      databaseEdition: types.DatabaseEdition.STANDARD,
+      deleteProtectionState: types.DatabaseDeleteProtectionState.DISABLED,
+      pointInTimeRecoveryEnablement: types.PointInTimeRecoveryEnablement.DISABLED,
+      realtimeUpdatesMode: types.RealtimeUpdatesMode.DISABLED,
+      firestoreDataAccessMode: types.DataAccessMode.UNSPECIFIED,
+      mongodbCompatibleDataAccessMode: types.DataAccessMode.UNSPECIFIED,
+      cmekConfig: undefined,
+    });
+  });
+
+  it("should create an enterprise database with both data access modes ENABLED", async () => {
+    const options = {
+      project: PROJECT,
+      location: LOCATION,
+      edition: "enterprise",
+      firestoreDataAccess: "ENABLED",
+      mongodbCompatibleDataAccess: "ENABLED",
+      json: true,
+    };
+    const expectedDatabase = mockDatabaseResp({
+      databaseEdition: types.DatabaseEdition.ENTERPRISE,
+      firestoreDataAccessMode: types.DataAccessMode.ENABLED,
+      mongodbCompatibleDataAccessMode: types.DataAccessMode.ENABLED,
+    });
+    firestoreApiStub.createDatabase.resolves(expectedDatabase);
+
+    const result = (await command.runner()(DATABASE, options)) as types.DatabaseResp;
+
+    expect(result).to.deep.equal(expectedDatabase);
+    sinon.assert.calledOnceWithExactly(firestoreApiStub.createDatabase, {
+      project: PROJECT,
+      databaseId: DATABASE,
+      locationId: LOCATION,
+      type: types.DatabaseType.FIRESTORE_NATIVE,
+      databaseEdition: types.DatabaseEdition.ENTERPRISE,
+      deleteProtectionState: types.DatabaseDeleteProtectionState.DISABLED,
+      pointInTimeRecoveryEnablement: types.PointInTimeRecoveryEnablement.DISABLED,
+      realtimeUpdatesMode: types.RealtimeUpdatesMode.ENABLED,
+      firestoreDataAccessMode: types.DataAccessMode.ENABLED,
+      mongodbCompatibleDataAccessMode: types.DataAccessMode.ENABLED,
+      cmekConfig: undefined,
+    });
+  });
+
   it("should throw an error if the API call fails", async () => {
     const options = {
       project: PROJECT,
