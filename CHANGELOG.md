@@ -1,1 +1,0 @@
-- Fixed missing Firepit assets from 15.38.0 release.
