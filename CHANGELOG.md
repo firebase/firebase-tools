@@ -1,0 +1,1 @@
+- Upgraded Hosting's `superstatic` dependency to v11.
