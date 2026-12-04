@@ -1,1 +1,2 @@
 - Added a check that fails a Dart functions deploy before upload when the compiled executable requires a program loader that does not exist on Cloud Run, such as one from the nixpkgs Dart SDK. (#10976)
+- Fixed `functions:secrets:set` and `functions:secrets:prune` not destroying unused versions of secrets created with v13.6.1 or later. In non-interactive mode, `functions:secrets:prune` now exits with an error when there are unused versions, unless `--force` is passed. (#11066)
