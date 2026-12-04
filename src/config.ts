@@ -79,8 +79,7 @@ export class Config {
       }
     });
 
-    // Inject default functions source if missing, but only when a given entry has
-    // neither a local source nor a remoteSource configured.
+    // Inject default functions source if missing.
     if (this.get("functions")) {
       if (this.projectDir && fsutils.dirExistsSync(this.path(Config.DEFAULT_FUNCTIONS_SOURCE))) {
         const funcs = this.get("functions");
@@ -90,8 +89,7 @@ export class Config {
           let emptyIdx: number | undefined;
           for (let i = 0; i < funcs.length; i++) {
             const hasSource = this.get(`functions.[${i}].source`);
-            const hasRemote = this.get(`functions.[${i}].remoteSource`);
-            if (!hasSource && !hasRemote) {
+            if (!hasSource) {
               emptyIdx = i;
               break; // inject into the first empty entry only
             }
@@ -101,8 +99,7 @@ export class Config {
           }
         } else {
           const hasSource = this.get("functions.source");
-          const hasRemote = this.get("functions.remoteSource");
-          if (!hasSource && !hasRemote) {
+          if (!hasSource) {
             this.set("functions.source", Config.DEFAULT_FUNCTIONS_SOURCE);
           }
         }

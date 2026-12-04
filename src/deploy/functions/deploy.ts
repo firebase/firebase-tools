@@ -161,7 +161,7 @@ async function uploadCodebase(
     }
 
     const cfg = configForCodebase(context.config!, codebase);
-    const label = cfg.source ?? cfg.remoteSource?.dir ?? "remote";
+    const label = cfg.source;
     if (uploads.length) {
       logLabeledSuccess("functions", `${clc.bold(label)} source uploaded successfully`);
     }

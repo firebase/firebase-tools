@@ -106,41 +106,19 @@ describe("Config", () => {
       expect(cfg.get("functions.source")).to.be.undefined;
     });
 
-    it("does not inject source for remoteSource", () => {
-      fs.mkdirSync(path.join(tmpDir, Config.DEFAULT_FUNCTIONS_SOURCE));
-
-      const cfg = new Config(
-        {
-          functions: {
-            remoteSource: { repository: "https://github.com/org/repo", ref: "main" },
-            runtime: "nodejs20",
-          },
-        },
-        { cwd: tmpDir, projectDir: tmpDir },
-      );
-      expect(cfg.get("functions.source")).to.be.undefined;
-    });
-
     it("injects into the first empty entry only when default dir exists", () => {
       fs.mkdirSync(path.join(tmpDir, Config.DEFAULT_FUNCTIONS_SOURCE));
 
       const cfg = new Config(
         {
-          functions: [
-            { source: "custom-functions" },
-            { runtime: "nodejs20" },
-            {
-              remoteSource: { repository: "https://github.com/org/repo", ref: "main" },
-              runtime: "nodejs20",
-            },
-          ],
+          functions: [{ source: "custom-functions" }, { runtime: "nodejs20" }, { source: "dir-b" }],
         },
         { cwd: tmpDir, projectDir: tmpDir },
       );
 
       expect(cfg.get("functions.[0].source")).to.equal("custom-functions");
       expect(cfg.get("functions.[1].source")).to.equal("functions");
-      expect(cfg.get("functions.[2].source")).to.be.undefined;
+      expect(cfg.get("functions.[2].source")).to.equal("dir-b");
     });
 
     it("injects only one entry when multiple are empty", () => {
@@ -163,19 +141,13 @@ describe("Config", () => {
 
       const cfg = new Config(
         {
-          functions: [
-            { source: "dir-a" },
-            {
-              remoteSource: { repository: "https://github.com/org/repo", ref: "main" },
-              runtime: "nodejs20",
-            },
-          ],
+          functions: [{ source: "dir-a" }, { source: "dir-b" }],
         },
         { cwd: tmpDir, projectDir: tmpDir },
       );
 
       expect(cfg.get("functions.[0].source")).to.equal("dir-a");
-      expect(cfg.get("functions.[1].source")).to.be.undefined;
+      expect(cfg.get("functions.[1].source")).to.equal("dir-b");
     });
 
     it("does not inject for arrays when default dir is missing", () => {
