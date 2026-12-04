@@ -1,0 +1,1 @@
+- Fixed uploads hanging in the Storage emulator when a rule looks up a Firestore document with a special character such as `|` in its ID.
