@@ -11,8 +11,8 @@ Aggregate metrics for all of the events sent to Crashlytics are available as rep
     Combine it with \`granularity\` (such as \`TIME_GRANULARITY_DAY\` or \`TIME_GRANULARITY_HOUR\`) to analyze stability trends over time.
   
   * The "releaseVersions" report groups metrics by the most recent release versions, making it ideal for comparing adoption and crash-free rates across recent releases.
-    Release versions are the Google Play production track versions for Android apps linked to Google Play, and otherwise the versions with significant recent usage.
-    Debug, internal test and other low-usage builds are omitted, so use the "topVersions" report to see every version.
+    Release versions are the Google Play production track versions for Android apps linked to Google Play, or otherwise versions with significant recent usage.
+    Debug, internal test, and other low-usage builds are omitted, so use the "topVersions" report to see every version.
     This report ignores the version filter. The report list returned for an empty report name describes the exact criteria.
   
   * The "topIssues" report is comparable to the default view on the Crashlytics web dashboard. 
