@@ -3,6 +3,7 @@ import nock from "../test/helpers/nock";
 import * as chaiAsPromised from "chai-as-promised";
 
 import {
+  AvailableReport,
   getReport,
   InvalidReportError,
   listReports,
@@ -265,7 +266,7 @@ describe("getReport", () => {
     return err as InvalidReportError;
   }
 
-  it("should throw an app-scoped InvalidReportError listing report descriptions when reportName is invalid", async () => {
+  it("should throw an app-scoped InvalidReportError listing report names without descriptions when reportName is invalid", async () => {
     mockListReports();
 
     const err = await invalidReportError("nonExistentReport");
@@ -273,10 +274,11 @@ describe("getReport", () => {
     expect(err.message).to.equal(
       [
         `Invalid Crashlytics report 'nonExistentReport' for app ${appId}.`,
-        "Valid reports are:",
-        ...ALL_DESCRIPTIONS,
+        "Valid reports for this app: appSummary, releaseVersions, topIssues, topBrowsers, topCustomKeys",
+        "For more information on the usage of each report, pass an empty report name.",
       ].join("\n"),
     );
+    expect(err.message).to.not.include("High-level health summary");
     expect(err.reportName).to.equal("nonExistentReport");
     expect(err.appId).to.equal(appId);
     expect(err.validReports.map((r) => r.name)).to.deep.equal([
@@ -289,7 +291,7 @@ describe("getReport", () => {
     expect(nock.isDone()).to.be.true;
   });
 
-  it("should add a 'Did you mean' suggestion alongside the report descriptions", async () => {
+  it("should add a 'Did you mean' suggestion alongside the valid report names", async () => {
     mockListReports();
 
     const err = await invalidReportError("topissue");
@@ -298,8 +300,8 @@ describe("getReport", () => {
       [
         `Invalid Crashlytics report 'topissue' for app ${appId}.`,
         "Did you mean 'topIssues'?",
-        "Valid reports are:",
-        ...ALL_DESCRIPTIONS,
+        "Valid reports for this app: appSummary, releaseVersions, topIssues, topBrowsers, topCustomKeys",
+        "For more information on the usage of each report, pass an empty report name.",
       ].join("\n"),
     );
     expect(nock.isDone()).to.be.true;
@@ -335,8 +337,8 @@ describe("getReport", () => {
     expect(err?.message).to.equal(
       [
         `Invalid Crashlytics report 'topBrowsers' for app ${iosAppId}.`,
-        "Valid reports are:",
-        ...APPLE_REPORT_NAMES.map((n) => `  * ${n} - Usage for ${n}.`),
+        `Valid reports for this app: ${APPLE_REPORT_NAMES.join(", ")}`,
+        "For more information on the usage of each report, pass an empty report name.",
       ].join("\n"),
     );
     expect(err?.conciseMessage()).to.equal(
@@ -509,33 +511,37 @@ const WEB_REPORT_NAMES = [
   "appSummary",
 ];
 
+const APPLE_REPORTS: readonly AvailableReport[] = APPLE_REPORT_NAMES.map((name) => ({ name }));
+const ANDROID_REPORTS: readonly AvailableReport[] = ANDROID_REPORT_NAMES.map((name) => ({ name }));
+const WEB_REPORTS: readonly AvailableReport[] = WEB_REPORT_NAMES.map((name) => ({ name }));
+
 describe("suggestReportName", () => {
   it("should match names that differ only by case", () => {
-    expect(suggestReportName("TOPISSUES", APPLE_REPORT_NAMES)).to.equal("topIssues");
-    expect(suggestReportName("  topbrowsers ", WEB_REPORT_NAMES)).to.equal("topBrowsers");
+    expect(suggestReportName("TOPISSUES", APPLE_REPORTS)).to.equal("topIssues");
+    expect(suggestReportName("  topbrowsers ", WEB_REPORTS)).to.equal("topBrowsers");
   });
 
   it("should match names with small typos", () => {
-    expect(suggestReportName("topissue", APPLE_REPORT_NAMES)).to.equal("topIssues");
-    expect(suggestReportName("appSumary", ANDROID_REPORT_NAMES)).to.equal("appSummary");
-    expect(suggestReportName("topVarients", APPLE_REPORT_NAMES)).to.equal("topVariants");
+    expect(suggestReportName("topissue", APPLE_REPORTS)).to.equal("topIssues");
+    expect(suggestReportName("appSumary", ANDROID_REPORTS)).to.equal("appSummary");
+    expect(suggestReportName("topVarients", APPLE_REPORTS)).to.equal("topVariants");
   });
 
   it("should match the platform-specific devices report for a generic devices name", () => {
-    expect(suggestReportName("topDevices", APPLE_REPORT_NAMES)).to.equal("topAppleDevices");
-    expect(suggestReportName("topdevices", ANDROID_REPORT_NAMES)).to.equal("topAndroidDevices");
+    expect(suggestReportName("topDevices", APPLE_REPORTS)).to.equal("topAppleDevices");
+    expect(suggestReportName("topdevices", ANDROID_REPORTS)).to.equal("topAndroidDevices");
   });
 
   it("should not suggest a different report for a report from another platform", () => {
-    expect(suggestReportName("topBrowsers", APPLE_REPORT_NAMES)).to.be.undefined;
-    expect(suggestReportName("topAppleDevices", ANDROID_REPORT_NAMES)).to.be.undefined;
-    expect(suggestReportName("topVariants", WEB_REPORT_NAMES)).to.be.undefined;
+    expect(suggestReportName("topBrowsers", APPLE_REPORTS)).to.be.undefined;
+    expect(suggestReportName("topAppleDevices", ANDROID_REPORTS)).to.be.undefined;
+    expect(suggestReportName("topVariants", WEB_REPORTS)).to.be.undefined;
   });
 
   it("should not suggest anything without a confident match", () => {
-    expect(suggestReportName("foobar", APPLE_REPORT_NAMES)).to.be.undefined;
-    expect(suggestReportName("top", APPLE_REPORT_NAMES)).to.be.undefined;
-    expect(suggestReportName("", APPLE_REPORT_NAMES)).to.be.undefined;
+    expect(suggestReportName("foobar", APPLE_REPORTS)).to.be.undefined;
+    expect(suggestReportName("top", APPLE_REPORTS)).to.be.undefined;
+    expect(suggestReportName("", APPLE_REPORTS)).to.be.undefined;
     expect(suggestReportName("topIssues", [])).to.be.undefined;
   });
 });

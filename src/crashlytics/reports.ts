@@ -64,20 +64,20 @@ function isSubsequence(needle: string, haystack: string): boolean {
  * 3. The only name containing every character of the input in order
  *    (`topDevices` -> `topAppleDevices` on Apple, `topAndroidDevices` on Android).
  * @param reportName The report name the user requested
- * @param validReportNames The report names available for the app
+ * @param validReports The reports available for the app
  */
 export function suggestReportName(
   reportName: string,
-  validReportNames: string[],
+  validReports: readonly AvailableReport[],
 ): string | undefined {
   const input = reportName.trim().toLowerCase();
   if (!input) return undefined;
-  const caseInsensitiveMatch = validReportNames.find((n) => n.toLowerCase() === input);
-  if (caseInsensitiveMatch) return caseInsensitiveMatch;
+  const caseInsensitiveMatch = validReports.find((r) => r.name.toLowerCase() === input);
+  if (caseInsensitiveMatch) return caseInsensitiveMatch.name;
 
   let closest: string | undefined;
   let closestDistance = Infinity;
-  for (const name of validReportNames) {
+  for (const { name } of validReports) {
     const distance = stringDistance(input, name.toLowerCase());
     if (distance < closestDistance) {
       closest = name;
@@ -89,8 +89,8 @@ export function suggestReportName(
   }
 
   if (input.length >= MIN_SUBSEQUENCE_SUGGESTION_LENGTH) {
-    const supersequences = validReportNames.filter((n) => isSubsequence(input, n.toLowerCase()));
-    if (supersequences.length === 1) return supersequences[0];
+    const supersequences = validReports.filter((r) => isSubsequence(input, r.name.toLowerCase()));
+    if (supersequences.length === 1) return supersequences[0].name;
   }
   return undefined;
 }
@@ -98,8 +98,9 @@ export function suggestReportName(
 /**
  * Error thrown by `getReport` when the report name is empty or not available for the app.
  *
- * Its message lists every valid report with its usage description, so MCP agents can discover
- * the available reports by passing an empty report name (see the Crashlytics reports guide).
+ * When `reportName` is empty, `message` lists every valid report with its usage description so
+ * MCP agents can discover available reports (see the Crashlytics reports guide). When `reportName`
+ * is non-empty, `message` lists only the report names and points to passing an empty report name;
  * CLI callers should show `conciseMessage()` instead and point to `crashlytics:reports:list`.
  */
 export class InvalidReportError extends FirebaseError {
@@ -108,25 +109,23 @@ export class InvalidReportError extends FirebaseError {
   constructor(
     readonly reportName: string,
     readonly appId: string,
-    readonly validReports: AvailableReport[],
+    readonly validReports: readonly AvailableReport[],
   ) {
-    const suggestion = suggestReportName(
-      reportName,
-      validReports.map((r) => r.name),
-    );
-    const descriptions = validReports
-      .map((r) => (r.usage ? `  * ${r.name} - ${r.usage}` : `  * ${r.name}`))
-      .join("\n");
-    super(
-      reportName
-        ? [
-            ...invalidReportIntro(reportName, appId, suggestion),
-            "Valid reports are:",
-            descriptions,
-          ].join("\n")
-        : // Empty report names are how MCP agents list the available reports; keep this format stable.
-          `Invalid Crashlytics report: ${reportName}. Valid reports are:\n${descriptions}`,
-    );
+    const suggestion = suggestReportName(reportName, validReports);
+    let message: string;
+    if (reportName) {
+      message = [
+        formatConciseInvalidReport({ reportName, appId, validReports, suggestion }),
+        "For more information on the usage of each report, pass an empty report name.",
+      ].join("\n");
+    } else {
+      // Empty report names are how MCP agents list the available reports; keep this format stable.
+      const descriptions = validReports
+        .map((r) => (r.usage ? `  * ${r.name} - ${r.usage}` : `  * ${r.name}`))
+        .join("\n");
+      message = `Invalid Crashlytics report: . Valid reports are:\n${descriptions}`;
+    }
+    super(message);
     this.suggestion = suggestion;
   }
 
@@ -135,20 +134,31 @@ export class InvalidReportError extends FirebaseError {
    * "Did you mean" suggestion when there is a confident match.
    */
   conciseMessage(): string {
-    const intro = this.reportName
-      ? invalidReportIntro(this.reportName, this.appId, this.suggestion)
-      : [`Invalid Crashlytics report: a report name is required for app ${this.appId}.`];
-    const names = this.validReports.map((r) => r.name).join(", ");
-    return [...intro, `Valid reports for this app: ${names}`].join("\n");
+    return formatConciseInvalidReport({
+      reportName: this.reportName,
+      appId: this.appId,
+      validReports: this.validReports,
+      suggestion: this.suggestion,
+    });
   }
 }
 
-function invalidReportIntro(reportName: string, appId: string, suggestion?: string): string[] {
-  const lines = [`Invalid Crashlytics report '${reportName}' for app ${appId}.`];
-  if (suggestion) {
+function formatConciseInvalidReport(opts: {
+  reportName: string;
+  appId: string;
+  validReports: readonly AvailableReport[];
+  suggestion?: string;
+}): string {
+  const { reportName, appId, validReports, suggestion } = opts;
+  const lines = reportName
+    ? [`Invalid Crashlytics report '${reportName}' for app ${appId}.`]
+    : [`Invalid Crashlytics report: a report name is required for app ${appId}.`];
+  if (reportName && suggestion) {
     lines.push(`Did you mean '${suggestion}'?`);
   }
-  return lines;
+  const names = validReports.map((r) => r.name).join(", ");
+  lines.push(`Valid reports for this app: ${names}`);
+  return lines.join("\n");
 }
 
 /**
@@ -220,12 +230,13 @@ export async function getReport(
     reportsCache.set(appId, availableReports);
   }
 
-  const validReports = (availableReports.reports ?? [])
-    .map((r) => ({
-      name: r.name?.split("/").pop(),
-      usage: r.usage,
-    }))
-    .filter((r): r is { name: string; usage: string | undefined } => Boolean(r.name));
+  const validReports: AvailableReport[] = [];
+  for (const r of availableReports.reports ?? []) {
+    const name = r.name?.split("/").pop();
+    if (name) {
+      validReports.push({ name, usage: r.usage });
+    }
+  }
 
   if (!reportName || !validReports.some((r) => r.name === reportName)) {
     throw new InvalidReportError(reportName, appId, validReports);

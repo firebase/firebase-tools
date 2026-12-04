@@ -166,7 +166,7 @@ describe("crashlytics get_report MCP tool", () => {
       ]);
     });
 
-    it("lists every report with its description and a suggestion for an invalid report name", async () => {
+    it("lists valid report names and a suggestion without descriptions for an invalid report name", async () => {
       const result = await get_report.fn(
         { appId: APP_ID, report: "topissue", pageSize: 10 },
         MOCK_CONTEXT,
@@ -179,8 +179,8 @@ describe("crashlytics get_report MCP tool", () => {
           text: [
             `Error: Invalid Crashlytics report 'topissue' for app ${APP_ID}.`,
             "Did you mean 'topIssues'?",
-            "Valid reports are:",
-            ...reportDescriptions,
+            "Valid reports for this app: topIssues, topAndroidDevices, appSummary",
+            "For more information on the usage of each report, pass an empty report name.",
           ].join("\n"),
         },
       ]);
