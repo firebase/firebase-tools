@@ -489,7 +489,8 @@ async function fetchFirestoreDocument(
   projectId: string,
   request: RuntimeActionFirestoreDataRequest,
 ): Promise<RuntimeActionFirestoreDataResponse> {
-  const pathname = `projects/${projectId}${request.context.path}`;
+  const encodedPath = request.context.path.split("/").map(encodeURIComponent).join("/");
+  const pathname = `projects/${projectId}${encodedPath}`;
 
   const client = EmulatorRegistry.client(Emulators.FIRESTORE, { apiVersion: "v1", auth: true });
   try {
