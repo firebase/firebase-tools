@@ -1,6 +1,6 @@
 import { URL, URLSearchParams } from "url";
 import { Readable } from "stream";
-import { ProxyAgent, request } from "undici";
+import { ProxyAgent, fetch as undiciFetch, request } from "undici";
 import type { Dispatcher } from "undici";
 import * as retry from "retry";
 import * as http from "http";
@@ -602,6 +602,10 @@ export class Client {
               }
               const undiciRes = await request(fetchURL, undiciOptions);
               res = new UndiciResponseCompat(undiciRes) as any;
+            } else if (fetchOptions.dispatcher) {
+              // The dispatcher comes from our bundled undici, and Node's built-in fetch may use
+              // an incompatible undici (e.g. Node 26 ships undici 8), so pair it with our own fetch.
+              res = (await undiciFetch(fetchURL, fetchOptions as any)) as unknown as Response;
             } else {
               res = await fetch(fetchURL, fetchOptions);
             }

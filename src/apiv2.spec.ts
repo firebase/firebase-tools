@@ -4,7 +4,6 @@ import * as sinon from "sinon";
 import * as FormData from "form-data";
 import * as auth from "./auth";
 import nock from "./test/helpers/nock";
-import { fetch as undiciFetch } from "undici";
 const proxySetup = require("proxy");
 
 import {
@@ -700,23 +699,15 @@ describe("apiv2", () => {
         process.env.HTTP_PROXY = "http://127.0.0.1:52672";
       });
 
-      // The Mocha bootstrap swaps global fetch for node-fetch, which ignores the
-      // undici dispatcher apiv2 uses for proxying. Use undici's fetch here, like
-      // Node.js does, so requests really go through (or around) the proxy.
-      let originalFetch: typeof globalThis.fetch;
+      // Global fetch stays node-fetch (from the Mocha bootstrap), which ignores
+      // dispatchers, so these tests only pass if apiv2 proxies with undici's own fetch.
       beforeEach(() => {
         proxiedRequests = 0;
         delete process.env.NO_PROXY;
         delete process.env.no_proxy;
-        originalFetch = globalThis.fetch;
-        globalThis.fetch = undiciFetch as unknown as typeof globalThis.fetch;
-        // Requests that skip the proxy use undici's global dispatcher, which the
-        // nock helper blocks from making real connections.
+        // Requests that skip the proxy use global fetch, which the nock helper
+        // blocks from making real connections.
         nock.enableNetConnect("127.0.0.1:52673");
-      });
-
-      afterEach(() => {
-        globalThis.fetch = originalFetch;
       });
 
       after(async () => {
