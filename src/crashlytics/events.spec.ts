@@ -164,18 +164,43 @@ describe("events", () => {
 
     it("should truncate to 20 frames with an omission marker by default", () => {
       const formatted = formatFrames(makeFrames(25));
-      expect(formatted).to.have.length(20);
+      expect(formatted).to.have.length(21);
       expect(formatted[0]).to.equal("at com.example.App.fn0 (App.kt:1)");
-      expect(formatted[19]).to.equal("... frames omitted ...");
+      expect(formatted[19]).to.equal("at com.example.App.fn19 (App.kt:20)");
+      expect(formatted[20]).to.equal("... frames omitted ...");
     });
 
     it("should respect a custom maxFrames", () => {
       const formatted = formatFrames(makeFrames(25), 5);
-      expect(formatted).to.have.length(5);
-      expect(formatted[4]).to.equal("... frames omitted ...");
+      expect(formatted).to.have.length(6);
+      expect(formatted[0]).to.equal("at com.example.App.fn0 (App.kt:1)");
+      expect(formatted[4]).to.equal("at com.example.App.fn4 (App.kt:5)");
+      expect(formatted[5]).to.equal("... frames omitted ...");
+    });
+
+    it("should truncate to 1 frame with an omission marker when maxFrames is 1", () => {
+      const formatted = formatFrames(makeFrames(5), 1);
+      expect(formatted).to.deep.equal([
+        "at com.example.App.fn0 (App.kt:1)",
+        "... frames omitted ...",
+      ]);
+    });
+
+    it("should omit all frames when maxFrames is 0 or negative", () => {
+      expect(formatFrames(makeFrames(5), 0)).to.deep.equal(["... frames omitted ..."]);
+      expect(formatFrames(makeFrames(5), -1)).to.deep.equal(["... frames omitted ..."]);
+      expect(formatFrames([], 0)).to.deep.equal([]);
     });
 
     it("should preserve all frames when frame count does not exceed maxFrames", () => {
+      const exact = formatFrames(makeFrames(5), 5);
+      expect(exact).to.have.length(5);
+      expect(exact[4]).to.equal("at com.example.App.fn4 (App.kt:5)");
+
+      const under = formatFrames(makeFrames(3), 5);
+      expect(under).to.have.length(3);
+      expect(under[2]).to.equal("at com.example.App.fn2 (App.kt:3)");
+
       const formatted = formatFrames(makeFrames(25), Infinity);
       expect(formatted).to.have.length(25);
       expect(formatted[24]).to.equal("at com.example.App.fn24 (App.kt:25)");
@@ -350,6 +375,16 @@ describe("events", () => {
       const yamlText = toText([event]);
       const parsed = load(yamlText) as Array<Record<string, unknown>>;
       expect(parsed).to.deep.equal([{ eventId: "evt_1" }]);
+    });
+
+    it("should include exact maxFrames frames before the omission marker", () => {
+      const text = formatOne(makeFatalEvent(), { maxFrames: 5 });
+      expect(text.threads).to.be.a("string");
+      const lines = (text.threads as string).split("\n");
+      expect(lines).to.have.length(7);
+      expect(lines[0]).to.equal("Thread: main (crashed)");
+      expect(lines[5]).to.equal("at com.example.App.fn4 (App.kt:5)");
+      expect(lines[6]).to.equal("... frames omitted ...");
     });
   });
 
