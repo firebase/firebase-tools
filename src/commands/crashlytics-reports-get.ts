@@ -10,10 +10,12 @@ import {
   withEventFilterOptions,
   writeOutputFileIfRequested,
 } from "../crashlytics/commandUtils";
-import { getReport } from "../crashlytics/reports";
+import { getReport, InvalidReportError } from "../crashlytics/reports";
+import { parseAppPlatform } from "../crashlytics/utils";
 import { IntervalMetrics, Report, ReportGroup } from "../crashlytics/types";
-import { FirebaseError, getErrMsg, getError } from "../error";
+import { FirebaseError, getErrMsg, getError, getErrStatus } from "../error";
 import { logger } from "../logger";
+import { AppPlatform } from "../management/apps";
 import { requireAuth } from "../requireAuth";
 
 const DEFAULT_LIMIT = 10;
@@ -30,6 +32,7 @@ export const REPORTS_REQUIRING_ISSUE_ID: readonly string[] = [
 ];
 
 export interface ReportsGetOptions extends CrashlyticsFilterCommandOptions {
+  filter?: string;
   limit?: string | number;
 }
 
@@ -264,9 +267,42 @@ function logReport(report: Report, appId: string, limit: number): void {
   }
 }
 
+/**
+ * Returns the trimmed `--filter` expression, rejecting it where the API does not support custom
+ * key filters: Android and Apple apps, and the topIssues report. Syntax is validated by the API.
+ */
+function parseReportFilterOption(
+  filter: string | undefined,
+  appId: string,
+  report: string,
+): string | undefined {
+  const expression = filter?.trim();
+  if (!expression) {
+    return undefined;
+  }
+  const platform = parseAppPlatform(appId);
+  if (platform && platform !== AppPlatform.WEB) {
+    throw new FirebaseError(
+      `--filter (custom key filter expression) is only supported for web apps, but ${appId} is an ` +
+        `Android or Apple app. Use flags such as --issue-id, --versions, --os-names, or ` +
+        `--device-names to filter mobile reports.`,
+      { exit: 1 },
+    );
+  }
+  if (report === "topIssues") {
+    throw new FirebaseError("--filter is not supported for the topIssues report.", { exit: 1 });
+  }
+  return expression;
+}
+
 export const command = withEventFilterOptions(new Command("crashlytics:reports:get <report>"))
   .description("get a Crashlytics report, such as top issues or top versions")
   .option("--app <appId>", "the Firebase App ID")
+  .option(
+    "--filter <expression>",
+    "custom key filter expression for web reports (e.g. 'custom_keys.env = \"prod\"'; not supported for topIssues). " +
+      "Use --issue-id, --versions, and the other filter flags for everything else.",
+  )
   .option(
     "-n, --limit <number>",
     `maximum number of groups to return (1-${MAX_LIMIT}, default: ${DEFAULT_LIMIT})`,
@@ -283,11 +319,21 @@ Available reports differ between Android/Apple and web apps. Run
 --issue-id is required for the topVariants, topBrowsers, and topCustomKeys reports,
 not supported for topIssues (use 'crashlytics:issues:get' instead), and optional for all other reports.
 
+Custom Key Filtering (--filter, web apps only, not supported for topIssues):
+  Filter web reports by Crashlytics custom keys using AIP-160 syntax:
+  - Exact match:    --filter 'custom_keys.env = "prod"'
+  - Key presence:   --filter 'custom_keys.experiment_id:*'
+  - Multiple keys:  --filter 'custom_keys.env = "prod" AND custom_keys.role = "admin"'
+  - Multiple vals:  --filter 'custom_keys.env = "prod" OR custom_keys.env = "staging"'
+  Values must be double-quoted. Only '=' and ':' are supported (no NOT, !=, <, >, or wildcards
+  in values), and OR is only supported between values of the same key.
+
 Examples:
   firebase crashlytics:reports:get --app <appId> topIssues
   firebase crashlytics:reports:get --app <appId> --limit 5 --error-types FATAL topIssues
   firebase crashlytics:reports:get --app <appId> --issue-id <issueId> topVariants
-  firebase crashlytics:reports:get --app <appId> --start-time 2026-11-01T00:00:00Z appSummary`,
+  firebase crashlytics:reports:get --app <appId> --start-time 2026-11-01T00:00:00Z appSummary
+  firebase crashlytics:reports:get --app <webAppId> --filter 'custom_keys.env = "prod"' topVersions`,
   )
   .before(requireAuth)
   .action(async (reportName: string, options: ReportsGetOptions): Promise<Report> => {
@@ -318,15 +364,24 @@ Examples:
       );
     }
 
+    const filterExpression = parseReportFilterOption(options.filter, appId, report);
+
     let response: Report;
     try {
-      response = await getReport(report, appId, filter, limit);
+      response = await getReport(report, appId, filter, limit, undefined, filterExpression);
     } catch (err: unknown) {
-      const message = getErrMsg(err);
-      if (message.startsWith("Invalid Crashlytics report")) {
+      if (err instanceof InvalidReportError) {
         throw new FirebaseError(
-          `${message}\nRun 'firebase crashlytics:reports:list --app ${appId}' for report descriptions.`,
-          { exit: 1, original: getError(err) },
+          `${err.conciseMessage()}\nRun 'firebase crashlytics:reports:list --app ${appId}' for report descriptions.`,
+          { exit: 1, original: err },
+        );
+      }
+      const message = getErrMsg(err);
+      const status = getErrStatus(err);
+      if (filterExpression && (status === 400 || message.includes("INVALID_ARGUMENT"))) {
+        throw new FirebaseError(
+          `${message}\nSee 'firebase crashlytics:reports:get --help' for --filter syntax and examples.`,
+          { exit: 1, status, original: getError(err) },
         );
       }
       throw err;
