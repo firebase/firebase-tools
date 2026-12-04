@@ -20,6 +20,26 @@ const AUTH_ERROR_MESSAGE = `Command requires authentication, please run ${clc.bo
 let authClient: GoogleAuth | undefined;
 let lastOptions: Options;
 /**
+ * Returns the options for the auth client: `config` with the transporter agent
+ * from `apiv2.authTransporterAgent()`, so OAuth token requests use a proxy set
+ * in the environment.
+ * @param config options for the auth client.
+ */
+export function authClientOptions(config: GoogleAuthOptions): GoogleAuthOptions {
+  const agent = apiv2.authTransporterAgent();
+  return {
+    ...config,
+    clientOptions: {
+      ...config.clientOptions,
+      transporterOptions: {
+        ...config.clientOptions?.transporterOptions,
+        ...(agent !== undefined ? { agent } : {}),
+      },
+    },
+  };
+}
+
+/**
  * Returns the auth client.
  * @param config options for the auth client.
  */
@@ -28,18 +48,7 @@ function getAuthClient(config: GoogleAuthOptions): GoogleAuth {
     return authClient;
   }
 
-  const authConfig: GoogleAuthOptions = {
-    ...config,
-    clientOptions: {
-      ...config.clientOptions,
-      transporterOptions: {
-        ...config.clientOptions?.transporterOptions,
-        agent: apiv2.noKeepAliveAgent,
-      },
-    },
-  };
-
-  authClient = new GoogleAuth(authConfig);
+  authClient = new GoogleAuth(authClientOptions(config));
   return authClient;
 }
 
