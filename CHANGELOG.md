@@ -1,1 +1,2 @@
 - Fixed functions deploys of many codebases with declarative security failing with a misleading permissions error when the IAM service account creation quota is reached. The CLI now retries and shows the real error. (#11576)
+- Fixed `functions:secrets:set` and `functions:secrets:prune` not destroying unused versions of secrets created with v13.6.1 or later. In non-interactive mode, `functions:secrets:prune` now exits with an error when there are unused versions, unless `--force` is passed. (#11066)
