@@ -229,14 +229,51 @@ steps:
           echo "Skipping for preview version."
         fi
 
+  # Emit MOSS Control #10 (dependency location) attestation before mutating staging.
+  - id: "secure-content-scan"
+    name: "us-central1-docker.pkg.dev/louhi-prod-1/louhi-helper/louhi-helper-v2"
+    args:
+      - "secure_content_scan"
+      - "--directory"
+      - "./firebase-docker-image"
+      - "--allowed_prefixes"
+      - "us-docker.pkg.dev/artifact-foundry-prod/"
+      - "docker.pkg.dev/artifact-foundry-prod/"
+      - "npm.pkg.dev/artifact-foundry-prod/"
+      - "python.pkg.dev/artifact-foundry-prod/"
+      - "maven.pkg.dev/artifact-foundry-prod/"
+      - "apt.pkg.dev/projects/artifact-foundry-prod"
+      - "https://us-apt.pkg.dev/projects/artifact-foundry-prod"
+      - "apt.pkg.dev/remote/artifact-foundry-prod"
+      - "docker.pkg.dev/artifacts-downloads/namespaces/artifact-foundry-prod"
+      - "npm.pkg.dev/artifacts-downloads/namespaces/artifact-foundry-prod"
+      - "python.pkg.dev/artifacts-downloads/namespaces/artifact-foundry-prod"
+      - "maven.pkg.dev/artifacts-downloads/namespaces/artifact-foundry-prod"
+      - "apt.pkg.dev/artifacts-downloads/namespaces/artifact-foundry-prod"
+    results:
+      - name: "allowed_uri_prefix"
+        attestationContent: "allowed_uri_prefix"
+        attestationType: "https://bcid.corp.google.com/build-content-restrictions/v0.1"
+
+  # Mint short-lived Artifact Registry token for Airlock APT/npm pulls during Docker build.
+  - id: "get-airlock-token"
+    name: "gcr.io/google.com/cloudsdktool/cloud-sdk:slim"
+    entrypoint: "bash"
+    args:
+      - "-c"
+      - "umask 077 && gcloud auth print-access-token > /airlock-secrets/.airlock_token"
+
   # Build and publish the Firebase docker image to staging
   - id: "docker-build-push-staging"
     name: "gcr.io/cloud-builders/docker"
     entrypoint: "bash"
+    env:
+      - "DOCKER_BUILDKIT=1"
     args:
       - "-c"
       - |
         set -e
+        trap 'rm -f /airlock-secrets/.airlock_token ./firebase-docker-image/firebase-tools.tgz' EXIT
         VERSION_NUM="$$(cat /workspace/version_number.txt)"
         STAGING_REPO="us-docker.pkg.dev/${_ARTIFACT_REGISTRY_PROJECT}/staging/firebase"
         if [ "${_VERSION}" = "preview" ]; then
@@ -245,8 +282,15 @@ steps:
         else
           EXTRA_TAG="public-image-$${VERSION_NUM}"
         fi
+        BUILD_ARGS=(--build-arg "FIREBASE_TOOLS_VERSION=$${VERSION_NUM}")
+        if [ -f /workspace/firebase-tools.tgz ]; then
+          cp /workspace/firebase-tools.tgz ./firebase-docker-image/firebase-tools.tgz
+          BUILD_ARGS+=(--build-arg "FIREBASE_TOOLS_TARBALL=firebase-tools.tgz")
+        fi
         echo "Building Docker image for version $${VERSION_NUM}..."
         docker build \
+          --secret id=airlock_token,src=/airlock-secrets/.airlock_token \
+          "$${BUILD_ARGS[@]}" \
           -t "$${STAGING_REPO}:$${VERSION_NUM}" \
           -t "$${STAGING_REPO}:$${EXTRA_TAG}" \
           -t "$${STAGING_REPO}:$BUILD_ID" \
@@ -271,6 +315,8 @@ options:
   volumes:
     - name: "ssh"
       path: /root/.ssh
+    - name: "airlock-secrets"
+      path: /airlock-secrets
 
 substitutions:
   _VERSION: ""
