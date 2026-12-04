@@ -272,18 +272,20 @@ function logReport(report: Report, appId: string, limit: number): void {
  * key filters: Android and Apple apps, and the topIssues report. Syntax is validated by the API.
  */
 function parseReportFilterOption(
-  filter: unknown,
+  filter: string | undefined,
   appId: string,
   report: string,
 ): string | undefined {
-  const expression = typeof filter === "string" ? filter.trim() : "";
+  const expression = filter?.trim();
   if (!expression) {
     return undefined;
   }
   const platform = parseAppPlatform(appId);
   if (platform && platform !== AppPlatform.WEB) {
     throw new FirebaseError(
-      `--filter is only supported for web apps, but ${appId} is an Android or Apple app.`,
+      `--filter (custom key filter expression) is only supported for web apps, but ${appId} is an ` +
+        `Android or Apple app. Use flags such as --issue-id, --versions, --os-names, or ` +
+        `--device-names to filter mobile reports.`,
       { exit: 1 },
     );
   }
@@ -298,7 +300,8 @@ export const command = withEventFilterOptions(new Command("crashlytics:reports:g
   .option("--app <appId>", "the Firebase App ID")
   .option(
     "--filter <expression>",
-    "AIP-160 filter expression for custom keys (e.g. 'custom_keys.env = \"prod\"', web only, not supported for topIssues)",
+    "custom key filter expression for web reports (e.g. 'custom_keys.env = \"prod\"'; not supported for topIssues). " +
+      "Use --issue-id, --versions, and the other filter flags for everything else.",
   )
   .option(
     "-n, --limit <number>",

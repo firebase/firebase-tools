@@ -147,7 +147,9 @@ describe("crashlytics:reports:get", () => {
           command.runner()("topVersions", { app, filter: 'custom_keys.env = "prod"' }),
         ).to.be.rejectedWith(
           FirebaseError,
-          `--filter is only supported for web apps, but ${app} is an Android or Apple app.`,
+          `--filter (custom key filter expression) is only supported for web apps, but ${app} is an ` +
+            `Android or Apple app. Use flags such as --issue-id, --versions, --os-names, or ` +
+            `--device-names to filter mobile reports.`,
         );
       }
       expect(getReportStub.called).to.be.false;
