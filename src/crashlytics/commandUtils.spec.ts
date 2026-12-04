@@ -9,8 +9,10 @@ import { Command } from "../command";
 import { FirebaseError } from "../error";
 import * as prompt from "../prompt";
 import {
+  crashlyticsHelp,
   CrashlyticsCommandOptions,
   CrashlyticsFilterCommandOptions,
+  JSON_OUTPUT_HELP,
   parseEventFilters,
   parsePositiveIntOption,
   requireAppId,
@@ -46,6 +48,22 @@ describe("crashlytics commandUtils", () => {
         FirebaseError,
         "Must specify '--app <appId>'",
       );
+    });
+  });
+
+  describe("crashlyticsHelp", () => {
+    it("should return only the --json footer when no body is given", () => {
+      expect(crashlyticsHelp()).to.equal(JSON_OUTPUT_HELP);
+      expect(crashlyticsHelp("   ")).to.equal(JSON_OUTPUT_HELP);
+    });
+
+    it("should append the --json footer after a blank line", () => {
+      expect(crashlyticsHelp("  Body text.\n")).to.equal(`Body text.\n\n${JSON_OUTPUT_HELP}`);
+    });
+
+    it("should mention the global --json flag and -o, --output", () => {
+      expect(JSON_OUTPUT_HELP).to.include("--json");
+      expect(JSON_OUTPUT_HELP).to.include("-o, --output <path>");
     });
   });
 
@@ -222,6 +240,22 @@ describe("crashlytics commandUtils", () => {
     it("should register filter options on a Command instance", () => {
       const cmd = withEventFilterOptions(new Command("crashlytics:events:list"));
       expect(cmd).to.be.instanceOf(Command);
+    });
+
+    it("should only mark --issue-id as required when requireIssueId is set", () => {
+      const issueIdDescription = (cmd: Command): string | undefined => {
+        const options = (cmd as unknown as { options: unknown[][] }).options;
+        return options.find((o) => o[0] === "--issue-id <id>")?.[1] as string | undefined;
+      };
+      expect(issueIdDescription(withEventFilterOptions(new Command("a")))).to.equal(
+        "filter by Crashlytics issue ID",
+      );
+      expect(
+        issueIdDescription(withEventFilterOptions(new Command("b"), { requireIssueId: false })),
+      ).to.equal("filter by Crashlytics issue ID");
+      expect(
+        issueIdDescription(withEventFilterOptions(new Command("c"), { requireIssueId: true })),
+      ).to.equal("filter by Crashlytics issue ID (required)");
     });
 
     it("should parse comma-separated filter flags into an EventFilter", () => {

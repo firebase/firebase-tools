@@ -1,5 +1,8 @@
 import { Command } from "../command";
 import {
+  APP_OPTION_DESCRIPTION,
+  crashlyticsHelp,
+  OUTPUT_OPTION_DESCRIPTION,
   CrashlyticsCommandOptions,
   parsePositiveIntOption,
   requireAppId,
@@ -23,14 +26,15 @@ export interface EventsGetOptions extends CrashlyticsCommandOptions {
 
 export const command = new Command("crashlytics:events:get <eventIds...>")
   .description("get one or more Crashlytics events by event ID or resource name")
-  .option("--app <appId>", "the Firebase App ID")
+  .option("--app <appId>", APP_OPTION_DESCRIPTION)
   .option(
     "--max-frames <number>",
     `maximum stack frames per thread or exception (default: ${DEFAULT_MAX_FRAMES}, ignored when --full is set)`,
   )
   .option("--full", "include all threads, stack frames, logs, and breadcrumbs without truncation")
-  .option("-o, --output <path>", "write raw JSON output to a file")
+  .option("-o, --output <path>", OUTPUT_OPTION_DESCRIPTION)
   .withForce("overwrite output file without prompting")
+  .help(crashlyticsHelp())
   .before(requireAuth)
   .action(
     async (eventIds: string[], options: EventsGetOptions): Promise<BatchGetEventsResponse> => {
