@@ -1,1 +1,2 @@
 - Fixed a bug where deploying functions from a codebase with no extensions still required the Cloud Billing API to be enabled. (#7584)
+- Fixed `functions:secrets:set` and `functions:secrets:prune` not destroying unused versions of secrets created with v13.6.1 or later. In non-interactive mode, `functions:secrets:prune` now exits with an error when there are unused versions, unless `--force` is passed. (#11066)
