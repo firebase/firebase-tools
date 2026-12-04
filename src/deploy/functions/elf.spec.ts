@@ -102,6 +102,19 @@ describe("elf", () => {
       expect(await readElfInterpreter(path.join(tmpDir, rel))).to.be.undefined;
     });
 
+    it("returns undefined for a directory", async () => {
+      fs.mkdirSync(path.join(tmpDir, "bin/server/a"), { recursive: true });
+      fs.mkdirSync(path.join(tmpDir, "bin/server/b"));
+      expect(await readElfInterpreter(path.join(tmpDir, "bin/server"))).to.be.undefined;
+    });
+
+    it("returns undefined when the program header table is larger than 64 KiB", async () => {
+      const elf = buildElf();
+      elf.writeUInt16LE(2000, 0x38);
+      const rel = write(Buffer.concat([elf, Buffer.alloc(56 * 2000)]));
+      expect(await readElfInterpreter(path.join(tmpDir, rel))).to.be.undefined;
+    });
+
     it("returns undefined when the interpreter string is cut off", async () => {
       const full = buildElf({ interpreter: NIX_LOADER });
       const rel = write(full.subarray(0, full.length - 10));

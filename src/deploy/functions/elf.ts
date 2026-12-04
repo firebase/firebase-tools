@@ -5,7 +5,7 @@ import { FirebaseError } from "../../error";
 import { logger } from "../../logger";
 
 /** Program loaders present on the Cloud Run x86-64 base image. */
-export const CLOUD_RUN_LOADERS = [
+export const CLOUD_RUN_LOADERS: readonly string[] = [
   "/lib64/ld-linux-x86-64.so.2",
   "/lib/x86_64-linux-gnu/ld-linux-x86-64.so.2",
 ];
@@ -17,6 +17,8 @@ const EM_X86_64 = 62;
 const PT_INTERP = 3;
 const PROGRAM_HEADER_SIZE = 56;
 const MAX_INTERP_SIZE = 4096;
+// fs read lengths above 2^31 abort the Node process instead of throwing.
+const MAX_PROGRAM_HEADERS_SIZE = 64 * 1024;
 
 /**
  * Result of inspecting a file's ELF program headers. `undefined` means the file is not a
@@ -47,7 +49,7 @@ export async function readElfInterpreter(filePath: string): Promise<ElfInterpret
     const phoff = Number(header.readBigUInt64LE(0x20));
     const phentsize = header.readUInt16LE(0x36);
     const phnum = header.readUInt16LE(0x38);
-    if (phentsize < PROGRAM_HEADER_SIZE) {
+    if (phentsize < PROGRAM_HEADER_SIZE || phentsize * phnum > MAX_PROGRAM_HEADERS_SIZE) {
       return undefined;
     }
     const programHeaders = await readAt(handle, phoff, phentsize * phnum, size);
@@ -72,6 +74,8 @@ export async function readElfInterpreter(filePath: string): Promise<ElfInterpret
       return { interpreter: interp.subarray(0, nul === -1 ? interp.length : nul).toString() };
     }
     return { interpreter: undefined };
+  } catch {
+    return undefined;
   } finally {
     await handle.close();
   }
