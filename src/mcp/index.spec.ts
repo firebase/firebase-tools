@@ -122,6 +122,57 @@ describe("FirebaseMcpServer.mcpCallTool", () => {
   });
 });
 
+describe("FirebaseMcpServer list requests", () => {
+  let detectStub: sinon.SinonStub;
+
+  beforeEach(() => {
+    sinon.stub(FirebaseMcpServer.prototype, "detectProjectRoot").resolves("/test/project");
+    detectStub = sinon.stub(FirebaseMcpServer.prototype, "detectActiveFeatures").resolves([]);
+    sinon.stub(trackModule, "trackGA4").resolves();
+  });
+
+  afterEach(() => {
+    sinon.restore();
+  });
+
+  const serverWith = (options: ConstructorParameters<typeof FirebaseMcpServer>[0]) => {
+    const server = new FirebaseMcpServer(options);
+    server.clientInfo = { name: "test-client", version: "0.0.0" };
+    sinon.stub(server, "getProjectId").resolves(undefined);
+    sinon.stub(server, "getAuthenticatedUser").resolves(null);
+    sinon.stub(server, "getAvailableTools").resolves([]);
+    sinon.stub(server, "getAvailablePrompts").resolves([]);
+    return server;
+  };
+
+  it("does not detect features for tools/list when --only sets them", async () => {
+    await serverWith({ activeFeatures: ["crashlytics"] }).mcpListTools();
+
+    expect(detectStub.called).to.be.false;
+  });
+
+  it("does not detect features for tools/list when --tools sets the tools", async () => {
+    await serverWith({ enabledTools: ["firebase_get_environment"] }).mcpListTools();
+
+    expect(detectStub.called).to.be.false;
+  });
+
+  it("does not detect features for prompts/list when --only sets them", async () => {
+    await serverWith({ activeFeatures: ["core"] }).mcpListPrompts();
+
+    expect(detectStub.called).to.be.false;
+  });
+
+  it("detects features for both lists when neither --only nor --tools is set", async () => {
+    const server = serverWith({});
+
+    await server.mcpListTools();
+    await server.mcpListPrompts();
+
+    expect(detectStub.calledTwice).to.be.true;
+  });
+});
+
 describe("FirebaseMcpServer lifecycle", () => {
   afterEach(() => {
     sinon.restore();
