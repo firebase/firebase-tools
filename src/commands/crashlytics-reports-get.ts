@@ -10,9 +10,9 @@ import {
   withEventFilterOptions,
   writeOutputFileIfRequested,
 } from "../crashlytics/commandUtils";
-import { getReport } from "../crashlytics/reports";
+import { getReport, InvalidReportError } from "../crashlytics/reports";
 import { IntervalMetrics, Report, ReportGroup } from "../crashlytics/types";
-import { FirebaseError, getErrMsg, getError } from "../error";
+import { FirebaseError } from "../error";
 import { logger } from "../logger";
 import { requireAuth } from "../requireAuth";
 
@@ -322,11 +322,10 @@ Examples:
     try {
       response = await getReport(report, appId, filter, limit);
     } catch (err: unknown) {
-      const message = getErrMsg(err);
-      if (message.startsWith("Invalid Crashlytics report")) {
+      if (err instanceof InvalidReportError) {
         throw new FirebaseError(
-          `${message}\nRun 'firebase crashlytics:reports:list --app ${appId}' for report descriptions.`,
-          { exit: 1, original: getError(err) },
+          `${err.conciseMessage()}\nRun 'firebase crashlytics:reports:list --app ${appId}' for report descriptions.`,
+          { exit: 1, original: err },
         );
       }
       throw err;
