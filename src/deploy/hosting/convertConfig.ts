@@ -89,24 +89,18 @@ function wrongRegionError(
   deploy: HostingDeploy,
   id: string,
   region: string,
-  wantBackend: backend.Backend,
-  haveBackend: backend.Backend,
   foundIn: backend.Backend,
+  inSource: boolean,
 ): FirebaseError {
-  const regionsOf = (b: backend.Backend): string[] =>
-    backend
-      .allEndpoints(b)
-      .filter((e) => e.id === id)
-      .map((e) => e.region);
-  const regions = regionsOf(foundIn);
+  const regions = backend
+    .allEndpoints(foundIn)
+    .filter((e) => e.id === id)
+    .map((e) => e.region);
   const regionList = regions.map((r) => `\`${r}\``).join(", ");
 
-  let problem = `but \`${id}\` was only found in ${regionList}.`;
-  if (foundIn === wantBackend && regionsOf(haveBackend).includes(region)) {
-    problem =
-      `but this deploy only deploys \`${id}\` to ${regionList}, so the existing ` +
-      `\`${id}\` in \`${region}\` will be deleted.`;
-  }
+  const problem = inSource
+    ? `but your functions source defines \`${id}\` only in ${regionList}.`
+    : `but \`${id}\` was only found in ${regionList}.`;
 
   const target = regions.length === 1 ? "that region" : "one of these regions";
   // Web frameworks generate this rewrite from frameworksBackend.region, so it isn't in firebase.json.
@@ -203,7 +197,7 @@ export async function convertConfig(
           ? haveBackend
           : undefined;
       if (!endpoint && foundIn && region) {
-        throw wrongRegionError(deploy, id, region, wantBackend, haveBackend, foundIn);
+        throw wrongRegionError(deploy, id, region, foundIn, foundIn === wantBackend);
       }
 
       if (!endpoint) {

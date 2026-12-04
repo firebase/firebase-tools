@@ -538,8 +538,8 @@ describe("convertConfig", () => {
       ).to.eventually.be.rejectedWith(
         FirebaseError,
         `Rewrite for function \`${FUNCTION_ID}\` targets region \`asia-northeast1\`, ` +
-          `but \`${FUNCTION_ID}\` was only found in \`europe-west1\`. Update the rewrite's \`region\` ` +
-          `in firebase.json to that region.`,
+          `but your functions source defines \`${FUNCTION_ID}\` only in \`europe-west1\`. ` +
+          `Update the rewrite's \`region\` in firebase.json to that region.`,
       );
     });
     it("should name the deployed region when rewrite points to an existing function in the wrong region", async () => {
@@ -609,11 +609,11 @@ describe("convertConfig", () => {
       ).to.eventually.be.rejectedWith(
         FirebaseError,
         `Rewrite for function \`${FUNCTION_ID}\` targets region \`asia-northeast1\`, ` +
-          `but \`${FUNCTION_ID}\` was only found in \`europe-west1\`, \`us-east1\`. Update the rewrite's ` +
-          `\`region\` in firebase.json to one of these regions.`,
+          `but your functions source defines \`${FUNCTION_ID}\` only in \`europe-west1\`, \`us-east1\`. ` +
+          `Update the rewrite's \`region\` in firebase.json to one of these regions.`,
       );
     });
-    it("should say the function will be deleted when rewrite points to its old region", async () => {
+    it("should name the source region when rewrite points to a deployed region missing from source", async () => {
       existingBackendStub.resolves(
         backend.of({
           id: FUNCTION_ID,
@@ -665,9 +665,8 @@ describe("convertConfig", () => {
       ).to.eventually.be.rejectedWith(
         FirebaseError,
         `Rewrite for function \`${FUNCTION_ID}\` targets region \`asia-northeast1\`, ` +
-          `but this deploy only deploys \`${FUNCTION_ID}\` to \`europe-west1\`, so the existing ` +
-          `\`${FUNCTION_ID}\` in \`asia-northeast1\` will be deleted. Update the rewrite's ` +
-          `\`region\` in firebase.json to that region.`,
+          `but your functions source defines \`${FUNCTION_ID}\` only in \`europe-west1\`. ` +
+          `Update the rewrite's \`region\` in firebase.json to that region.`,
       );
     });
     it("should point to frameworksBackend.region when a generated frameworks rewrite is in the wrong region", async () => {
