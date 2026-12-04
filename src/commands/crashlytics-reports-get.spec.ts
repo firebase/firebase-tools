@@ -224,15 +224,47 @@ describe("crashlytics:reports:get", () => {
     expect(loggedOutput()).to.not.include("sessionEventKey");
   });
 
-  it("should add a reports:list hint when the report name is invalid", async () => {
-    getReportStub.rejects(
-      new FirebaseError("Invalid Crashlytics report: topissue. Valid reports are:\n  * topIssues"),
-    );
+  const iosReports = [
+    { name: "topIssues", usage: "Metrics grouped by issue." },
+    { name: "topAppleDevices", usage: "Metrics grouped by Apple device." },
+    { name: "appSummary", usage: "High-level health summary." },
+  ];
 
-    await expect(command.runner()("topissue", { app: appId })).to.be.rejectedWith(
-      FirebaseError,
-      `Run 'firebase crashlytics:reports:list --app ${appId}' for report descriptions.`,
+  async function runnerError(reportName: string, options: object): Promise<FirebaseError> {
+    const err = await command
+      .runner()(reportName, options)
+      .then(
+        () => undefined,
+        (e: unknown) => e,
+      );
+    expect(err).to.be.instanceOf(FirebaseError);
+    return err as FirebaseError;
+  }
+
+  it("should print a concise invalid report error without report descriptions", async () => {
+    getReportStub.rejects(new reports.InvalidReportError("topissue", iosAppId, iosReports));
+
+    const err = await runnerError("topissue", { app: iosAppId });
+
+    expect(err.message).to.equal(
+      [
+        `Invalid Crashlytics report 'topissue' for app ${iosAppId}.`,
+        "Did you mean 'topIssues'?",
+        "Valid reports for this app: topIssues, topAppleDevices, appSummary",
+        `Run 'firebase crashlytics:reports:list --app ${iosAppId}' for report descriptions.`,
+      ].join("\n"),
     );
+    expect(err.message).to.not.include("Metrics grouped by");
+    expect(err.message).to.not.include("High-level health summary");
+    expect(err.exit).to.equal(1);
+  });
+
+  it("should not add a reports:list hint to unrelated errors", async () => {
+    getReportStub.rejects(new FirebaseError("Request failed"));
+
+    const err = await runnerError("topIssues", { app: appId });
+
+    expect(err.message).to.equal("Request failed");
   });
 
   it("should render issue groups with sample events, a paging hint, and an events:get hint", async () => {

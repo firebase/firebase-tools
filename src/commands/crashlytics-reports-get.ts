@@ -10,7 +10,7 @@ import {
   withEventFilterOptions,
   writeOutputFileIfRequested,
 } from "../crashlytics/commandUtils";
-import { getReport } from "../crashlytics/reports";
+import { getReport, InvalidReportError } from "../crashlytics/reports";
 import { parseAppPlatform } from "../crashlytics/utils";
 import { IntervalMetrics, Report, ReportGroup } from "../crashlytics/types";
 import { FirebaseError, getErrMsg, getError, getErrStatus } from "../error";
@@ -370,13 +370,13 @@ Examples:
     try {
       response = await getReport(report, appId, filter, limit, undefined, filterExpression);
     } catch (err: unknown) {
-      const message = getErrMsg(err);
-      if (message.startsWith("Invalid Crashlytics report")) {
+      if (err instanceof InvalidReportError) {
         throw new FirebaseError(
-          `${message}\nRun 'firebase crashlytics:reports:list --app ${appId}' for report descriptions.`,
-          { exit: 1, original: getError(err) },
+          `${err.conciseMessage()}\nRun 'firebase crashlytics:reports:list --app ${appId}' for report descriptions.`,
+          { exit: 1, original: err },
         );
       }
+      const message = getErrMsg(err);
       const status = getErrStatus(err);
       if (filterExpression && (status === 400 || message.includes("INVALID_ARGUMENT"))) {
         throw new FirebaseError(
