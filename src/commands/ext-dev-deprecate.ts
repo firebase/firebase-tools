@@ -4,6 +4,7 @@ import * as semver from "semver";
 import * as refs from "../extensions/refs";
 import * as utils from "../utils";
 import { Command } from "../command";
+import { EXT_PUBLISHER_DEPRECATION_MESSAGE } from "../extensions/warnings";
 import { confirm } from "../prompt";
 import { ensureExtensionsPublisherApiEnabled, logPrefix } from "../extensions/extensionsHelper";
 import { deprecateExtensionVersion, listExtensionVersions } from "../extensions/publisherApi";
@@ -20,6 +21,7 @@ interface ExtDevDeprecateOptions extends Options {
  * Deprecate all extension versions that match the version predicate.
  */
 export const command = new Command("ext:dev:deprecate <extensionRef> [versionPredicate]")
+  .deprecated(EXT_PUBLISHER_DEPRECATION_MESSAGE)
   .description("deprecate extension versions that match the version predicate")
   .option("-m, --message <deprecationMessage>", "deprecation message")
   .option(

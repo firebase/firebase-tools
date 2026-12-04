@@ -2,6 +2,7 @@ import * as clc from "colorette";
 import { marked } from "marked";
 
 import { Command } from "../command";
+import { EXT_PUBLISHER_DEPRECATION_MESSAGE } from "../extensions/warnings";
 import { registerPublisherProfile } from "../extensions/publisherApi";
 import { needProjectId } from "../projectUtils";
 import {
@@ -20,6 +21,7 @@ import { input } from "../prompt";
  * Register a publisher ID; run this before publishing any extensions.
  */
 export const command = new Command("ext:dev:register")
+  .deprecated(EXT_PUBLISHER_DEPRECATION_MESSAGE)
   .description("register a publisher ID; run this before publishing your first extension")
   // temporary until registry-specific permissions are available
   .before(requirePermissions, ["firebaseextensions.sources.create"])

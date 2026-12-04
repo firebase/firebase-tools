@@ -4,7 +4,7 @@ import { CommanderStatic } from "commander";
 import { first, last, size, head, keys, values } from "lodash";
 
 import { FirebaseError } from "./error";
-import { getInheritedOption, withTimeout } from "./utils";
+import { getInheritedOption, logWarning, withTimeout } from "./utils";
 import { loadRC } from "./rc";
 import { Config } from "./config";
 import { configstore } from "./configstore";
@@ -16,8 +16,7 @@ import { reconcileStudioFirebaseProject } from "./management/studio";
 import { requireAuth } from "./requireAuth";
 import { Options } from "./options";
 import { isFirebaseStudio, detectAIAgent } from "./env";
-import * as experiments from "./experiments";
-import { showDeprecationWarningBefore, showDeprecationWarningAfter } from "./extensions/warnings";
+import { showDeprecationWarningBefore } from "./extensions/warnings";
 import { setNonInteractive } from "./prompt";
 import { logger } from "./logger";
 
@@ -59,6 +58,8 @@ export class Command {
   };
   private befores: BeforeFunction[] = [];
   private helpText = "";
+  private isDeprecated = false;
+  private deprecationMessage = "";
   private positionalArgs: { name: string; required: boolean }[] = [];
 
   /**
@@ -75,6 +76,22 @@ export class Command {
    */
   description(t: string): Command {
     this.descriptionText = t;
+    return this;
+  }
+
+  /**
+   * Marks the command as deprecated.
+   *
+   * When set, `(deprecated)` is prepended to the command description and a
+   * warning stating that the command will be removed in a future major version
+   * is printed before the command runs (silenced when `--json` is set).
+   *
+   * @param message additional context or migration instructions to display.
+   * @return the command, for chaining.
+   */
+  deprecated(message = ""): Command {
+    this.isDeprecated = true;
+    this.deprecationMessage = message;
     return this;
   }
 
@@ -160,8 +177,13 @@ export class Command {
   register(client: CLIClient): void {
     const program = client.cli;
     const cmd = program.command(this.cmd);
-    if (this.descriptionText) {
-      cmd.description(this.descriptionText);
+    const description = this.isDeprecated
+      ? this.descriptionText
+        ? `(deprecated) ${this.descriptionText}`
+        : "(deprecated)"
+      : this.descriptionText;
+    if (description) {
+      cmd.description(description);
     }
     if (this.aliases) {
       cmd.aliases(this.aliases);
@@ -481,7 +503,18 @@ export class Command {
       const options = last(args);
       await this.prepare(options);
 
-      if (this.name.startsWith("ext:") && experiments.isEnabled("extdeprecationwarnings")) {
+      if (this.name === "ext:dev:register") {
+        await showDeprecationWarningBefore(this.name, options, args);
+      }
+
+      if (this.isDeprecated && !options.json && !getInheritedOption(options, "json")) {
+        const baseMessage = `The ${clc.bold(this.name)} command is deprecated and will be removed in a future major version.`;
+        logWarning(
+          this.deprecationMessage ? `${baseMessage} ${this.deprecationMessage}` : baseMessage,
+        );
+      }
+
+      if (this.name.startsWith("ext:") && this.name !== "ext:dev:register") {
         await showDeprecationWarningBefore(this.name, options, args);
       }
 
@@ -489,10 +522,6 @@ export class Command {
         await before.fn(options, ...before.args);
       }
       const result = await this.actionFn(...args);
-
-      if (this.name.startsWith("ext:") && experiments.isEnabled("extdeprecationwarnings")) {
-        showDeprecationWarningAfter(this.name, options);
-      }
 
       return result;
     };
