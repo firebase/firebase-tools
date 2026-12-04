@@ -57,7 +57,6 @@ interface BaseRequestOptions<T> extends VerbOptions {
   responseType?: "json" | "xml" | "stream" | "arraybuffer" | "blob" | "text" | "unknown";
   redirect?: "error" | "follow" | "manual";
   compress?: boolean;
-  ignoreQuotaProject?: boolean;
 }
 
 interface RequestOptionsWithSignal<T> extends BaseRequestOptions<T> {
@@ -95,6 +94,8 @@ interface ClientHandlingOptions {
   retryMinTimeout?: number;
   /** Maximum timeout between retries. Defaults to 5s. */
   retryMaxTimeout?: number;
+  /** Do not automatically attach the `x-goog-user-project` quota project header. */
+  ignoreQuotaProject?: boolean;
 }
 
 export type ClientRequestOptions<T> = RequestOptions<T> & ClientVerbOptions;
@@ -115,6 +116,24 @@ export type ClientResponse<T> = {
 
 let accessToken = "";
 let refreshToken = "";
+let defaultQuotaProject = "";
+
+/**
+ * Sets the default quota project (`x-goog-user-project` header) for authenticated
+ * API requests when `GOOGLE_CLOUD_QUOTA_PROJECT` is not set and the request does
+ * not specify its own header or `ignoreQuotaProject: true`.
+ * @param projectId project ID or project number. Pass `""` to clear.
+ */
+export function setDefaultQuotaProject(projectId = ""): void {
+  defaultQuotaProject = projectId;
+}
+
+/**
+ * Gets the default quota project currently configured for API requests.
+ */
+export function getDefaultQuotaProject(): string {
+  return defaultQuotaProject;
+}
 
 /**
  * Sets the refresh token.
@@ -282,6 +301,7 @@ export type ClientOptions = {
   urlPrefix: string;
   apiVersion?: string;
   auth?: boolean;
+  ignoreQuotaProject?: boolean;
 };
 
 interface FetchOptions extends RequestInit {
@@ -447,12 +467,18 @@ export class Client {
         reqOptions.headers.set("Content-Type", "application/json");
       }
     }
-    if (
-      !reqOptions.ignoreQuotaProject &&
-      process.env.GOOGLE_CLOUD_QUOTA_PROJECT &&
-      process.env.GOOGLE_CLOUD_QUOTA_PROJECT !== ""
-    ) {
-      reqOptions.headers.set(GOOG_USER_PROJECT_HEADER, process.env.GOOGLE_CLOUD_QUOTA_PROJECT);
+    const ignoreQuotaProject = reqOptions.ignoreQuotaProject ?? this.opts.ignoreQuotaProject;
+    if (!ignoreQuotaProject) {
+      if (process.env.GOOGLE_CLOUD_QUOTA_PROJECT && process.env.GOOGLE_CLOUD_QUOTA_PROJECT !== "") {
+        reqOptions.headers.set(GOOG_USER_PROJECT_HEADER, process.env.GOOGLE_CLOUD_QUOTA_PROJECT);
+      } else if (
+        this.opts.auth &&
+        !isLocalInsecureRequest(this.opts.urlPrefix) &&
+        defaultQuotaProject &&
+        !reqOptions.headers.has(GOOG_USER_PROJECT_HEADER)
+      ) {
+        reqOptions.headers.set(GOOG_USER_PROJECT_HEADER, defaultQuotaProject);
+      }
     }
     return reqOptions;
   }
