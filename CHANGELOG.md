@@ -1,1 +1,2 @@
 - Fixed deleting a 2nd gen auth blocking function leaving its Identity Platform trigger registered when the function had been updated since its first deploy. (#11532)
+- Fixed `functions:secrets:set` and `functions:secrets:prune` not destroying unused versions of secrets created with v13.6.1 or later. In non-interactive mode, `functions:secrets:prune` now exits with an error when there are unused versions, unless `--force` is passed. (#11066)
