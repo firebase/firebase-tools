@@ -28,21 +28,48 @@ export const GENKIT_MONITORING_ROLES = [
   "roles/logging.logWriter",
 ];
 
+async function runtimeServiceAccount(
+  endpoint: backend.Endpoint,
+  have: backend.Backend,
+): Promise<string | undefined> {
+  let sa = endpoint.serviceAccount;
+  // An undefined serviceAccount is left out of the update mask, so an existing function
+  // keeps its current one. null resets it to the default.
+  if (sa === undefined) {
+    sa = have.endpoints[endpoint.region]?.[endpoint.id]?.serviceAccount;
+  }
+  if (sa) {
+    return proto.formatServiceAccount(sa, endpoint.project, true);
+  }
+  try {
+    return await ensure.defaultServiceAccount(endpoint);
+  } catch (err: unknown) {
+    logger.debug(
+      `[functions] could not resolve the default service account for ${getFunctionLabel(endpoint)}, skipping its actAs check:`,
+      err,
+    );
+    return undefined;
+  }
+}
+
 /**
  * Checks that the authenticated account has `iam.serviceAccounts.actAs` on every
  * service account the given endpoints will run as (required for functions deployments).
  * @param projectId The project ID being deployed to.
  * @param want The endpoints being created or updated.
+ * @param have The endpoints that currently exist.
  */
 export async function checkServiceAccountIam(
   projectId: string,
   want: backend.Backend,
+  have: backend.Backend,
 ): Promise<void> {
   const endpointsBySa = new Map<string, Set<string>>();
   for (const endpoint of backend.allEndpoints(want)) {
-    const sa = endpoint.serviceAccount
-      ? proto.formatServiceAccount(endpoint.serviceAccount, endpoint.project, true)
-      : await ensure.defaultServiceAccount(endpoint);
+    const sa = await runtimeServiceAccount(endpoint, have);
+    if (!sa) {
+      continue;
+    }
     const ids = endpointsBySa.get(sa) ?? new Set<string>();
     ids.add(getFunctionLabel(endpoint));
     endpointsBySa.set(sa, ids);
@@ -63,7 +90,6 @@ export async function checkServiceAccountIam(
           `[functions] service account IAM check for ${sa} errored, deploy may fail:`,
           err,
         );
-        // we want to fail this check open and not rethrow since it's informational only
         return { sa, ids, denied: false };
       }
     }),

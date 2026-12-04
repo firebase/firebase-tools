@@ -530,6 +530,7 @@ export async function prepare(
     backend.matchingBackend(wantBackend, (endpoint) =>
       endpointMatchesAnyFilter(endpoint, context.filters),
     ),
+    haveBackend,
   );
 
   // ===Phase 5. Enable APIs required by the deploying backends.

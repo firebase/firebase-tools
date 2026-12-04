@@ -96,7 +96,7 @@ describe("checkIam", () => {
     function endpoint(
       id: string,
       platform: backend.Endpoint["platform"],
-      serviceAccount?: string,
+      serviceAccount?: string | null,
     ): backend.Endpoint {
       return {
         id,
@@ -106,7 +106,7 @@ describe("checkIam", () => {
         region: "us-central1",
         project: projectId,
         runtime: "nodejs22",
-        ...(serviceAccount ? { serviceAccount } : {}),
+        ...(serviceAccount !== undefined ? { serviceAccount } : {}),
       };
     }
 
@@ -128,7 +128,11 @@ describe("checkIam", () => {
     it("checks the compute default SA and not the App Engine SA for gcfv2 functions", async () => {
       allow(COMPUTE_SA);
 
-      await checkIam.checkServiceAccountIam(projectId, backend.of(endpoint("fn", "gcfv2")));
+      await checkIam.checkServiceAccountIam(
+        projectId,
+        backend.of(endpoint("fn", "gcfv2")),
+        backend.empty(),
+      );
 
       expect(testIamStub).to.have.been.calledOnceWithExactly(
         "https://iam.googleapis.com",
@@ -141,7 +145,11 @@ describe("checkIam", () => {
     it("checks the App Engine SA for gcfv1 functions", async () => {
       allow(APPSPOT_SA);
 
-      await checkIam.checkServiceAccountIam(projectId, backend.of(endpoint("fn", "gcfv1")));
+      await checkIam.checkServiceAccountIam(
+        projectId,
+        backend.of(endpoint("fn", "gcfv1")),
+        backend.empty(),
+      );
 
       expect(checkedResources()).to.deep.equal([`projects/-/serviceAccounts/${APPSPOT_SA}`]);
     });
@@ -152,6 +160,7 @@ describe("checkIam", () => {
       await checkIam.checkServiceAccountIam(
         projectId,
         backend.of(endpoint("fn", "gcfv2", CUSTOM_SA)),
+        backend.empty(),
       );
 
       expect(checkedResources()).to.deep.equal([`projects/-/serviceAccounts/${CUSTOM_SA}`]);
@@ -163,6 +172,7 @@ describe("checkIam", () => {
       await checkIam.checkServiceAccountIam(
         projectId,
         backend.of(endpoint("fn", "gcfv2", "custom@")),
+        backend.empty(),
       );
 
       expect(checkedResources()).to.deep.equal([`projects/-/serviceAccounts/${CUSTOM_SA}`]);
@@ -179,6 +189,7 @@ describe("checkIam", () => {
           endpoint("c", "gcfv2", CUSTOM_SA),
           endpoint("d", "gcfv2", CUSTOM_SA),
         ),
+        backend.empty(),
       );
 
       expect(checkedResources()).to.have.members([
@@ -199,6 +210,7 @@ describe("checkIam", () => {
             endpoint("b", "gcfv2"),
             endpoint("c", "gcfv2", CUSTOM_SA),
           ),
+          backend.empty(),
         )
         .then(
           () => undefined,
@@ -225,6 +237,7 @@ describe("checkIam", () => {
             ...endpoint("api", "gcfv2"),
             region: "europe-west1",
           }),
+          backend.empty(),
         )
         .then(
           () => undefined,
@@ -237,13 +250,79 @@ describe("checkIam", () => {
     it("does not throw when the permission check itself errors", async () => {
       testIamStub.rejects(new Error("404 Unknown service account"));
 
-      await checkIam.checkServiceAccountIam(projectId, backend.of(endpoint("fn", "gcfv2")));
+      await checkIam.checkServiceAccountIam(
+        projectId,
+        backend.of(endpoint("fn", "gcfv2")),
+        backend.empty(),
+      );
 
       expect(testIamStub).to.have.been.calledOnce;
     });
 
+    it("checks an existing function's current service account when the source leaves it unset", async () => {
+      allow(CUSTOM_SA);
+
+      await checkIam.checkServiceAccountIam(
+        projectId,
+        backend.of(endpoint("fn", "gcfv2")),
+        backend.of(endpoint("fn", "gcfv2", CUSTOM_SA)),
+      );
+
+      expect(checkedResources()).to.deep.equal([`projects/-/serviceAccounts/${CUSTOM_SA}`]);
+    });
+
+    it("checks the default service account when the source resets an existing function's", async () => {
+      allow(COMPUTE_SA);
+
+      await checkIam.checkServiceAccountIam(
+        projectId,
+        backend.of(endpoint("fn", "gcfv2", null)),
+        backend.of(endpoint("fn", "gcfv2", CUSTOM_SA)),
+      );
+
+      expect(checkedResources()).to.deep.equal([`projects/-/serviceAccounts/${COMPUTE_SA}`]);
+    });
+
+    it("checks the source's service account over an existing function's", async () => {
+      const otherSa = `other@${projectId}.iam.gserviceaccount.com`;
+      allow(otherSa);
+
+      await checkIam.checkServiceAccountIam(
+        projectId,
+        backend.of(endpoint("fn", "gcfv2", otherSa)),
+        backend.of(endpoint("fn", "gcfv2", CUSTOM_SA)),
+      );
+
+      expect(checkedResources()).to.deep.equal([`projects/-/serviceAccounts/${otherSa}`]);
+    });
+
+    it("checks the default service account for an existing function in another region", async () => {
+      allow(COMPUTE_SA);
+
+      await checkIam.checkServiceAccountIam(
+        projectId,
+        backend.of(endpoint("fn", "gcfv2")),
+        backend.of({ ...endpoint("fn", "gcfv2", CUSTOM_SA), region: "europe-west1" }),
+      );
+
+      expect(checkedResources()).to.deep.equal([`projects/-/serviceAccounts/${COMPUTE_SA}`]);
+    });
+
+    it("skips functions whose default service account cannot be resolved", async () => {
+      (ensure.defaultServiceAccount as sinon.SinonStub).rejects(new Error("403 getProject"));
+      allow(CUSTOM_SA);
+
+      await checkIam.checkServiceAccountIam(
+        projectId,
+        backend.of(endpoint("a", "gcfv2"), endpoint("b", "gcfv2", CUSTOM_SA)),
+        backend.empty(),
+      );
+
+      expect(checkedResources()).to.deep.equal([`projects/-/serviceAccounts/${CUSTOM_SA}`]);
+    });
+
     it("checks nothing when no functions are being deployed", async () => {
-      await checkIam.checkServiceAccountIam(projectId, backend.empty());
+      await checkIam.checkServiceAccountIam(projectId, backend.empty(), backend.empty());
 
       expect(testIamStub).to.not.have.been.called;
     });
