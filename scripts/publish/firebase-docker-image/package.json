@@ -3,7 +3,7 @@
     "firebase-tools": "latest"
   },
   "overrides": {
-    "tar": "^7.5.8",
+    "tar": "^8.1.2",
     "diff": "^4.0.4",
     "hono": "^4.11.7",
     "minimatch": "^10.2.3",
