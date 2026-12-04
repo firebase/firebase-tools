@@ -11,6 +11,7 @@ import {
 import {
   batchGetEvents,
   DEFAULT_MAX_FRAMES,
+  MAX_BATCH_GET_EVENTS,
   normalizeEventResourceName,
   toText,
 } from "../crashlytics/events";
@@ -25,7 +26,7 @@ export interface EventsGetOptions extends CrashlyticsCommandOptions {
 }
 
 export const command = new Command("crashlytics:events:get <eventIds...>")
-  .description("get one or more Crashlytics events by event ID or resource name")
+  .description(`get up to ${MAX_BATCH_GET_EVENTS} Crashlytics events by event ID or resource name`)
   .option("--app <appId>", APP_OPTION_DESCRIPTION)
   .option(
     "--max-frames <number>",
@@ -34,7 +35,27 @@ export const command = new Command("crashlytics:events:get <eventIds...>")
   .option("--full", "include all threads, stack frames, logs, and breadcrumbs without truncation")
   .option("-o, --output <path>", OUTPUT_OPTION_DESCRIPTION)
   .withForce("overwrite output file without prompting")
-  .help(crashlyticsHelp())
+  .help(
+    crashlyticsHelp(`Gets up to ${MAX_BATCH_GET_EVENTS} Crashlytics events per call by event ID or full resource name.
+
+Accepted <eventIds...> formats:
+  Android/Apple apps:  <sessionId>_<eventId>
+                       e.g. 317BC02AF0104B3EB8C748344D55B5BD_2288567459715834720
+                       This is the last segment of the event's "name". The numeric "eventId"
+                       field on its own is not accepted.
+  Web apps:            the web event ID (the last segment of the event's "name",
+                       without any ?sessionEventKey=... suffix)
+  All apps:            a full resource name: projects/<project>/apps/<appId>/events/<id>
+                       (such as an event's "name" or an issue's "sampleEvent")
+
+Find event IDs with 'firebase crashlytics:events:list --app <appId> --issue-id <issueId>',
+or use the sample event printed by 'crashlytics:issues:get' and 'crashlytics:reports:get topIssues'.
+
+Examples:
+  firebase crashlytics:events:get --app <appId> <sessionId>_<eventId>
+  firebase crashlytics:events:get --app <appId> <eventId1> <eventId2> <eventId3>
+  firebase crashlytics:events:get --app <appId> projects/<project>/apps/<appId>/events/<id>`),
+  )
   .before(requireAuth)
   .action(
     async (eventIds: string[], options: EventsGetOptions): Promise<BatchGetEventsResponse> => {
@@ -45,10 +66,12 @@ export const command = new Command("crashlytics:events:get <eventIds...>")
       if (rawIds.length === 0) {
         throw new FirebaseError("Must specify at least one '<eventId>'.", { exit: 1 });
       }
-      if (rawIds.length > 100) {
-        throw new FirebaseError("Cannot request more than 100 events in a single call.", {
-          exit: 1,
-        });
+      if (rawIds.length > MAX_BATCH_GET_EVENTS) {
+        throw new FirebaseError(
+          `A maximum of ${MAX_BATCH_GET_EVENTS} events can be retrieved in a batch (got ${rawIds.length}). ` +
+            `Split the event IDs across multiple 'crashlytics:events:get' calls.`,
+          { exit: 1 },
+        );
       }
 
       const maxFrames = parsePositiveIntOption(options.maxFrames, "--max-frames", {

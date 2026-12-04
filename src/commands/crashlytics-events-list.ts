@@ -51,6 +51,9 @@ export const command = withEventFilterOptions(new Command("crashlytics:events:li
     crashlyticsHelp(`Lists the most recent Crashlytics events matching the specified filters.
 Requires --issue-id. For Android/Apple apps, add --variant-id to narrow results to one issue variant.
 
+To fetch a listed event with 'crashlytics:events:get', pass the last segment of its "name"
+(<sessionId>_<eventId> for Android/Apple apps) or the full "name", not the numeric "eventId" field.
+
 Custom Key Filtering (--filter):
   Filter events by Crashlytics custom keys using AIP-160 syntax:
   - Exact match:    --filter 'custom_keys.env = "prod"'

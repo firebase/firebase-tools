@@ -86,8 +86,35 @@ describe("crashlytics:events:get", () => {
     const ids = Array.from({ length: 101 }, (_, i) => `evt_${i}`);
     await expect(command.runner()(ids, { app: appId })).to.be.rejectedWith(
       FirebaseError,
-      "Cannot request more than 100 events in a single call.",
+      "A maximum of 100 events can be retrieved in a batch (got 101). Split the event IDs across multiple 'crashlytics:events:get' calls.",
     );
+    expect(batchGetEventsStub.called).to.be.false;
+  });
+
+  it("should accept exactly 100 event IDs", async () => {
+    const ids = Array.from({ length: 100 }, (_, i) => `evt_${i}`);
+    await command.runner()(ids, { app: appId });
+    expect(batchGetEventsStub.calledOnce).to.be.true;
+    expect(batchGetEventsStub.firstCall.args[1]).to.have.length(100);
+  });
+
+  it("should reject a bare numeric mobile eventId before calling the API", async () => {
+    await expect(command.runner()(["2288567459715834720"], { app: appId })).to.be.rejectedWith(
+      FirebaseError,
+      "Android and Apple events are requested by '<sessionId>_<eventId>'",
+    );
+    expect(batchGetEventsStub.called).to.be.false;
+  });
+
+  it("should document the 100-ID limit and accepted ID formats in --help", () => {
+    const helpText = (command as unknown as { helpText: string }).helpText;
+    expect(helpText).to.include("Gets up to 100 Crashlytics events per call");
+    expect(helpText).to.include("Android/Apple apps:  <sessionId>_<eventId>");
+    expect(helpText).to.include('The numeric "eventId"');
+    expect(helpText).to.include("Web apps:            the web event ID");
+    expect(helpText).to.include("projects/<project>/apps/<appId>/events/<id>");
+    expect(helpText).to.include("crashlytics:events:list --app <appId> --issue-id <issueId>");
+    expect(helpText).to.include("--json");
   });
 
   it("should write raw JSON and skip terminal output when --output is set", async () => {
