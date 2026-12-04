@@ -49,14 +49,6 @@ describe("config.parseUnsetArgs", () => {
 });
 
 describe("config.getFirebaseConfig", () => {
-  before(() => {
-    nock.disableNetConnect();
-  });
-
-  after(() => {
-    nock.enableNetConnect();
-  });
-
   afterEach(() => {
     // Read isDone before cleaning, but clean before asserting, so a test that
     // fails before its interceptor is used doesn't leak it into the next test.
