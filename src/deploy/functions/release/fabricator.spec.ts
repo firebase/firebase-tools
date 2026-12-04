@@ -15,6 +15,8 @@ import * as runNS from "../../../gcp/run";
 import * as runV2NS from "../../../gcp/runv2";
 import * as cloudtasksNS from "../../../gcp/cloudtasks";
 import * as backend from "../backend";
+import * as utils from "../../../utils";
+import { FIREBASE_FRAMEWORKS_CODEBASE_PREFIX } from "../../../frameworks/constants";
 import * as scraper from "./sourceTokenScraper";
 import * as planner from "./planner";
 import * as v2events from "../../../functions/events/v2";
@@ -115,12 +117,17 @@ describe("Fabricator", () => {
     object: "object",
     generation: 42,
   };
+  const frameworksCodebase = `${FIREBASE_FRAMEWORKS_CODEBASE_PREFIX}site`;
   const ctorArgs: fabricator.FabricatorArgs = {
     executor: new executor.InlineExecutor(),
     functionExecutor: new executor.InlineExecutor(),
     runFunctionExecutor: new executor.InlineExecutor(),
     sources: {
       default: {
+        sourceUrl: "https://example.com",
+        storage: storage,
+      },
+      [frameworksCodebase]: {
         sourceUrl: "https://example.com",
         storage: storage,
       },
@@ -1073,6 +1080,129 @@ describe("Fabricator", () => {
       expect(run.setInvokerUpdate).to.not.have.been.called;
     });
 
+    it("warns when a frameworks SSR function is not publicly invokable", async () => {
+      gcfv2.updateFunction.resolves({ name: "op", done: false });
+      poller.pollOperation.resolves({ serviceConfig: { service: "service" } });
+      run.getIamPolicy.resolves({
+        bindings: [
+          {
+            role: "roles/run.invoker",
+            members: ["serviceAccount:sa@project.iam.gserviceaccount.com"],
+          },
+        ],
+        etag: "1234",
+        version: 3,
+      });
+      const warn = sinon.stub(utils, "logLabeledWarning");
+      const ep = endpoint(
+        { httpsTrigger: {} },
+        { platform: "gcfv2", codebase: frameworksCodebase, project: "project" },
+      );
+
+      await fab.updateV2Function(ep, new scraper.SourceTokenScraper());
+      expect(run.getIamPolicy).to.have.been.calledWith("service");
+      expect(warn).to.have.been.calledOnce;
+      expect(warn.firstCall.args[1]).to.contain("not publicly invokable");
+      expect(warn.firstCall.args[1]).to.contain(
+        "gcloud run services add-iam-policy-binding service --region=us-central1 " +
+          "--member=allUsers --role=roles/run.invoker --project=project",
+      );
+      expect(run.setIamPolicy).to.not.have.been.called;
+      expect(run.setInvokerUpdate).to.not.have.been.called;
+    });
+
+    it("warns when a frameworks SSR function has an empty IAM policy", async () => {
+      gcfv2.updateFunction.resolves({ name: "op", done: false });
+      poller.pollOperation.resolves({ serviceConfig: { service: "service" } });
+      run.getIamPolicy.resolves({ etag: "ACAB" });
+      const warn = sinon.stub(utils, "logLabeledWarning");
+      const ep = endpoint(
+        { httpsTrigger: {} },
+        { platform: "gcfv2", codebase: frameworksCodebase },
+      );
+
+      await fab.updateV2Function(ep, new scraper.SourceTokenScraper());
+      expect(warn).to.have.been.calledOnce;
+      expect(warn.firstCall.args[1]).to.contain("not publicly invokable");
+    });
+
+    it("warns when a frameworks SSR function only grants allUsers under a condition", async () => {
+      gcfv2.updateFunction.resolves({ name: "op", done: false });
+      poller.pollOperation.resolves({ serviceConfig: { service: "service" } });
+      run.getIamPolicy.resolves({
+        bindings: [
+          {
+            role: "roles/run.invoker",
+            members: ["allUsers"],
+            condition: {
+              title: "expired",
+              expression: 'request.time < timestamp("2026-01-01T00:00:00Z")',
+            },
+          },
+        ],
+        etag: "1234",
+        version: 3,
+      });
+      const warn = sinon.stub(utils, "logLabeledWarning");
+      const ep = endpoint(
+        { httpsTrigger: {} },
+        { platform: "gcfv2", codebase: frameworksCodebase },
+      );
+
+      await fab.updateV2Function(ep, new scraper.SourceTokenScraper());
+      expect(warn).to.have.been.calledOnce;
+      expect(warn.firstCall.args[1]).to.contain("not publicly invokable");
+    });
+
+    it("does not warn when a frameworks SSR function is publicly invokable", async () => {
+      gcfv2.updateFunction.resolves({ name: "op", done: false });
+      poller.pollOperation.resolves({ serviceConfig: { service: "service" } });
+      run.getIamPolicy.resolves({
+        bindings: [
+          {
+            role: "roles/run.invoker",
+            members: ["serviceAccount:sa@project.iam.gserviceaccount.com", "allUsers"],
+          },
+        ],
+        etag: "1234",
+        version: 3,
+      });
+      const warn = sinon.stub(utils, "logLabeledWarning");
+      const ep = endpoint(
+        { httpsTrigger: {} },
+        { platform: "gcfv2", codebase: frameworksCodebase },
+      );
+
+      await fab.updateV2Function(ep, new scraper.SourceTokenScraper());
+      expect(run.getIamPolicy).to.have.been.calledWith("service");
+      expect(warn).to.not.have.been.called;
+      expect(run.setIamPolicy).to.not.have.been.called;
+    });
+
+    it("does not warn or fail the deploy when a frameworks SSR function's IAM policy can't be read", async () => {
+      gcfv2.updateFunction.resolves({ name: "op", done: false });
+      poller.pollOperation.resolves({ serviceConfig: { service: "service" } });
+      run.getIamPolicy.rejects(new Error("permission denied"));
+      const warn = sinon.stub(utils, "logLabeledWarning");
+      const ep = endpoint(
+        { httpsTrigger: {} },
+        { platform: "gcfv2", codebase: frameworksCodebase },
+      );
+
+      await expect(fab.updateV2Function(ep, new scraper.SourceTokenScraper())).to.not.be.rejected;
+      expect(run.getIamPolicy).to.have.been.calledWith("service");
+      expect(warn).to.not.have.been.called;
+    });
+
+    it("does not check the invoker of non-frameworks functions", async () => {
+      gcfv2.updateFunction.resolves({ name: "op", done: false });
+      poller.pollOperation.resolves({ serviceConfig: { service: "service" } });
+      const ep = endpoint({ httpsTrigger: {} }, { platform: "gcfv2" });
+
+      await fab.updateV2Function(ep, new scraper.SourceTokenScraper());
+      expect(run.getIamPolicy).to.not.have.been.called;
+    });
+
     it("sets the create-time public invoker when finishing a failed create", async () => {
       gcfv2.updateFunction.resolves({ name: "op", done: false });
       poller.pollOperation.resolves({ serviceConfig: { service: "service" } });
@@ -1954,6 +2084,38 @@ describe("Fabricator", () => {
     expect(results[0].error).to.be.undefined;
     expect(results[1].error).to.be.undefined;
     expect(results[2].error).to.be.undefined;
+  });
+
+  it("warns when a skipped frameworks SSR function is not publicly invokable", async () => {
+    const ssrEP = endpoint(
+      { httpsTrigger: {} },
+      {
+        platform: "gcfv2",
+        codebase: frameworksCodebase,
+        project: "project",
+        runServiceId: "ssrsite",
+      },
+    );
+    const otherEP = endpoint({ httpsTrigger: {} }, { platform: "gcfv2", id: "other" });
+    run.getIamPolicy.resolves({ etag: "ACAB" });
+    const warn = sinon.stub(utils, "logLabeledWarning");
+
+    await fab.applyUpserts(
+      {
+        endpointsToCreate: [],
+        endpointsToUpdate: [],
+        endpointsToDelete: [],
+        endpointsToSkip: [ssrEP, otherEP],
+      },
+      new scraper.SourceTokenScraper(),
+      new scraper.SourceTokenScraper(),
+    );
+
+    expect(run.getIamPolicy).to.have.been.calledOnceWith(
+      "projects/project/locations/us-central1/services/ssrsite",
+    );
+    expect(warn).to.have.been.calledOnce;
+    expect(warn.firstCall.args[1]).to.contain("add-iam-policy-binding ssrsite");
   });
 
   describe("applyPlan", () => {
