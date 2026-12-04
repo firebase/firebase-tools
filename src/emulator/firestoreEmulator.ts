@@ -25,6 +25,26 @@ export interface FirestoreEmulatorArgs {
   single_project_mode_error?: boolean;
 }
 
+/**
+ * Imports named databases from an export. The (default) database is imported by the emulator
+ * itself at startup (seed_from_export), but named databases can only be imported once it runs.
+ */
+export async function importNamedDatabases(
+  projectId: string,
+  importDir: string,
+  databases: Array<{ database: string; metadata_file: string }>,
+): Promise<void> {
+  for (const db of databases) {
+    await EmulatorRegistry.client(Emulators.FIRESTORE).post(
+      `/emulator/v1/projects/${projectId}:import`,
+      {
+        database: `projects/${projectId}/databases/${db.database}`,
+        export_directory: path.resolve(importDir, db.metadata_file),
+      },
+    );
+  }
+}
+
 export interface FirestoreEmulatorInfo extends EmulatorInfo {
   // Used for the Emulator UI to connect to the WebSocket server.
   // The casing of the fields below is sensitive and important.

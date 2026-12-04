@@ -21,6 +21,15 @@ export interface FirestoreExportMetadata {
   version: string;
   path: string;
   metadata_file: string;
+  // Named (non-default) databases, each exported to its own folder. Absent in
+  // exports that only contain the (default) database.
+  databases?: FirestoreDatabaseExportMetadata[];
+}
+
+export interface FirestoreDatabaseExportMetadata {
+  database: string;
+  path: string;
+  metadata_file: string;
 }
 
 export interface DatabaseExportMetadata {
@@ -56,6 +65,37 @@ export interface ExportOptions {
   path: string;
   initiatedBy: string;
   targets?: string[];
+  // Ids of the Firestore databases to export. The (default) database is always exported.
+  firestoreDatabases?: string[];
+}
+
+const DEFAULT_DATABASE = "(default)";
+const DEFAULT_FIRESTORE_EXPORT_PATH = "firestore_export";
+
+/**
+ * Computes the export folder of every Firestore database to export. The (default) database
+ * keeps the historical "firestore_export" folder. Named databases get their own folder, because
+ * exports with the same name overwrite each other. Folder names are filesystem-safe and unique.
+ */
+export function getFirestoreExportPaths(
+  databaseIds: string[] = [],
+): Array<{ database: string; path: string }> {
+  const results = [{ database: DEFAULT_DATABASE, path: DEFAULT_FIRESTORE_EXPORT_PATH }];
+  const used = new Set(results.map((r) => r.path.toLowerCase()));
+  for (const database of new Set(databaseIds)) {
+    if (database === DEFAULT_DATABASE) {
+      continue;
+    }
+    const base = `${DEFAULT_FIRESTORE_EXPORT_PATH}_${database.replace(/[^a-zA-Z0-9_-]/g, "_")}`;
+    // Compare case-insensitively since some filesystems are.
+    let candidate = base;
+    for (let i = 2; used.has(candidate.toLowerCase()); i++) {
+      candidate = `${base}_${i}`;
+    }
+    used.add(candidate.toLowerCase());
+    results.push({ database, path: candidate });
+  }
+  return results;
 }
 
 export class HubExport {
@@ -110,9 +150,17 @@ export class HubExport {
     if (shouldExport(Emulators.FIRESTORE) && toExport.includes(Emulators.FIRESTORE)) {
       metadata.firestore = {
         version: getDownloadDetails(Emulators.FIRESTORE).version,
-        path: "firestore_export",
-        metadata_file: "firestore_export/firestore_export.overall_export_metadata",
+        path: DEFAULT_FIRESTORE_EXPORT_PATH,
+        metadata_file: `${DEFAULT_FIRESTORE_EXPORT_PATH}/${DEFAULT_FIRESTORE_EXPORT_PATH}.overall_export_metadata`,
       };
+      const named = getFirestoreExportPaths(this.options.firestoreDatabases).slice(1);
+      if (named.length) {
+        metadata.firestore.databases = named.map((d) => ({
+          database: d.database,
+          path: d.path,
+          metadata_file: `${d.path}/${d.path}.overall_export_metadata`,
+        }));
+      }
       await this.exportFirestore(metadata);
     }
 
@@ -175,16 +223,20 @@ export class HubExport {
       emulator_name: Emulators.FIRESTORE,
     });
 
-    const firestoreExportBody = {
-      database: `projects/${this.projectId}/databases/(default)`,
-      export_directory: this.tmpDir,
-      export_name: metadata.firestore!.path,
-    };
-
-    await EmulatorRegistry.client(Emulators.FIRESTORE).post(
-      `/emulator/v1/projects/${this.projectId}:export`,
-      firestoreExportBody,
-    );
+    const exports = [
+      { database: DEFAULT_DATABASE, path: metadata.firestore!.path },
+      ...(metadata.firestore!.databases ?? []),
+    ];
+    for (const { database, path } of exports) {
+      await EmulatorRegistry.client(Emulators.FIRESTORE).post(
+        `/emulator/v1/projects/${this.projectId}:export`,
+        {
+          database: `projects/${this.projectId}/databases/${database}`,
+          export_directory: this.tmpDir,
+          export_name: path,
+        },
+      );
+    }
   }
 
   private async exportDatabase(metadata: ExportMetadata): Promise<void> {

@@ -58,7 +58,11 @@ import { AuthEmulator, SingleProjectMode } from "./auth";
 import { DatabaseEmulator, DatabaseEmulatorArgs } from "./databaseEmulator";
 import { EventarcEmulator } from "./eventarcEmulator";
 import { DataConnectEmulator, DataConnectEmulatorArgs } from "./dataconnectEmulator";
-import { FirestoreEmulator, FirestoreEmulatorArgs } from "./firestoreEmulator";
+import {
+  FirestoreEmulator,
+  FirestoreEmulatorArgs,
+  importNamedDatabases,
+} from "./firestoreEmulator";
 import { HostingEmulator } from "./hostingEmulator";
 import { PubsubEmulator } from "./pubsubEmulator";
 import { StorageEmulator } from "./storage";
@@ -774,6 +778,19 @@ export async function startAll(
 
     const firestoreEmulator = new FirestoreEmulator(args);
     await startEmulator(firestoreEmulator);
+    if (exportMetadata.firestore?.databases?.length) {
+      utils.assertIsString(options.import);
+      firestoreLogger.logLabeled(
+        "BULLET",
+        "firestore",
+        `Importing databases: ${exportMetadata.firestore.databases.map((d) => d.database).join(", ")}`,
+      );
+      await importNamedDatabases(
+        projectId,
+        path.resolve(options.import),
+        exportMetadata.firestore.databases,
+      );
+    }
     firestoreLogger.logLabeled(
       "SUCCESS",
       Emulators.FIRESTORE,
@@ -1181,7 +1198,11 @@ export async function exportEmulatorData(exportPath: string, options: any, initi
   utils.logBullet(`Exporting data to: ${exportAbsPath}`);
   try {
     const targets = filterEmulatorTargets(options);
-    await hubClient.postExport({ path: exportAbsPath, initiatedBy, targets });
+    // Ignore --only here: it selects emulators, not which declared databases to export.
+    const firestoreDatabases = fsConfig
+      .getFirestoreConfig(projectId, { ...options, only: undefined })
+      .map((c) => c.database);
+    await hubClient.postExport({ path: exportAbsPath, initiatedBy, targets, firestoreDatabases });
   } catch (e: unknown) {
     throw new FirebaseError("Export request failed, see emulator logs for more information.", {
       exit: 1,
