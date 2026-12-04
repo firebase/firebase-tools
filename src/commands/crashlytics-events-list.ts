@@ -1,5 +1,8 @@
 import { Command } from "../command";
 import {
+  APP_OPTION_DESCRIPTION,
+  crashlyticsHelp,
+  OUTPUT_OPTION_DESCRIPTION,
   CrashlyticsFilterCommandOptions,
   parseEventFilters,
   parsePositiveIntOption,
@@ -24,9 +27,11 @@ export interface EventsListOptions extends CrashlyticsFilterCommandOptions {
   full?: boolean;
 }
 
-export const command = withEventFilterOptions(new Command("crashlytics:events:list"))
+export const command = withEventFilterOptions(new Command("crashlytics:events:list"), {
+  requireIssueId: true,
+})
   .description("list the most recent Crashlytics events matching the given filters")
-  .option("--app <appId>", "the Firebase App ID")
+  .option("--app <appId>", APP_OPTION_DESCRIPTION)
   .option(
     "--filter <expression>",
     "AIP-160 filter expression for custom keys (e.g. 'custom_keys.env = \"prod\"')",
@@ -40,11 +45,14 @@ export const command = withEventFilterOptions(new Command("crashlytics:events:li
     `maximum stack frames per thread or exception (default: ${DEFAULT_MAX_FRAMES}, ignored when --full is set)`,
   )
   .option("--full", "include all threads, stack frames, logs, and breadcrumbs without truncation")
-  .option("-o, --output <path>", "write raw JSON output to a file")
+  .option("-o, --output <path>", OUTPUT_OPTION_DESCRIPTION)
   .withForce("overwrite output file without prompting")
   .help(
-    `Lists the most recent Crashlytics events matching the specified filters.
+    crashlyticsHelp(`Lists the most recent Crashlytics events matching the specified filters.
 Requires --issue-id. For Android/Apple apps, add --variant-id to narrow results to one issue variant.
+
+To fetch a listed event with 'crashlytics:events:get', pass the last segment of its "name"
+(<sessionId>_<eventId> for Android/Apple apps) or the full "name", not the numeric "eventId" field.
 
 Custom Key Filtering (--filter):
   Filter events by Crashlytics custom keys using AIP-160 syntax:
@@ -52,7 +60,7 @@ Custom Key Filtering (--filter):
   - Key presence:   --filter 'custom_keys.experiment_id:*'
   - Multiple keys:  --filter 'custom_keys.env = "prod" AND custom_keys.role = "admin"'
   - Multiple vals:  --filter 'custom_keys.env = "prod" OR custom_keys.env = "staging"'
-  OR is only supported between values of the same key.`,
+  OR is only supported between values of the same key.`),
   )
   .before(requireAuth)
   .action(async (options: EventsListOptions): Promise<ListEventsResponse> => {

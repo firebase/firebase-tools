@@ -8,6 +8,8 @@ import {
   listEvents,
   batchGetEvents,
   normalizeEventResourceName,
+  isValidMobileEventKey,
+  MAX_BATCH_GET_EVENTS,
   formatFrames,
   toText,
 } from "./events";
@@ -151,6 +153,91 @@ describe("events", () => {
       expect(() =>
         normalizeEventResourceName(webAppId, `projects/my-project-id/apps/${appId}/events/evt_1`),
       ).to.throw(FirebaseError, "Invalid event resource name");
+    });
+
+    describe("Android/Apple <sessionId>_<eventId> validation", () => {
+      const iosAppId = "1:1234567890:ios:abcdef1234567890";
+      const sessionEventKey = "317BC02AF0104B3EB8C748344D55B5BD_2288567459715834720";
+
+      it("should accept <sessionId>_<eventId> short IDs and full names on Android and Apple", () => {
+        for (const id of [appId, iosAppId]) {
+          expect(normalizeEventResourceName(id, sessionEventKey)).to.equal(
+            `projects/${requestProjectNumber}/apps/${id}/events/${sessionEventKey}`,
+          );
+          const fullName = `projects/-/apps/${id}/events/${sessionEventKey}`;
+          expect(normalizeEventResourceName(id, fullName)).to.equal(fullName);
+        }
+      });
+
+      it("should reject a bare numeric eventId with a <sessionId>_<eventId> hint", () => {
+        for (const id of [appId, iosAppId]) {
+          expect(() => normalizeEventResourceName(id, "2288567459715834720")).to.throw(
+            FirebaseError,
+            "Invalid event ID '2288567459715834720'. '2288567459715834720' looks like the numeric 'eventId' field alone. Android and Apple events are requested by '<sessionId>_<eventId>' (e.g. '317BC02AF0104B3EB8C748344D55B5BD_2288567459715834720'). Use the last segment of the event's 'name' from 'crashlytics:events:list', or an issue's 'sampleEvent'.",
+          );
+        }
+      });
+
+      it("should reject malformed mobile event keys in short IDs and full resource names", () => {
+        const invalid = [
+          "abc12345", // no separator
+          "_12345", // missing session ID
+          "abc_", // missing event ID
+          "abc_def", // non-numeric event ID
+          "a_b_123", // session ID can't contain '_'
+          "abc_9223372036854775808", // event ID exceeds int64
+          "abc_-1",
+        ];
+        for (const key of invalid) {
+          expect(() => normalizeEventResourceName(appId, key), key).to.throw(
+            FirebaseError,
+            /Android and Apple event IDs have the form '<sessionId>_<eventId>'/,
+          );
+        }
+        expect(() =>
+          normalizeEventResourceName(
+            iosAppId,
+            `projects/${requestProjectNumber}/apps/${iosAppId}/events/2288567459715834720`,
+          ),
+        ).to.throw(FirebaseError, "looks like the numeric 'eventId' field alone");
+      });
+
+      it("should not apply mobile validation to web or unrecognized app IDs", () => {
+        expect(normalizeEventResourceName(webAppId, "2288567459715834720")).to.equal(
+          `projects/${requestProjectNumber}/apps/${webAppId}/events/2288567459715834720`,
+        );
+        expect(normalizeEventResourceName(webAppId, "web-event-id-1")).to.equal(
+          `projects/${requestProjectNumber}/apps/${webAppId}/events/web-event-id-1`,
+        );
+        const unknownAppId = "1:1234567890:unknown:abc";
+        expect(normalizeEventResourceName(unknownAppId, "123")).to.equal(
+          `projects/${requestProjectNumber}/apps/${unknownAppId}/events/123`,
+        );
+      });
+
+      it("should validate only the event key path segment, ignoring a ?sessionEventKey suffix", () => {
+        const name = `projects/${requestProjectNumber}/apps/${appId}/events/${sessionEventKey}?sessionEventKey=s-1`;
+        expect(normalizeEventResourceName(appId, name)).to.equal(name);
+      });
+    });
+  });
+
+  describe("isValidMobileEventKey", () => {
+    it("should mirror the API's <sessionId>_<eventId> rules", () => {
+      expect(isValidMobileEventKey("abc_0")).to.be.true;
+      expect(isValidMobileEventKey("A-b-9_00012")).to.be.true;
+      expect(isValidMobileEventKey("abc_9223372036854775807")).to.be.true;
+      expect(isValidMobileEventKey("abc_9223372036854775808")).to.be.false;
+      expect(isValidMobileEventKey("abc_12a")).to.be.false;
+      expect(isValidMobileEventKey("ab.c_12")).to.be.false;
+      expect(isValidMobileEventKey("12345")).to.be.false;
+      expect(isValidMobileEventKey("")).to.be.false;
+    });
+  });
+
+  describe("MAX_BATCH_GET_EVENTS", () => {
+    it("should match the API's 100-event BatchGetEvents limit", () => {
+      expect(MAX_BATCH_GET_EVENTS).to.equal(100);
     });
   });
 
@@ -419,7 +506,7 @@ describe("events", () => {
       );
       await expect(batchGetEvents(appId, tooManyEventNames)).to.be.rejectedWith(
         FirebaseError,
-        "Too many events in batchGet request",
+        "A maximum of 100 events can be retrieved in a batch.",
       );
     });
   });

@@ -1,7 +1,8 @@
 import { dump, DumpOptions } from "js-yaml";
 import { logger } from "../logger";
 import { FirebaseError } from "../error";
-import { CRASHLYTICS_API_CLIENT, parseProjectNumber, TIMEOUT } from "./utils";
+import { AppPlatform } from "../management/apps";
+import { CRASHLYTICS_API_CLIENT, parseAppPlatform, parseProjectNumber, TIMEOUT } from "./utils";
 import {
   BatchGetEventsResponse,
   Breadcrumb,
@@ -20,6 +21,17 @@ const EVENT_DUMP_OPTIONS: DumpOptions = { lineWidth: 200 };
 export const DEFAULT_MAX_FRAMES = 20;
 const DEFAULT_MAX_LOGS = 100;
 const DEFAULT_MAX_BREADCRUMBS = 10;
+
+/** Maximum number of events per BatchGetEvents call, also enforced by the API. */
+export const MAX_BATCH_GET_EVENTS = 100;
+
+/**
+ * Android/Apple event keys are `<sessionId>_<eventId>`, where `<eventId>` is a non-negative 64-bit
+ * integer. Mirrors the API's `SESSION_EVENT_KEY_REGEX` and `BatchGetEventsRequestValidator`.
+ */
+const MOBILE_EVENT_KEY_PATTERN = /^[a-zA-Z0-9-]+_(\d+)$/;
+const MAX_INT64 = BigInt("9223372036854775807");
+const MOBILE_EVENT_ID_EXAMPLE = "317BC02AF0104B3EB8C748344D55B5BD_2288567459715834720";
 
 export interface EventFormatOptions {
   /** Maximum number of stack frames per thread/exception/error (default: 20). */
@@ -69,8 +81,37 @@ function escapeRegExp(value: string): string {
 }
 
 /**
+ * Returns true if `eventKey` is a valid Android/Apple `<sessionId>_<eventId>` event key.
+ */
+export function isValidMobileEventKey(eventKey: string): boolean {
+  const match = MOBILE_EVENT_KEY_PATTERN.exec(eventKey);
+  return !!match && BigInt(match[1]) <= MAX_INT64;
+}
+
+/**
+ * Throws an actionable error if an Android/Apple event key isn't `<sessionId>_<eventId>`, rather
+ * than letting the API reject it with an opaque `400 Request contains an invalid argument`.
+ */
+function validateMobileEventKey(input: string, resourceName: string): void {
+  const eventKey = resourceName.split("?")[0].split("/").pop() || "";
+  if (isValidMobileEventKey(eventKey)) {
+    return;
+  }
+  const hint = /^\d+$/.test(eventKey)
+    ? `'${eventKey}' looks like the numeric 'eventId' field alone. Android and Apple events are requested by '<sessionId>_<eventId>'`
+    : `Android and Apple event IDs have the form '<sessionId>_<eventId>', where <eventId> is numeric`;
+  throw new FirebaseError(
+    `Invalid event ID '${input}'. ${hint} (e.g. '${MOBILE_EVENT_ID_EXAMPLE}'). ` +
+      `Use the last segment of the event's 'name' from 'crashlytics:events:list', or an issue's 'sampleEvent'.`,
+  );
+}
+
+/**
  * Normalizes a short event ID or full event resource name into
  * `projects/{project}/apps/{app_id}/events/{event_id}`.
+ *
+ * For Android/Apple apps, the event ID must be `<sessionId>_<eventId>`; web apps use the web event
+ * ID. Full resource names (such as an issue's `sampleEvent`) are accepted on every platform.
  */
 export function normalizeEventResourceName(appId: string, eventIdOrName: string): string {
   const trimmed = eventIdOrName.trim();
@@ -80,15 +121,21 @@ export function normalizeEventResourceName(appId: string, eventIdOrName: string)
   const requestProjectNumber = parseProjectNumber(appId);
   // Web Issue.sampleEvent uses projectId and ?sessionEventKey=... rather than projectNumber.
   const fullNamePattern = new RegExp(`^projects/[^/]+/apps/${escapeRegExp(appId)}/events/[^/]+$`);
+  let resourceName: string;
   if (fullNamePattern.test(trimmed)) {
-    return trimmed;
-  }
-  if (trimmed.includes("/")) {
+    resourceName = trimmed;
+  } else if (trimmed.includes("/")) {
     throw new FirebaseError(
       `Invalid event resource name '${trimmed}'. Expected an event ID or 'projects/{project}/apps/${appId}/events/{event_id}'.`,
     );
+  } else {
+    resourceName = `projects/${requestProjectNumber}/apps/${appId}/events/${trimmed}`;
   }
-  return `projects/${requestProjectNumber}/apps/${appId}/events/${trimmed}`;
+  const platform = parseAppPlatform(appId);
+  if (platform === AppPlatform.ANDROID || platform === AppPlatform.IOS) {
+    validateMobileEventKey(trimmed, resourceName);
+  }
+  return resourceName;
 }
 
 /**
@@ -104,7 +151,11 @@ export async function batchGetEvents(
   eventNames: string[],
 ): Promise<BatchGetEventsResponse> {
   const requestProjectNumber = parseProjectNumber(appId);
-  if (eventNames.length > 100) throw new FirebaseError("Too many events in batchGet request");
+  if (eventNames.length > MAX_BATCH_GET_EVENTS) {
+    throw new FirebaseError(
+      `A maximum of ${MAX_BATCH_GET_EVENTS} events can be retrieved in a batch.`,
+    );
+  }
   logger.debug(
     `[crashlytics] batchGetEvents called with appId: ${appId}, eventNames: ${eventNames.join(", ")}`,
   );

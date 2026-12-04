@@ -2,6 +2,9 @@ import * as Table from "cli-table3";
 
 import { Command } from "../command";
 import {
+  APP_OPTION_DESCRIPTION,
+  crashlyticsHelp,
+  OUTPUT_OPTION_DESCRIPTION,
   CrashlyticsCommandOptions,
   requireAppId,
   shortEventId,
@@ -59,9 +62,15 @@ function logIssue(appId: string, issue: Issue): void {
 
 export const command = new Command("crashlytics:issues:get <issueId>")
   .description("get details for a Crashlytics issue")
-  .option("--app <appId>", "the Firebase App ID")
-  .option("-o, --output <path>", "write raw JSON output to a file")
+  .option("--app <appId>", APP_OPTION_DESCRIPTION)
+  .option("-o, --output <path>", OUTPUT_OPTION_DESCRIPTION)
   .withForce("overwrite output file without prompting")
+  .help(
+    crashlyticsHelp(
+      `Gets details for a Crashlytics issue. Run 'firebase crashlytics:reports:get --app <appId> topIssues'
+to find issue IDs.`,
+    ),
+  )
   .before(requireAuth)
   .action(async (issueId: string, options: CrashlyticsCommandOptions): Promise<Issue> => {
     const appId = requireAppId(options);
