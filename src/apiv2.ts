@@ -1,7 +1,7 @@
 import { URL, URLSearchParams } from "url";
 import { Readable } from "stream";
 import { ProxyAgent, fetch as undiciFetch, request } from "undici";
-import type { Dispatcher } from "undici";
+import type { Dispatcher, RequestInit as UndiciRequestInit } from "undici";
 import * as retry from "retry";
 import * as http from "http";
 import * as https from "https";
@@ -605,7 +605,11 @@ export class Client {
             } else if (fetchOptions.dispatcher) {
               // The dispatcher comes from our bundled undici, and Node's built-in fetch may use
               // an incompatible undici (e.g. Node 26 ships undici 8), so pair it with our own fetch.
-              res = (await undiciFetch(fetchURL, fetchOptions as any)) as unknown as Response;
+              // Its Response type only lacks `bytes()`, which no caller uses.
+              res = (await undiciFetch(
+                fetchURL,
+                fetchOptions as UndiciRequestInit,
+              )) as unknown as Response;
             } else {
               res = await fetch(fetchURL, fetchOptions);
             }

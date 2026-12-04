@@ -705,8 +705,7 @@ describe("apiv2", () => {
         proxiedRequests = 0;
         delete process.env.NO_PROXY;
         delete process.env.no_proxy;
-        // Requests that skip the proxy use global fetch, which the nock helper
-        // blocks from making real connections.
+        // Let NO_PROXY-bypassed requests reach the local target.
         nock.enableNetConnect("127.0.0.1:52673");
       });
 
