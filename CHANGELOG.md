@@ -1,1 +1,2 @@
 - Improved the error shown when a Hosting rewrite targets a function in the wrong region. It now names the function, the rewrite region, and the regions where the function was found. (#11289)
+- Fixed `functions:secrets:set` and `functions:secrets:prune` not destroying unused versions of secrets created with v13.6.1 or later. In non-interactive mode, `functions:secrets:prune` now exits with an error when there are unused versions, unless `--force` is passed. (#11066)
