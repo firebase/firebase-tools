@@ -1,3 +1,4 @@
+- Fixed the deploy error for functions with too little CPU for more than 1GiB of memory so it names the affected functions.
 - Updated `glob` to `^14.0.6` and transitive `minimatch` floors to `^11.0.8` to resolve `glob` and `minimatch` security advisories.
 - Updated `tar` override to `^8.1.2` in the `firebase-cli` Docker image to resolve `tar` security advisories.
 - Fixed CVE-2026-137199 by updating `cross-spawn` to `^7.1.2`.
