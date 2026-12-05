@@ -605,7 +605,8 @@ export class Client {
             } else if (fetchOptions.dispatcher) {
               // The dispatcher comes from our bundled undici, and Node's built-in fetch may use
               // an incompatible undici (e.g. Node 26 ships undici 8), so pair it with our own fetch.
-              // Its Response type only lacks `bytes()`, which no caller uses.
+              // Its Response type lacks `bytes()` and its Headers iterators lack the ES2025 helpers
+              // (`map`, `filter`, ...), none of which callers use, so tsc needs the `unknown` hop.
               res = (await undiciFetch(
                 fetchURL,
                 fetchOptions as UndiciRequestInit,
