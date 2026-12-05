@@ -52,7 +52,7 @@ export class PostgresServer {
     const server = net.createServer((socket) => {
       const handleConnection = async (): Promise<void> => {
         const connection = await fromNodeSocket(socket, {
-          serverVersion: "17.4 (PGlite 0.3.3)",
+          serverVersion: "17.5 (PGlite 0.3.16)",
           auth: { method: "trust" },
 
           async *onMessage(data: Uint8Array, { isAuthenticated }: { isAuthenticated: boolean }) {
