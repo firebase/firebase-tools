@@ -677,8 +677,8 @@ node "${FindTool("npm/bin/npm-cli")[0]}" ${npmArgs.join(" ")}  %*`,
   };
 
   /*
-    We handle creating the runtimeBins files by looping through and writing files. There's nothing
-    special or interesting here.
+    Publish each complete, executable shim by renaming it from a private staging directory on
+    the same filesystem. Other Firepit processes must not see missing or partially written shims.
    */
 
   try {
@@ -688,16 +688,17 @@ node "${FindTool("npm/bin/npm-cli")[0]}" ${npmArgs.join(" ")}  %*`,
   }
 
   if (!flags["disable-write"]) {
-    Object.keys(runtimeBins).forEach(filename => {
-      const runtimeBinPath = path.join(runtimeBinsPath, filename);
-      try {
-        shell.rm("-rf", runtimeBinPath);
-      } catch (err) {
-        debug(err);
+    const stagingPath = fs.mkdtempSync(path.join(runtimeBinsPath, ".firepit-"));
+    try {
+      for (const filename of Object.keys(runtimeBins)) {
+        const stagedBinPath = path.join(stagingPath, filename);
+        fs.writeFileSync(stagedBinPath, runtimeBins[filename]);
+        fs.chmodSync(stagedBinPath, fs.statSync(stagedBinPath).mode | 0o111);
+        fs.renameSync(stagedBinPath, path.join(runtimeBinsPath, filename));
       }
-      fs.writeFileSync(runtimeBinPath, runtimeBins[filename]);
-      shell.chmod("+x", runtimeBinPath);
-    });
+    } finally {
+      fs.rmSync(stagingPath, { recursive: true, force: true });
+    }
   }
   debug("Runtime binaries created.");
 }
