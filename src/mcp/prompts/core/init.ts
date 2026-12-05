@@ -1,5 +1,6 @@
 import { getPlatformsFromFolder } from "../../../appUtils";
 import { prompt } from "../../prompt";
+import { isTooBroadToScan } from "../../util/scanScope";
 
 export const init = prompt(
   "core",
@@ -13,7 +14,9 @@ export const init = prompt(
   async (_, mcp) => {
     const { config, projectId, accountEmail, firebaseCliCommand } = mcp;
 
-    const platforms = await getPlatformsFromFolder(config.projectDir);
+    const platforms = isTooBroadToScan(config.projectDir)
+      ? []
+      : await getPlatformsFromFolder(config.projectDir);
 
     return [
       {

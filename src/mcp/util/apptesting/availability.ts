@@ -4,6 +4,7 @@ import { check } from "../../../ensureApiEnabled";
 import { timeoutFallback } from "../../../timeout";
 import { McpContext } from "../../types";
 import { getProjectDir } from "../../util";
+import { isTooBroadToScan } from "../scanScope";
 
 /**
  * Returns whether or not App Testing should be enabled
@@ -11,6 +12,10 @@ import { getProjectDir } from "../../util";
 export async function isAppTestingAvailable(ctx: McpContext): Promise<boolean> {
   const host = ctx.host;
   const projectDir = getProjectDir(ctx);
+  if (isTooBroadToScan(projectDir)) {
+    host.logger.debug(`Skipping App Testing detection in ${projectDir}.`);
+    return false;
+  }
   const platforms = await getPlatformsFromFolder(projectDir);
 
   const supportedPlatforms = [Platform.FLUTTER, Platform.ANDROID, Platform.IOS, Platform.UNITY];
