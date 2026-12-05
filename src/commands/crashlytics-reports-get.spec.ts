@@ -116,8 +116,74 @@ describe("crashlytics:reports:get", () => {
         appId,
         sinon.match({ issueErrorTypes: ["FATAL"], versionDisplayNames: ["1.2.0 (12)"] }),
         5,
+        undefined,
+        undefined,
       ),
     ).to.be.true;
+  });
+
+  describe("--filter", () => {
+    it("should pass the trimmed --filter as the filter expression for web reports", async () => {
+      await command.runner()("topVersions", {
+        app: webAppId,
+        filter: '  custom_keys.env = "prod" AND custom_keys.tier:*  ',
+      });
+
+      expect(
+        getReportStub.calledOnceWithExactly(
+          "topVersions",
+          webAppId,
+          sinon.match.object,
+          10,
+          undefined,
+          'custom_keys.env = "prod" AND custom_keys.tier:*',
+        ),
+      ).to.be.true;
+    });
+
+    it("should reject --filter for Android and Apple apps", async () => {
+      for (const app of [appId, iosAppId]) {
+        await expect(
+          command.runner()("topVersions", { app, filter: 'custom_keys.env = "prod"' }),
+        ).to.be.rejectedWith(
+          FirebaseError,
+          `--filter (custom key filter expression) is only supported for web apps, but ${app} is an ` +
+            `Android or Apple app. Use flags such as --issue-id, --versions, --os-names, or ` +
+            `--device-names to filter mobile reports.`,
+        );
+      }
+      expect(getReportStub.called).to.be.false;
+    });
+
+    it("should reject --filter for the topIssues report", async () => {
+      await expect(
+        command.runner()("topIssues", { app: webAppId, filter: 'custom_keys.env = "prod"' }),
+      ).to.be.rejectedWith(FirebaseError, "--filter is not supported for the topIssues report.");
+      expect(getReportStub.called).to.be.false;
+    });
+
+    it("should append a --help hint when the API rejects --filter with HTTP 400", async () => {
+      getReportStub.rejects(
+        new FirebaseError("Request contains an invalid argument.", { status: 400 }),
+      );
+
+      await expect(
+        command.runner()("topVersions", {
+          app: webAppId,
+          filter: 'custom_keys.severity = "ERROR"',
+        }),
+      ).to.be.rejectedWith(
+        FirebaseError,
+        "Request contains an invalid argument.\nSee 'firebase crashlytics:reports:get --help' for --filter syntax and examples.",
+      );
+    });
+
+    it("should not add the --filter hint to HTTP 400 errors without --filter", async () => {
+      const error = new FirebaseError("Request contains an invalid argument.", { status: 400 });
+      getReportStub.rejects(error);
+
+      await expect(command.runner()("topVersions", { app: webAppId })).to.be.rejectedWith(error);
+    });
   });
 
   it("should default --limit to 10", async () => {
@@ -158,15 +224,47 @@ describe("crashlytics:reports:get", () => {
     expect(loggedOutput()).to.not.include("sessionEventKey");
   });
 
-  it("should add a reports:list hint when the report name is invalid", async () => {
-    getReportStub.rejects(
-      new FirebaseError("Invalid Crashlytics report: topissue. Valid reports are:\n  * topIssues"),
-    );
+  const iosReports = [
+    { name: "topIssues", usage: "Metrics grouped by issue." },
+    { name: "topAppleDevices", usage: "Metrics grouped by Apple device." },
+    { name: "appSummary", usage: "High-level health summary." },
+  ];
 
-    await expect(command.runner()("topissue", { app: appId })).to.be.rejectedWith(
-      FirebaseError,
-      `Run 'firebase crashlytics:reports:list --app ${appId}' for report descriptions.`,
+  async function runnerError(reportName: string, options: object): Promise<FirebaseError> {
+    const err = await command
+      .runner()(reportName, options)
+      .then(
+        () => undefined,
+        (e: unknown) => e,
+      );
+    expect(err).to.be.instanceOf(FirebaseError);
+    return err as FirebaseError;
+  }
+
+  it("should print a concise invalid report error without report descriptions", async () => {
+    getReportStub.rejects(new reports.InvalidReportError("topissue", iosAppId, iosReports));
+
+    const err = await runnerError("topissue", { app: iosAppId });
+
+    expect(err.message).to.equal(
+      [
+        `Invalid Crashlytics report 'topissue' for app ${iosAppId}.`,
+        "Did you mean 'topIssues'?",
+        "Valid reports for this app: topIssues, topAppleDevices, appSummary",
+        `Run 'firebase crashlytics:reports:list --app ${iosAppId}' for report descriptions.`,
+      ].join("\n"),
     );
+    expect(err.message).to.not.include("Metrics grouped by");
+    expect(err.message).to.not.include("High-level health summary");
+    expect(err.exit).to.equal(1);
+  });
+
+  it("should not add a reports:list hint to unrelated errors", async () => {
+    getReportStub.rejects(new FirebaseError("Request failed"));
+
+    const err = await runnerError("topIssues", { app: appId });
+
+    expect(err.message).to.equal("Request failed");
   });
 
   it("should render issue groups with sample events, a paging hint, and an events:get hint", async () => {
