@@ -13,14 +13,14 @@ import {
   downloadIfNecessary,
   isIncomaptibleArchError,
   getDownloadDetails,
+  redactPostgresUrl,
 } from "./downloadableEmulators";
 import { EmulatorInfo, EmulatorInstance, Emulators, ListenSpec } from "./types";
-import { FirebaseError } from "../error";
-import { getErrMsg, getErrStatus } from "../error";
+import { FirebaseError, getErrMsg } from "../error";
 import { EmulatorLogger } from "./emulatorLogger";
 import { BuildResult, mainSchemaYaml, requiresVector } from "../dataconnect/types";
 import { listenSpecsToString } from "./portUtils";
-import { Client, ClientResponse } from "../apiv2";
+import { Client } from "../apiv2";
 import { EmulatorRegistry } from "./registry";
 import { load } from "../dataconnect/load";
 import { Config } from "../config";
@@ -37,6 +37,11 @@ export interface DataConnectEmulatorArgs {
   configDir: string;
   auto_download?: boolean;
   config: Config;
+  /**
+   * When true (CLI emulator), start PGlite or use FIREBASE_DATACONNECT_POSTGRESQL_STRING and pass
+   * `--local_connection_string` so operations can execute. Set false for the VS Code SQL Connect
+   * toolkit, which only needs compilation, codegen, and schema extensions without Postgres.
+   */
   autoconnectToPostgres: boolean;
   postgresListen?: ListenSpec[];
   enable_output_schema_extensions: boolean;
@@ -73,7 +78,7 @@ export class DataConnectEmulator implements EmulatorInstance {
   private logger = EmulatorLogger.forEmulator(Emulators.DATACONNECT);
 
   async start(): Promise<void> {
-    let resolvedConfigDir;
+    let resolvedConfigDir: string | undefined;
     try {
       resolvedConfigDir = this.args.config.path(this.args.configDir);
       const info = await DataConnectEmulator.build({
@@ -99,13 +104,107 @@ export class DataConnectEmulator implements EmulatorInstance {
     } catch (err: unknown) {
       this.logger.log("DEBUG", `'fdc build' failed with error: ${getErrMsg(err)}`);
     }
-    const env = await DataConnectEmulator.getEnv(this.args.account, this.args.extraEnv);
+
+    let localConnectionString: string | undefined;
+    let pgPassword: string | undefined;
+    if (this.args.autoconnectToPostgres) {
+      const info = await load(this.args.projectId, this.args.config, this.args.configDir);
+      const dbId =
+        mainSchemaYaml(info.dataConnectYaml).datasource.postgresql?.database || "postgres";
+      const pgListen = this.args.postgresListen?.[0];
+      const envConnStr = dataConnectLocalConnString();
+      let connStr = envConnStr;
+      if (!connStr) {
+        if (pgListen?.address && pgListen.port) {
+          let dataDirectory = this.args.config.get("emulators.dataconnect.dataDir");
+          if (dataDirectory) {
+            dataDirectory = this.args.config.path(dataDirectory);
+          }
+          const postgresDumpPath = this.args.importPath
+            ? path.join(this.args.importPath, "postgres.tar.gz")
+            : undefined;
+          this.postgresServer = new PostgresServer({
+            dataDirectory,
+            importPath: postgresDumpPath,
+            debug: this.args.debug,
+          });
+          const server = await this.postgresServer.createPGServer(pgListen.address, pgListen.port);
+          const hostPort = listenSpecsToString([
+            { ...pgListen, address: connectableHostname(pgListen.address) },
+          ]);
+          connStr = `postgres://${hostPort}?sslmode=disable`;
+          server.on("error", (err: unknown) => {
+            if (err instanceof FirebaseError) {
+              this.logger.logLabeled("ERROR", "SQL Connect", `${err}`);
+            } else {
+              this.logger.logLabeled(
+                "ERROR",
+                "dataconnect",
+                `Postgres threw an unexpected error, shutting down the SQL Connect emulator: ${getErrMsg(err)}`,
+              );
+            }
+            void cleanShutdown();
+          });
+          this.logger.logLabeled(
+            "INFO",
+            "dataconnect",
+            `Started up Postgres server, listening on ${JSON.stringify(server.address())}`,
+          );
+        } else {
+          throw new FirebaseError(
+            "No Postgres connection found. The SQL Connect emulator will not be able to execute operations. " +
+              "Configure `emulators.dataconnect.postgresPort` in `firebase.json` or set `FIREBASE_DATACONNECT_POSTGRESQL_STRING`.",
+          );
+        }
+      }
+
+      let url: URL;
+      try {
+        url = new URL(connStr);
+        if (url.password) {
+          pgPassword = decodeURIComponent(url.password);
+        } else {
+          pgPassword = url.searchParams.get("password") || undefined;
+        }
+      } catch (err: unknown) {
+        const msg = envConnStr
+          ? `Invalid FIREBASE_DATACONNECT_POSTGRESQL_STRING: ${getErrMsg(err)}`
+          : `Invalid Postgres connection string: ${getErrMsg(err)}`;
+        throw new FirebaseError(msg, {
+          original: err instanceof Error ? err : undefined,
+        });
+      }
+      url.pathname = `/${encodeURIComponent(dbId)}`;
+      if (url.searchParams.has("dbname")) {
+        url.searchParams.delete("dbname");
+      }
+      if (envConnStr) {
+        this.logger.logLabeled(
+          "INFO",
+          "dataconnect",
+          `FIREBASE_DATACONNECT_POSTGRESQL_STRING is set (${clc.bold(redactPostgresUrl(url))}) - using that instead of starting a new database`,
+        );
+      }
+      // Keep Postgres passwords out of argv (`ps`) and debug logs; `lib/pq` in `fdc dev`
+      // reads `PGPASSWORD` from the child environment instead.
+      url.password = "";
+      if (url.searchParams.has("password")) {
+        url.searchParams.delete("password");
+      }
+      localConnectionString = url.toString();
+    }
+
+    const extraEnv = pgPassword
+      ? { ...this.args.extraEnv, PGPASSWORD: pgPassword }
+      : this.args.extraEnv;
+    const env = await DataConnectEmulator.getEnv(this.args.account, extraEnv);
     await start(
       Emulators.DATACONNECT,
       {
         auto_download: this.args.auto_download,
         listen: listenSpecsToString(this.args.listen),
         config_dir: resolvedConfigDir,
+        local_connection_string: localConnectionString,
         enable_output_schema_extensions: this.args.enable_output_schema_extensions,
         enable_output_generated_sdk: this.args.enable_output_generated_sdk,
       },
@@ -113,56 +212,6 @@ export class DataConnectEmulator implements EmulatorInstance {
     );
 
     this.usingExistingEmulator = false;
-    if (this.args.autoconnectToPostgres) {
-      const info = await load(this.args.projectId, this.args.config, this.args.configDir);
-      const dbId =
-        mainSchemaYaml(info.dataConnectYaml).datasource.postgresql?.database || "postgres";
-      const serviceId = info.dataConnectYaml.serviceId;
-      const pgPort = this.args.postgresListen?.[0].port;
-      const pgHost = this.args.postgresListen?.[0].address;
-      let connStr = dataConnectLocalConnString();
-      if (connStr) {
-        this.logger.logLabeled(
-          "INFO",
-          "dataconnect",
-          `FIREBASE_DATACONNECT_POSTGRESQL_STRING is set to ${clc.bold(connStr)} - using that instead of starting a new database`,
-        );
-      } else if (pgHost && pgPort) {
-        let dataDirectory = this.args.config.get("emulators.dataconnect.dataDir");
-        if (dataDirectory) {
-          dataDirectory = this.args.config.path(dataDirectory);
-        }
-        const postgresDumpPath = this.args.importPath
-          ? path.join(this.args.importPath, "postgres.tar.gz")
-          : undefined;
-        this.postgresServer = new PostgresServer({
-          dataDirectory,
-          importPath: postgresDumpPath,
-          debug: this.args.debug,
-        });
-        const server = await this.postgresServer.createPGServer(pgHost, pgPort);
-        const connectableHost = connectableHostname(pgHost);
-        connStr = `postgres://${connectableHost}:${pgPort}/${dbId}?sslmode=disable`;
-        server.on("error", (err: any) => {
-          if (err instanceof FirebaseError) {
-            this.logger.logLabeled("ERROR", "SQL Connect", `${err}`);
-          } else {
-            this.logger.logLabeled(
-              "ERROR",
-              "dataconnect",
-              `Postgres threw an unexpected error, shutting down the SQL Connect emulator: ${err}`,
-            );
-          }
-          void cleanShutdown();
-        });
-        this.logger.logLabeled(
-          "INFO",
-          "dataconnect",
-          `Started up Postgres server, listening on ${JSON.stringify(server.address())}`,
-        );
-      }
-      await this.connectToPostgres(new URL(connStr), dbId, serviceId);
-    }
     return;
   }
 
@@ -195,6 +244,7 @@ export class DataConnectEmulator implements EmulatorInstance {
     }
     if (this.postgresServer) {
       await this.postgresServer.stop();
+      this.postgresServer = undefined;
     }
     return stop(Emulators.DATACONNECT);
   }
@@ -206,7 +256,6 @@ export class DataConnectEmulator implements EmulatorInstance {
       host: this.args.listen[0].address,
       port: this.args.listen[0].port,
       pid: getPID(Emulators.DATACONNECT),
-      timeout: 10_000,
     };
   }
 
@@ -318,51 +367,6 @@ export class DataConnectEmulator implements EmulatorInstance {
     }
   }
 
-  public async connectToPostgres(
-    connectionString: URL,
-    database?: string,
-    serviceId?: string,
-  ): Promise<boolean> {
-    if (!connectionString) {
-      const msg = `No Postgres connection found. The SQL Connect emulator will not be able to execute operations.`;
-      throw new FirebaseError(msg);
-    }
-    // The SQL Connect emulator does not immediately start listening after started
-    // so we retry this call with a brief backoff.
-    const MAX_RETRIES = 3;
-    for (let i = 1; i <= MAX_RETRIES; i++) {
-      try {
-        this.logger.logLabeled("DEBUG", "SQL Connect", `Connecting to ${connectionString}}...`);
-        connectionString.toString();
-        await this.emulatorClient.configureEmulator({
-          connectionString: connectionString.toString(),
-          database,
-          serviceId,
-          // NOTE: Previously, we set `maxOpenConnections: 1` to get around PGlite's limitation with prepared statements.
-          // Since we switched emulator to avoid prepared statement, multiple connections are OK.
-          // Transactional operations (`mutation @transaction`) actually requires multiple connections.
-        });
-        this.logger.logLabeled(
-          "DEBUG",
-          "SQL Connect",
-          `Successfully connected to ${connectionString}}`,
-        );
-        return true;
-      } catch (err: unknown) {
-        if (i === MAX_RETRIES) {
-          throw err;
-        }
-        this.logger.logLabeled(
-          "DEBUG",
-          "SQL Connect",
-          `Retrying connectToPostgress call (${i} of ${MAX_RETRIES} attempts): ${getErrMsg(err)}`,
-        );
-        await new Promise((resolve) => setTimeout(resolve, 2000));
-      }
-    }
-    return false;
-  }
-
   static async getEnv(
     account?: Account,
     extraEnv: Record<string, string> = {},
@@ -379,20 +383,6 @@ export class DataConnectEmulator implements EmulatorInstance {
   }
 }
 
-type ConfigureEmulatorRequest = {
-  // Defaults to the local service in dataconnect.yaml if not provided
-  serviceId?: string;
-  // The Postgres connection string to connect the new service to. This is
-  // required in order to configure the emulator service.
-  connectionString: string;
-  // The Postgres database to connect the new service to. If this field is
-  // populated, then any database specified in the connection_string will be
-  // overwritten.
-  database?: string;
-  // The max number of simultaneous Postgres connections the emulator may open
-  maxOpenConnections?: number;
-};
-
 type GetInfoResponse = {
   // Version number of the emulator.
   version: string;
@@ -400,33 +390,13 @@ type GetInfoResponse = {
   services: {
     // ID of this service.
     serviceId: string;
-    // The Postgres connection string that this service uses.
-    connectionString: string;
+    // The Postgres connection string that this service uses (omitted in newer emulator versions).
+    connectionString?: string;
   }[];
 };
 
 export class DataConnectEmulatorClient {
   private client: Client | undefined = undefined;
-
-  public async configureEmulator(body: ConfigureEmulatorRequest): Promise<ClientResponse<void>> {
-    if (!this.client) {
-      this.client = EmulatorRegistry.client(Emulators.DATACONNECT);
-    }
-    try {
-      const res = await this.client.post<ConfigureEmulatorRequest, void>(
-        "emulator/configure",
-        body,
-      );
-      return res;
-    } catch (err: unknown) {
-      const status = getErrStatus(err);
-      if (status === 500) {
-        const message = (err as any)?.context?.body?.message;
-        throw new FirebaseError(`SQL Connect emulator: ${message || String(err)}`);
-      }
-      throw err;
-    }
-  }
 
   public async getInfo(): Promise<GetInfoResponse | void> {
     if (!this.client) {

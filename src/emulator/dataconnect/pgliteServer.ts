@@ -47,6 +47,9 @@ export class PostgresServer {
   private server: net.Server | undefined = undefined;
 
   public async createPGServer(host = "127.0.0.1", port: number): Promise<net.Server> {
+    // Initialize PGlite (including any PG16->PG17 migration or --import restore) before
+    // binding the TCP port so `fdc dev` connects immediately without waiting on WASM boot.
+    await this.getDb();
     const getDb = this.getDb.bind(this);
 
     const server = net.createServer((socket) => {
