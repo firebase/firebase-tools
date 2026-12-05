@@ -1,3 +1,4 @@
+- Fixed `TypeError: fetch failed` (`invalid onError method`) on Node.js 26 when `HTTP_PROXY` or `HTTPS_PROXY` is set. (#11659)
 - Updated `glob` to `^14.0.6` and transitive `minimatch` floors to `^11.0.8` to resolve `glob` and `minimatch` security advisories.
 - Updated `tar` override to `^8.1.2` in the `firebase-cli` Docker image to resolve `tar` security advisories.
 - Fixed CVE-2026-137199 by updating `cross-spawn` to `^7.1.2`.
