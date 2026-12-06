@@ -737,9 +737,13 @@ describe("PGliteMux", function (this: Mocha.Suite) {
       (await c1.query<{ search_path: string }>("SHOW search_path")).rows[0].search_path,
     ).to.equal("iso_s2");
 
-    // Allowlisted startup param (search_path) is applied; cosmetic param (application_name) is ignored
+    // Allowlisted startup param (search_path) is applied; cosmetic and prototype keys are ignored
     const startupRaw = await harness.connectRaw();
-    await startupRaw.handshake({ search_path: "iso_s1", application_name: "ignored_app" });
+    await startupRaw.handshake({
+      search_path: "iso_s1",
+      application_name: "ignored_app",
+      constructor: "foo",
+    });
     startupRaw.write(
       wireMsg(
         "Q",
@@ -747,6 +751,7 @@ describe("PGliteMux", function (this: Mocha.Suite) {
       ),
     );
     const res = await startupRaw.readUntilReady();
+    expect(res.some((m) => m.type === "E")).to.be.false;
     const rowText = res.find((m) => m.type === "D")?.body.toString("utf8") ?? "";
     expect(rowText).to.include("iso_s1");
     expect(rowText).to.not.include("ignored_app");
@@ -919,19 +924,23 @@ describe("PGliteMux", function (this: Mocha.Suite) {
     expect((await peer.query<{ v: number }>("SELECT 42 AS v")).rows[0].v).to.equal(42);
   });
 
-  it("closes client with FATAL 08P01 on unknown frontend message type", async () => {
-    harness = await attachMux(sharedDb);
-    const raw = await harness.connectRaw();
+  it("closes client with FATAL 08P01 on unknown or malformed frontend frames", async () => {
+    const warnings: string[] = [];
+    harness = await attachMux(sharedDb, { logger: { warn: (msg) => warnings.push(msg) } });
     const peer = await harness.connectPg();
-    await raw.handshake();
 
-    raw.write(wireMsg("!"));
-    const errFrame = await raw.readOneFrame();
-    expect(errFrame.type).to.equal("E");
-    const fields = parseErrorFields(errFrame.body);
-    expect(fields.S).to.equal("FATAL");
-    expect(fields.C).to.equal("08P01");
-    await raw.waitForClose();
+    for (const badFrame of [wireMsg("!"), wireMsg("P", Buffer.from("no_nul"))]) {
+      const raw = await harness.connectRaw();
+      await raw.handshake();
+      raw.write(badFrame);
+      const errFrame = await raw.readOneFrame();
+      expect(errFrame.type).to.equal("E");
+      const fields = parseErrorFields(errFrame.body);
+      expect(fields.S).to.equal("FATAL");
+      expect(fields.C).to.equal("08P01");
+      await raw.waitForClose();
+    }
+    expect(warnings).to.deep.equal([]);
     expect((await peer.query<{ v: number }>("SELECT 1 AS v")).rows[0].v).to.equal(1);
   });
 

@@ -164,7 +164,7 @@ export class SqlPostgresServer {
       : undefined;
     if (mux) await mux.stop();
     if (serverClosed) await serverClosed;
-    if (db) await db.close();
+    if (db) await db.close().catch(() => undefined);
   }
 
   private async initialize(): Promise<{ db: PGlite; mux: PGliteMux }> {

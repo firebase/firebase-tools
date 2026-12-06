@@ -16,11 +16,11 @@ const EMPTY_QUERY_REPLY = Buffer.concat([
 ]);
 const DEAD_SESSION_MSG = "Database session terminated unexpectedly; restart the emulator.";
 
-const STARTUP_PARAM_ALLOWLIST: Readonly<Record<string, string>> = {
-  timezone: "TimeZone",
-  datestyle: "DateStyle",
-  search_path: "search_path",
-};
+const STARTUP_PARAM_ALLOWLIST: ReadonlyMap<string, string> = new Map([
+  ["timezone", "TimeZone"],
+  ["datestyle", "DateStyle"],
+  ["search_path", "search_path"],
+]);
 
 const BASE_STARTUP_PARAMS: ReadonlyArray<readonly [string, string]> = [
   ["server_version", wire.SERVER_VERSION],
@@ -298,7 +298,7 @@ export class PGliteMux {
     if (this.unavailable) return client.failAndClose("57P01", "server is shutting down");
     const advertised = new Map<string, string>(BASE_STARTUP_PARAMS);
     for (const [key, value] of Object.entries(params)) {
-      const canonical = STARTUP_PARAM_ALLOWLIST[key.toLowerCase()];
+      const canonical = STARTUP_PARAM_ALLOWLIST.get(key.toLowerCase());
       if (!canonical) continue;
       client.savedSettings.push({ name: canonical, setting: value });
       if (canonical === "DateStyle" || canonical === "TimeZone") advertised.set(canonical, value);
@@ -479,11 +479,16 @@ export class PGliteMux {
       }
       this.releaseLock();
     } catch (err: unknown) {
-      if (isWasmCrash(err)) this.markDead(err);
-      if (!this.dead) {
-        this.logger?.warn(`PGliteMux client #${client.id} error: ${getErrMessage(err)}`);
-        client.failAndClose("XX000", `internal multiplexer error: ${getErrMessage(err)}`);
+      if (err instanceof wire.FrameError) {
+        client.failAndClose(err.code, err.message);
         await this.cleanupClient(client, true);
+      } else {
+        if (isWasmCrash(err)) this.markDead(err);
+        if (!this.dead) {
+          this.logger?.warn(`PGliteMux client #${client.id} error: ${getErrMessage(err)}`);
+          client.failAndClose("XX000", `internal multiplexer error: ${getErrMessage(err)}`);
+          await this.cleanupClient(client, true);
+        }
       }
       this.releaseLock();
     } finally {
