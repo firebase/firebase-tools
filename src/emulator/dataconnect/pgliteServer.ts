@@ -38,7 +38,7 @@ $do$;`;
 
 const decoder = new StringDecoder();
 
-const EXTENDED_PROTOCOL_MESSAGES = new Set<number>([
+const EXTENDED_PROTOCOL_MESSAGES: ReadonlySet<number> = new Set<number>([
   FrontendMessageCode.Parse,
   FrontendMessageCode.Bind,
   FrontendMessageCode.Describe,

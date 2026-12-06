@@ -68,7 +68,11 @@ describe("pgliteServer", () => {
 
     after(() => {
       if (!debugLogExisted) {
-        fs.rmSync("pglite-debug.log", { force: true });
+        try {
+          fs.rmSync("pglite-debug.log", { force: true });
+        } catch {
+          // Ignore file-lock errors (e.g. Windows EBUSY/EPERM) during cleanup.
+        }
       }
     });
 
