@@ -76,15 +76,25 @@ exports.Script_ShellJS = async function() {
   const isWin = process.platform === "win32";
   const args = process.argv.slice(2);
 
+  // firepit ships this function via toString(), so helpers must live inside it.
+  const cIndex = args.indexOf("-c");
+  if (cIndex !== -1) {
+    args.splice(cIndex, 1);
+    // npm passes `-c -- <script>`.
+    if (args[cIndex] === "--") {
+      args.splice(cIndex, 1);
+    }
+  }
+
+  if (!args[0]) {
+    process.stderr.write("shell.js: no command provided\n");
+    process.exit(1);
+  }
+
   appendToPath(isWin, [
     __dirname,
     path.join(process.cwd(), "node_modules/.bin")
   ]);
-
-  let index;
-  if ((index = args.indexOf("-c")) !== -1) {
-    args.splice(index, 1);
-  }
 
   args[0] = args[0].replace(process.execPath, "node");
   let [cmdRuntime, cmdScript, ...otherArgs] = args[0].split(" ");
