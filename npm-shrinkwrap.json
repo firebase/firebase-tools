@@ -9,8 +9,8 @@
       "version": "15.38.1",
       "license": "MIT",
       "dependencies": {
-        "@electric-sql/pglite": "^0.3.3",
-        "@electric-sql/pglite-tools": "^0.2.8",
+        "@electric-sql/pglite": "0.4.6",
+        "@electric-sql/pglite-tools": "0.2.4",
         "@google-cloud/cloud-sql-connector": "^1.3.3",
         "@google-cloud/pubsub": "^5.2.0",
         "@inquirer/prompts": "^7.10.1",
@@ -1074,19 +1074,16 @@
       }
     },
     "node_modules/@electric-sql/pglite": {
-      "version": "0.3.3",
-      "resolved": "https://registry.npmjs.org/@electric-sql/pglite/-/pglite-0.3.3.tgz",
-      "integrity": "sha512-JrvHOx9q0yvKEby0bK8qzGTVw6K+yEg8enxDWb2IwNKr5XZxRrBb+GNIqoAIP7yXyhRg5jcENWmdHmtnAT87vA==",
+      "version": "0.4.6",
+      "resolved": "https://registry.npmjs.org/@electric-sql/pglite/-/pglite-0.4.6.tgz",
+      "integrity": "sha512-qmlmfN8UyKCee35qkV0r/MBp+Znl8FjBz7OpoglNvww3GJpw0/DLP0o1ZymvLNmcD5DTLOQdzKPtF8Hd3mdl1w==",
       "license": "Apache-2.0"
     },
     "node_modules/@electric-sql/pglite-tools": {
-      "version": "0.2.8",
-      "resolved": "https://registry.npmjs.org/@electric-sql/pglite-tools/-/pglite-tools-0.2.8.tgz",
-      "integrity": "sha512-MBWelYjUZThOBrktPU4beuuX4hrUdIPRgfLbTgltLMT6Chh2R7ATxHsT9Nr7L9fXUSYlZCyoIf+n8pis3uoiiw==",
-      "license": "Apache-2.0",
-      "peerDependencies": {
-        "@electric-sql/pglite": "0.3.3"
-      }
+      "version": "0.2.4",
+      "resolved": "https://registry.npmjs.org/@electric-sql/pglite-tools/-/pglite-tools-0.2.4.tgz",
+      "integrity": "sha512-RI961WSzss/RLpsI0Zu8wqZmfkoFcfmqFGvn0UAHAZnVylJFWu054kyWB5bKTlICzAYTlNuuDYiHFmb6Ucezhg==",
+      "license": "Apache-2.0"
     },
     "node_modules/@emmetio/abbreviation": {
       "version": "2.3.1",
@@ -24240,15 +24237,14 @@
       }
     },
     "@electric-sql/pglite": {
-      "version": "0.3.3",
-      "resolved": "https://registry.npmjs.org/@electric-sql/pglite/-/pglite-0.3.3.tgz",
-      "integrity": "sha512-JrvHOx9q0yvKEby0bK8qzGTVw6K+yEg8enxDWb2IwNKr5XZxRrBb+GNIqoAIP7yXyhRg5jcENWmdHmtnAT87vA=="
+      "version": "0.4.6",
+      "resolved": "https://registry.npmjs.org/@electric-sql/pglite/-/pglite-0.4.6.tgz",
+      "integrity": "sha512-qmlmfN8UyKCee35qkV0r/MBp+Znl8FjBz7OpoglNvww3GJpw0/DLP0o1ZymvLNmcD5DTLOQdzKPtF8Hd3mdl1w=="
     },
     "@electric-sql/pglite-tools": {
-      "version": "0.2.8",
-      "resolved": "https://registry.npmjs.org/@electric-sql/pglite-tools/-/pglite-tools-0.2.8.tgz",
-      "integrity": "sha512-MBWelYjUZThOBrktPU4beuuX4hrUdIPRgfLbTgltLMT6Chh2R7ATxHsT9Nr7L9fXUSYlZCyoIf+n8pis3uoiiw==",
-      "requires": {}
+      "version": "0.2.4",
+      "resolved": "https://registry.npmjs.org/@electric-sql/pglite-tools/-/pglite-tools-0.2.4.tgz",
+      "integrity": "sha512-RI961WSzss/RLpsI0Zu8wqZmfkoFcfmqFGvn0UAHAZnVylJFWu054kyWB5bKTlICzAYTlNuuDYiHFmb6Ucezhg=="
     },
     "@emmetio/abbreviation": {
       "version": "2.3.1",

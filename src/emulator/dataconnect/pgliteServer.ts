@@ -38,6 +38,15 @@ $do$;`;
 
 const decoder = new StringDecoder();
 
+const EXTENDED_PROTOCOL_MESSAGES = new Set<number>([
+  FrontendMessageCode.Parse,
+  FrontendMessageCode.Bind,
+  FrontendMessageCode.Describe,
+  FrontendMessageCode.Execute,
+  FrontendMessageCode.Close,
+  FrontendMessageCode.Flush,
+]);
+
 export class PostgresServer {
   private baseDataDirectory?: string;
   private importPath?: string;
@@ -52,7 +61,7 @@ export class PostgresServer {
     const server = net.createServer((socket) => {
       const handleConnection = async (): Promise<void> => {
         const connection = await fromNodeSocket(socket, {
-          serverVersion: "17.4 (PGlite 0.3.3)",
+          serverVersion: "17.5 (PGlite 0.4.6)",
           auth: { method: "trust" },
 
           async *onMessage(data: Uint8Array, { isAuthenticated }: { isAuthenticated: boolean }) {
@@ -66,13 +75,14 @@ export class PostgresServer {
               // because the next client won't know about them (and may create overlapping statements)
               await db.query("DEALLOCATE ALL");
             }
-            const response = await db.execProtocolRaw(data);
+            const rawResponse = await db.execProtocolRaw(data);
+            // PGlite 0.4+ emits ReadyForQuery ('Z') on extended-protocol errors before Sync ('S').
+            const response = EXTENDED_PROTOCOL_MESSAGES.has(data[0])
+              ? stripReadyForQuery(rawResponse)
+              : rawResponse;
             for await (const message of extendedQueryPatch.getMessages(data, response)) {
               yield message;
             }
-
-            // Extended query patch removes the extra Ready for Query messages that
-            // pglite wrongly sends.
           },
         });
 
@@ -113,9 +123,9 @@ export class PostgresServer {
     return this.db;
   }
 
-  private async getExtensions() {
-    const vector = (await dynamicImport("@electric-sql/pglite/vector")).vector;
-    const uuidOssp = (await dynamicImport("@electric-sql/pglite/contrib/uuid_ossp")).uuid_ossp;
+  private async getExtensions(pkg = "@electric-sql/pglite") {
+    const vector = (await dynamicImport(`${pkg}/vector`)).vector;
+    const uuidOssp = (await dynamicImport(`${pkg}/contrib/uuid_ossp`)).uuid_ossp;
     return { vector, uuidOssp };
   }
 
@@ -143,9 +153,9 @@ export class PostgresServer {
     // 2. Open old DB with old PGlite
 
     logger.info("Opening database with Postgres 16...");
-    const extensions = await this.getExtensions();
+    const oldExtensions = await this.getExtensions("pglite-2");
     const dataDir = this.baseDataDirectory;
-    const oldDb = new PGlite02({ ...pgliteArgs, dataDir });
+    const oldDb = new PGlite02({ ...pgliteArgs, dataDir, extensions: oldExtensions });
     await oldDb.waitReady;
 
     const oldVersion = await (oldDb as PGlite).query<{ version: string }>("SELECT version();");
@@ -160,7 +170,7 @@ export class PostgresServer {
     const dumpDir = await oldDb.dumpDataDir("none");
     const tempOldDb = await PGlite02.create({
       loadDataDir: dumpDir,
-      extensions,
+      extensions: oldExtensions,
     });
 
     const dumpResult = await pgDump({ pg: tempOldDb, args: ["--verbose", "--verbose"] });
@@ -203,6 +213,8 @@ export class PostgresServer {
 
   async forceCreateDB(): Promise<PGlite> {
     const baseArgs: PGliteOptions = {
+      // PGlite 0.4+ defaults to "postgres", while 0.3.x stored data in "template1".
+      database: "template1",
       debug: this.debug,
       extensions: await this.getExtensions(),
     };
@@ -268,6 +280,52 @@ export class PostgresServer {
     this.importPath = args.importPath;
     this.debug = args.debug ? 1 : 0;
   }
+}
+
+/**
+ * Strips ReadyForQuery ('Z') frames from a PostgreSQL v3 backend response buffer.
+ * Returns the original buffer untouched if no ReadyForQuery frame is present.
+ */
+export function stripReadyForQuery(buf: Uint8Array): Uint8Array {
+  let offset = 0;
+  let kept: Uint8Array[] | undefined;
+  let keptLen = 0;
+  while (offset + 5 <= buf.length) {
+    const len =
+      ((buf[offset + 1] << 24) |
+        (buf[offset + 2] << 16) |
+        (buf[offset + 3] << 8) |
+        buf[offset + 4]) >>>
+      0;
+    const frameEnd = offset + 1 + len;
+    if (len < 4 || frameEnd > buf.length) {
+      break;
+    }
+    if (buf[offset] === BackendMessageCode.ReadyForQuery) {
+      if (!kept) {
+        kept = offset > 0 ? [buf.subarray(0, offset)] : [];
+        keptLen = offset;
+      }
+    } else if (kept) {
+      kept.push(buf.subarray(offset, frameEnd));
+      keptLen += frameEnd - offset;
+    }
+    offset = frameEnd;
+  }
+  if (!kept) {
+    return buf;
+  }
+  if (offset < buf.length) {
+    kept.push(buf.subarray(offset));
+    keptLen += buf.length - offset;
+  }
+  const out = new Uint8Array(keptLen);
+  let pos = 0;
+  for (const chunk of kept) {
+    out.set(chunk, pos);
+    pos += chunk.length;
+  }
+  return out;
 }
 
 /**
