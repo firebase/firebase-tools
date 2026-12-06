@@ -7,7 +7,9 @@ const DEFAULT_IDLE_TX_TIMEOUT_MS = 30_000;
 // PGlite boots with a single superuser role ("postgres"); client startup `user` is ignored.
 const BOOT_USER = "postgres";
 const MISSING_STMT_NAME = "__mux_0";
-const COPY_UNSUPPORTED_MSG = "COPY FROM STDIN is not supported by the local PGlite emulator";
+const COPY_FAIL_FRAME = wire.encodeCopyFail(
+  "COPY FROM STDIN is not supported by the local PGlite emulator",
+);
 const DEAD_SESSION_MSG = "Database session terminated unexpectedly; restart the emulator.";
 
 const STARTUP_PARAM_ALLOWLIST: Readonly<Record<string, string>> = {
@@ -80,6 +82,7 @@ function getPgErrorCode(err: unknown): string | undefined {
 function isWasmCrash(err: unknown): boolean {
   return (
     err instanceof WebAssembly.RuntimeError ||
+    (err instanceof TypeError && getPgErrorCode(err) === undefined) ||
     (typeof err === "object" && err !== null && (err as { name?: unknown }).name === "ExitStatus")
   );
 }
@@ -217,13 +220,17 @@ export class PGliteMux {
   public attach(socket: net.Socket): void {
     // Disable Nagle's algorithm to avoid 40ms delayed-ACK stalls on per-frame extended-query replies.
     socket.setNoDelay(true);
-    if (this.dead) {
-      socket.on("error", () => undefined);
-      socket.end(wire.encodeErrorResponse("FATAL", "57P01", DEAD_SESSION_MSG));
-      return;
-    }
     if (this.stopped) {
       socket.destroy();
+      return;
+    }
+    if (this.dead) {
+      this.pendingSockets.add(socket);
+      socket.once("close", () => this.pendingSockets.delete(socket));
+      socket.on("error", () => undefined);
+      socket.end(wire.encodeErrorResponse("FATAL", "57P01", DEAD_SESSION_MSG), () =>
+        socket.destroy(),
+      );
       return;
     }
     this.pendingSockets.add(socket);
@@ -398,11 +405,15 @@ export class PGliteMux {
     }
   }
 
-  private async execRawCopy(payload: Buffer): Promise<Buffer> {
+  private async execRawCopy(payload: Buffer, requireNonEmpty = false): Promise<Buffer> {
     if (this.dead) throw new Error("PGlite WASM runtime is dead");
     try {
       // Copy out of Emscripten HEAPU8 so subsequent WASM calls cannot overwrite the buffer.
-      return Buffer.from(await this.db.execProtocolRaw(payload));
+      const copy = Buffer.from(await this.db.execProtocolRaw(payload));
+      if (requireNonEmpty && copy.length === 0) {
+        throw new Error("PGlite returned an empty wire response");
+      }
+      return copy;
     } catch (err: unknown) {
       this.markDead(err);
       throw err;
@@ -475,54 +486,73 @@ export class PGliteMux {
 
       case wire.FrontendMessage.Query: {
         const sql = wire.decodeQuerySql(frame.raw);
-        if (wire.isCopyFromStdin(sql)) {
-          if (this.backendTxStatus === "T") {
-            const abort = await this.execRawCopy(wire.encodeQuery("SELECT 1 / 0"));
-            this.backendTxStatus = wire.scanBackendResponse(abort, false).txStatus ?? "E";
-          }
-          client.write(
-            Buffer.concat([
-              wire.encodeErrorResponse("ERROR", "0A000", COPY_UNSUPPORTED_MSG),
-              wire.encodeReadyForQuery(this.backendTxStatus),
-            ]),
-          );
-          return this.backendTxStatus === "I" && this.queue.length > 0;
-        }
         const resetCmd = !client.inExtendedBatch ? wire.matchSessionResetCommand(sql) : null;
         if (resetCmd === "DEALLOCATE ALL" && this.backendTxStatus !== "E") {
-          await this.deallocateClientStatements(client);
-          client.write(
-            Buffer.concat([
-              wire.encodeCommandComplete("DEALLOCATE ALL"),
-              wire.encodeReadyForQuery(this.backendTxStatus),
-            ]),
-          );
+          if (this.clients.size === 1) {
+            const reply = await this.execRawCopy(frame.raw, true);
+            const scan = this.scanReply(reply, false);
+            if (!scan.sawError) client.stmts.clear();
+            client.write(scan.payload);
+          } else {
+            await this.deallocateClientStatements(client);
+            client.write(
+              Buffer.concat([
+                wire.encodeCommandComplete("DEALLOCATE ALL"),
+                wire.encodeReadyForQuery(this.backendTxStatus),
+              ]),
+            );
+          }
           return this.backendTxStatus === "I" && this.queue.length > 0;
         }
         if (resetCmd === "DISCARD ALL" && this.backendTxStatus === "I") {
-          await this.deallocateClientStatements(client);
-          client.savedSessionUser = undefined;
-          client.savedRole = undefined;
-          client.savedSettings = [];
-          await this.resetBackendSession();
-          client.write(
-            Buffer.concat([
-              wire.encodeCommandComplete("DISCARD ALL"),
-              wire.encodeReadyForQuery("I"),
-            ]),
-          );
+          if (this.clients.size === 1) {
+            const reply = await this.execRawCopy(frame.raw, true);
+            const scan = this.scanReply(reply, false);
+            if (!scan.sawError) {
+              client.stmts.clear();
+              client.savedSessionUser = undefined;
+              client.savedRole = undefined;
+              client.savedSettings = [];
+              this.lastSessionClient = null;
+              // PGlite 0.4.6 treats RESET SESSION AUTHORIZATION (part of DISCARD ALL) as a no-op.
+              await this.execRawCopy(
+                wire.encodeQuery(`SET SESSION AUTHORIZATION ${quoteIdent(BOOT_USER)}`),
+                true,
+              );
+            }
+            client.write(scan.payload);
+          } else {
+            await this.deallocateClientStatements(client);
+            client.savedSessionUser = undefined;
+            client.savedRole = undefined;
+            client.savedSettings = [];
+            await this.resetBackendSession();
+            client.write(
+              Buffer.concat([
+                wire.encodeCommandComplete("DISCARD ALL"),
+                wire.encodeReadyForQuery("I"),
+              ]),
+            );
+          }
           return this.queue.length > 0;
         }
-        const reply = await this.execRawCopy(frame.raw);
-        this.scanReply(reply, false);
-        client.write(reply);
+        const payload = client.batchAborted
+          ? frame.raw
+          : Buffer.concat([frame.raw, COPY_FAIL_FRAME]);
+        const reply = await this.execRawCopy(payload, !client.batchAborted);
+        const scan = this.scanReply(reply, false);
+        if (scan.sawReadyForQuery) {
+          client.inExtendedBatch = false;
+          client.batchAborted = false;
+        }
+        if (scan.payload.length > 0) client.write(scan.payload);
         return this.backendTxStatus === "I" && !client.inExtendedBatch && this.queue.length > 0;
       }
 
       case wire.FrontendMessage.Sync: {
-        const reply = await this.execRawCopy(frame.raw);
+        const reply = await this.execRawCopy(frame.raw, true);
         const scan = this.scanReply(reply, false);
-        client.write(reply);
+        client.write(scan.payload);
         if (scan.sawReadyForQuery || !scan.sawError) {
           client.inExtendedBatch = false;
           client.batchAborted = false;
@@ -540,6 +570,11 @@ export class PGliteMux {
       case wire.FrontendMessage.Execute:
       case wire.FrontendMessage.Close:
         await this.handleExtendedMessage(client, frame);
+        return false;
+
+      case wire.FrontendMessage.CopyData:
+      case wire.FrontendMessage.CopyDone:
+      case wire.FrontendMessage.CopyFail:
         return false;
 
       default:
@@ -562,15 +597,6 @@ export class PGliteMux {
           ? `__mux_${++this.stmtSeq}`
           : client.stmts.get(orig) ?? `__mux_${++this.stmtSeq}`,
       );
-      if (wire.isCopyFromStdin(parsed.querySql)) {
-        this.scanReply(
-          await this.execRawCopy(wire.encodeParse("__mux_abort", "ABORT_BATCH")),
-          true,
-        );
-        client.batchAborted = true;
-        client.write(wire.encodeErrorResponse("ERROR", "0A000", COPY_UNSUPPORTED_MSG));
-        return;
-      }
       // Unnamed statements overwrite in PG, but namespaced names are named in PGlite and raise 42P05 unless closed first.
       const prevUnnamed = parsed.origName === "" ? client.stmts.get("") : undefined;
       if (prevUnnamed !== undefined) {
@@ -596,10 +622,12 @@ export class PGliteMux {
         );
         if (frame.type === wire.FrontendMessage.Close) closedOrigName = decoded.name;
       }
+    } else if (frame.type === wire.FrontendMessage.Execute) {
+      wireToSend = Buffer.concat([frame.raw, COPY_FAIL_FRAME]);
     }
 
     const scan = this.scanReply(await this.execRawCopy(wireToSend), true);
-    if (scan.withoutReadyForQuery.length > 0) client.write(scan.withoutReadyForQuery);
+    if (scan.payload.length > 0) client.write(scan.payload);
     if (scan.sawError) {
       client.batchAborted = true;
     } else {
@@ -617,10 +645,14 @@ export class PGliteMux {
     if (hasSavedState) {
       try {
         if (incoming.savedSettings.length > 0) {
-          await this.db.query(RESTORE_SETTINGS_SQL, [
+          const res = await this.db.query(RESTORE_SETTINGS_SQL, [
             incoming.savedSettings.map((s) => s.name),
             incoming.savedSettings.map((s) => s.setting),
           ]);
+          if (res.rows.length === 0) {
+            this.markDead(new Error("PGlite returned an empty response while restoring settings"));
+            return false;
+          }
         }
         if (incoming.savedSessionUser) {
           await this.db.exec(`SET SESSION AUTHORIZATION ${quoteIdent(incoming.savedSessionUser)};`);
@@ -657,6 +689,10 @@ export class PGliteMux {
           current_user: string;
           settings: SavedSetting[];
         }>(SAVE_SESSION_SQL);
+        if (res.rows.length === 0) {
+          this.markDead(new Error("PGlite returned an empty response while saving session"));
+          return false;
+        }
         const row = res.rows[0];
         const sessionUser = row?.session_user || BOOT_USER;
         const currentUser = row?.current_user || sessionUser;
@@ -692,12 +728,18 @@ export class PGliteMux {
   }
 
   private async resetBackendSession(): Promise<void> {
-    await this.db.exec(`SET SESSION AUTHORIZATION ${quoteIdent(BOOT_USER)}; RESET ALL;`);
+    const reply = await this.execRawCopy(
+      wire.encodeQuery(`SET SESSION AUTHORIZATION ${quoteIdent(BOOT_USER)}; RESET ALL;`),
+      true,
+    );
+    if (this.scanReply(reply, false).sawError) {
+      throw new Error("failed to reset backend session");
+    }
   }
 
   private async rollbackSafely(): Promise<void> {
     try {
-      const rb = await this.execRawCopy(wire.encodeQuery("ROLLBACK"));
+      const rb = await this.execRawCopy(wire.encodeQuery("ROLLBACK"), true);
       this.backendTxStatus = wire.scanBackendResponse(rb, false).txStatus ?? "I";
     } catch {
       this.backendTxStatus = "I";
@@ -709,7 +751,7 @@ export class PGliteMux {
     const frames = Array.from(client.stmts.values(), (name) => wire.encodeClose("S", name));
     frames.push(wire.encodeSync());
     client.stmts.clear();
-    this.scanReply(await this.execRawCopy(Buffer.concat(frames)), false);
+    this.scanReply(await this.execRawCopy(Buffer.concat(frames), true), false);
   }
 
   private async cleanupClient(client: MuxClient, forceReset: boolean): Promise<void> {
@@ -730,7 +772,7 @@ export class PGliteMux {
           // Force uncommitted extended-query writes to roll back at Sync instead of committing.
           await this.execRawCopy(wire.encodeParse("__mux_abort", "ABORT_BATCH"));
         }
-        this.scanReply(await this.execRawCopy(wire.encodeSync()), false);
+        this.scanReply(await this.execRawCopy(wire.encodeSync(), true), false);
       });
       client.inExtendedBatch = false;
       client.batchAborted = false;
@@ -740,8 +782,11 @@ export class PGliteMux {
     if (!forceReset && this.clients.size === 0) {
       client.stmts.clear();
       // Separate statements because DISCARD ALL cannot run inside an implicit multi-statement tx.
-      await this.db.exec(`SET SESSION AUTHORIZATION ${quoteIdent(BOOT_USER)};`);
-      await this.db.exec("DISCARD ALL;");
+      await this.execRawCopy(
+        wire.encodeQuery(`SET SESSION AUTHORIZATION ${quoteIdent(BOOT_USER)}`),
+        true,
+      );
+      await this.execRawCopy(wire.encodeQuery("DISCARD ALL"), true);
       this.lastSessionClient = null;
       return;
     }

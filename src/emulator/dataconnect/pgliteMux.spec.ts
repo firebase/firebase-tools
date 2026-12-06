@@ -6,13 +6,7 @@ import * as path from "node:path";
 import { PGlite } from "@electric-sql/pglite";
 import * as pg from "pg";
 
-import {
-  CANCEL_REQUEST_CODE,
-  FrameBuffer,
-  GSSENC_REQUEST_CODE,
-  isCopyFromStdin,
-  SSL_REQUEST_CODE,
-} from "./pgWire";
+import { CANCEL_REQUEST_CODE, FrameBuffer, GSSENC_REQUEST_CODE, SSL_REQUEST_CODE } from "./pgWire";
 import { PGliteMux, PGliteMuxOptions } from "./pgliteMux";
 import { SqlPostgresServer } from "./sqlPostgresServer";
 
@@ -231,18 +225,6 @@ describe("pgWire", () => {
     }
     expect(decoded?.raw.equals(frame)).to.be.true;
   });
-
-  it("detects COPY FROM STDIN in single or multi-statement queries without false positives", () => {
-    expect(isCopyFromStdin("COPY t FROM STDIN")).to.be.true;
-    expect(isCopyFromStdin("-- note\n/* block */ COPY t (a, b) FROM STDIN WITH (FORMAT csv)")).to.be
-      .true;
-    expect(isCopyFromStdin("-- load; docs\nCOPY t FROM STDIN")).to.be.true;
-    expect(isCopyFromStdin("/* a; b */ COPY t FROM STDIN")).to.be.true;
-    expect(isCopyFromStdin("SELECT 1; COPY t FROM STDIN;")).to.be.true;
-    expect(isCopyFromStdin("COPY t TO STDOUT")).to.be.false;
-    expect(isCopyFromStdin("COPY (SELECT 'from stdin') TO STDOUT")).to.be.false;
-    expect(isCopyFromStdin("SELECT 'COPY t FROM STDIN'")).to.be.false;
-  });
 });
 
 describe("PGliteMux", function (this: Mocha.Suite) {
@@ -458,6 +440,38 @@ describe("PGliteMux", function (this: Mocha.Suite) {
     await c1.query("BEGIN");
     await expectPgErrorCode(c1.query("DISCARD ALL"), "25001");
     await c1.query("ROLLBACK");
+  });
+
+  it("forwards solo-client DEALLOCATE ALL and DISCARD ALL natively to PGlite", async () => {
+    harness = await attachMux(sharedDb);
+    const solo = await harness.connectPg();
+
+    await solo.query("PREPARE p AS SELECT 1 AS v");
+    await solo.query("DEALLOCATE ALL");
+    await solo.query("PREPARE p AS SELECT 2 AS v");
+    expect((await solo.query<{ v: number }>("EXECUTE p")).rows[0].v).to.equal(2);
+
+    await solo.query("DROP ROLE IF EXISTS discard_role; CREATE ROLE discard_role;");
+    try {
+      await solo.query("CREATE TEMP TABLE solo_tmp (x int)");
+      await solo.query("SELECT pg_advisory_lock(424242)");
+      await solo.query("DECLARE solo_cur CURSOR WITH HOLD FOR SELECT 1");
+      await solo.query("SET SESSION AUTHORIZATION discard_role");
+
+      await solo.query("DISCARD ALL");
+
+      await expectPgErrorCode(solo.query("SELECT * FROM solo_tmp"), "42P01");
+      await expectPgErrorCode(solo.query("FETCH 1 FROM solo_cur"), "34000");
+      expect(
+        (await solo.query<{ unlocked: boolean }>("SELECT pg_advisory_unlock(424242) AS unlocked"))
+          .rows[0].unlocked,
+      ).to.be.false;
+      expect((await solo.query<{ su: string }>("SELECT session_user AS su")).rows[0].su).to.equal(
+        "postgres",
+      );
+    } finally {
+      await solo.query("DROP ROLE IF EXISTS discard_role").catch(() => undefined);
+    }
   });
 
   it("blames the outgoing client (not incoming) when saving session state fails during handoff", async () => {
@@ -718,30 +732,57 @@ describe("PGliteMux", function (this: Mocha.Suite) {
     expect(rowText).to.not.include("ignored_app");
   });
 
-  it("rejects COPY FROM STDIN faithfully in simple, tx, and extended queries without false positives", async () => {
+  it("rejects COPY FROM STDIN via CopyFail without SQL parsing or false positives", async () => {
     harness = await attachMux(sharedDb);
     const client = await harness.connectPg();
-    await client.query("CREATE TABLE copy_t (x int)");
+    await client.query('CREATE TABLE copy_t (x int); CREATE TABLE "a;b" (x int);');
+    await client.query("INSERT INTO copy_t VALUES (1)");
 
-    // Multi-statement simple Query rejected 0A000 without destabilizing PGlite
-    await expectPgErrorCode(client.query("SELECT 1; COPY copy_t FROM STDIN;"), "0A000");
+    // String literals and dollar-quoted function bodies containing COPY FROM STDIN must succeed
+    expect(
+      (await client.query<{ s: string }>("SELECT 'a; COPY t FROM STDIN' AS s")).rows[0].s,
+    ).to.equal("a; COPY t FROM STDIN");
+    await client.query(
+      "CREATE FUNCTION copy_literal_fn() RETURNS text LANGUAGE sql AS $$ SELECT 'x; COPY t FROM STDIN' $$",
+    );
+    expect((await client.query<{ s: string }>("SELECT copy_literal_fn() AS s")).rows[0].s).to.equal(
+      "x; COPY t FROM STDIN",
+    );
+
+    // Quoted identifiers, options mentioning 'to stdout', and multi-statement COPY fail cleanly with 57014
+    await expectPgErrorCode(client.query('COPY "a;b" FROM STDIN'), "57014");
+    await expectPgErrorCode(
+      client.query("COPY copy_t FROM STDIN WITH (NULL 'to stdout')"),
+      "57014",
+    );
+    await expectPgErrorCode(client.query("SELECT 1; COPY copy_t FROM STDIN;"), "57014");
     expect((await client.query<{ ok: number }>("SELECT 1 AS ok")).rows[0].ok).to.equal(1);
 
-    // COPY (...) TO STDOUT containing 'from stdin' text is NOT falsely rejected as 0A000
+    // COPY TO STDOUT continues to stream CopyOutResponse ('H') without interference
     const raw = await harness.connectRaw();
     await raw.handshake();
     raw.write(wireMsg("Q", cstr("COPY (SELECT 'from stdin') TO STDOUT")));
     const stdoutMsgs = await raw.readUntilReady();
-    expect(stdoutMsgs.some((m) => m.type === "E" && parseErrorFields(m.body).C === "0A000")).to.be
-      .false;
+    expect(stdoutMsgs.some((m) => m.type === "H")).to.be.true;
+    expect(stdoutMsgs.some((m) => m.type === "E")).to.be.false;
 
-    // COPY FROM STDIN inside BEGIN transitions tx to aborted ('E'), requiring ROLLBACK
-    await client.query("BEGIN");
-    await expectPgErrorCode(client.query("COPY copy_t FROM STDIN"), "0A000");
+    raw.write(wireMsg("Q", cstr("COPY copy_t TO STDOUT")));
+    const tableStdout = await raw.readUntilReady();
+    expect(tableStdout.some((m) => m.type === "H")).to.be.true;
+    expect(tableStdout.some((m) => m.type === "E")).to.be.false;
+
+    // COPY FROM STDIN inside BEGIN aborts the tx ('E') and rolls back prior writes
+    await expectPgErrorCode(
+      client.query("BEGIN; INSERT INTO copy_t VALUES (77); COPY copy_t FROM STDIN;"),
+      "57014",
+    );
     await expectPgErrorCode(client.query("SELECT 1"), "25P02");
     await client.query("ROLLBACK");
+    expect(
+      (await client.query<{ cnt: string }>("SELECT count(*)::text AS cnt FROM copy_t")).rows[0].cnt,
+    ).to.equal("1");
 
-    // COPY FROM STDIN in extended Parse aborts earlier pipelined INSERT at Sync
+    // Extended pipelined INSERT + COPY FROM STDIN strips CopyInResponse ('G'), fails 57014, and rolls back INSERT
     raw.write(
       Buffer.concat([
         wireMsg("P", cstr("i1"), cstr("INSERT INTO copy_t VALUES (55)"), Buffer.from([0, 0])),
@@ -754,11 +795,98 @@ describe("PGliteMux", function (this: Mocha.Suite) {
       ]),
     );
     const pipeMsgs = await raw.readUntilReady();
+    expect(pipeMsgs.some((m) => m.type === "G")).to.be.false;
     const copyErr = pipeMsgs.find((m) => m.type === "E");
-    expect(copyErr && parseErrorFields(copyErr.body).C).to.equal("0A000");
+    expect(copyErr && parseErrorFields(copyErr.body).C).to.equal("57014");
     expect(
       (await client.query<{ cnt: string }>("SELECT count(*)::text AS cnt FROM copy_t")).rows[0].cnt,
-    ).to.equal("0");
+    ).to.equal("1");
+  });
+
+  it("ignores pipelined CopyData/CopyDone/CopyFail outside COPY mode without disconnecting", async () => {
+    harness = await attachMux(sharedDb);
+    const raw = await harness.connectRaw();
+    await raw.handshake();
+    raw.write(wireMsg("Q", cstr("CREATE TABLE copy_pipe (x int)")));
+    await raw.readUntilReady();
+
+    raw.write(
+      Buffer.concat([
+        wireMsg("Q", cstr("COPY copy_pipe FROM STDIN")),
+        wireMsg("d", Buffer.from("1\n")),
+        wireMsg("c"),
+        wireMsg("f", cstr("cancel")),
+        wireMsg("Q", cstr("SELECT 42 AS v")),
+      ]),
+    );
+    const copyMsgs = await raw.readUntilReady();
+    expect(copyMsgs.some((m) => m.type === "G")).to.be.false;
+    const copyErr = copyMsgs.find((m) => m.type === "E");
+    expect(copyErr && parseErrorFields(copyErr.body).C).to.equal("57014");
+
+    const okMsgs = await raw.readUntilReady();
+    expect(okMsgs.some((m) => m.type === "E")).to.be.false;
+    expect(okMsgs.find((m) => m.type === "D")?.body.toString("utf8")).to.include("42");
+  });
+
+  it("releases lock after Parse + Flush followed by simple Query, while keeping aborted batches intact", async () => {
+    harness = await attachMux(sharedDb, { idleTransactionTimeoutMs: 0 });
+    const raw = await harness.connectRaw();
+    const peer = await harness.connectPg();
+    await raw.handshake();
+
+    raw.write(
+      Buffer.concat([
+        wireMsg("P", cstr("pf_stmt"), cstr("SELECT 1"), Buffer.from([0, 0])),
+        wireMsg("H"),
+        wireMsg("Q", cstr("SELECT 7 AS v")),
+      ]),
+    );
+    expect((await raw.readOneFrame()).type).to.equal("1");
+    const qMsgs = await raw.readUntilReady();
+    expect(qMsgs.find((m) => m.type === "D")?.body.toString("utf8")).to.include("7");
+
+    // Lock must already be released (idleTransactionTimeoutMs is 0, so a leak would hang forever).
+    expect((await peer.query<{ v: number }>("SELECT 99 AS v")).rows[0].v).to.equal(99);
+
+    // Simple Query while batchAborted returns 0 bytes and must NOT mark mux dead or clear batchAborted.
+    raw.write(
+      Buffer.concat([
+        wireMsg("P", cstr("bad_stmt"), cstr("SELECT * FROM nonexistent_tbl"), Buffer.from([0, 0])),
+        wireMsg("Q", cstr("SELECT 1")),
+        wireMsg("S"),
+      ]),
+    );
+    const abortedMsgs = await raw.readUntilReady();
+    expect(abortedMsgs.filter((m) => m.type === "E")).to.have.lengthOf(1);
+    expect((await peer.query<{ v: number }>("SELECT 100 AS v")).rows[0].v).to.equal(100);
+  });
+
+  it("marks mux dead cleanly on LATIN1 encoding crash for both same-client and 2-client handoff", async () => {
+    // 1. Same-client 0-byte reply after SET client_encoding = 'LATIN1'
+    const db1 = await PGlite.create();
+    const h1 = await attachMux(db1);
+    try {
+      const c1 = await h1.connectPg();
+      await c1.query("SET client_encoding = 'LATIN1'");
+      await expectPgErrorCode(c1.query("SELECT 1"), "57P01", "FATAL");
+    } finally {
+      await h1.close();
+      await db1.close().catch(() => undefined);
+    }
+
+    // 2. Two-client handoff where SAVE_SESSION_SQL throws Emscripten TypeError
+    const db2 = await PGlite.create();
+    const h2 = await attachMux(db2);
+    try {
+      const c1 = await h2.connectPg();
+      const c2 = await h2.connectPg();
+      await c1.query("SET client_encoding = 'LATIN1'");
+      await expectPgErrorCode(c2.query("SELECT 1"), "57P01", "FATAL");
+    } finally {
+      await h2.close();
+      await db2.close().catch(() => undefined);
+    }
   });
 
   it("does not wedge the lock on a standalone idle Flush ('H')", async () => {
@@ -1049,5 +1177,40 @@ describe("SqlPostgresServer", function (this: Mocha.Suite) {
       idleClient.end().catch(() => undefined),
       txClient.end().catch(() => undefined),
     ]);
+  });
+
+  it("rejects pg.Client with 57P01 after mux dies and resolves stop() promptly", async () => {
+    const server = new SqlPostgresServer();
+    let killer: pg.Client | undefined;
+    let late: pg.Client | undefined;
+    try {
+      const netSrv = await server.start("127.0.0.1", 0);
+      const { port } = netSrv.address() as net.AddressInfo;
+
+      killer = new pg.Client({
+        host: "127.0.0.1",
+        port,
+        user: "postgres",
+        database: "postgres",
+      });
+      killer.on("error", () => undefined);
+      await killer.connect();
+      await killer.query("SET client_encoding = 'LATIN1'");
+      await expectPgErrorCode(killer.query("SELECT 1"), "57P01", "FATAL");
+
+      late = new pg.Client({
+        host: "127.0.0.1",
+        port,
+        user: "postgres",
+        database: "postgres",
+      });
+      late.on("error", () => undefined);
+      await expectPgErrorCode(late.connect(), "57P01", "FATAL");
+    } finally {
+      // Stop before ending clients to ensure dead-mux sockets never block server.close().
+      await server.stop();
+      await killer?.end().catch(() => undefined);
+      await late?.end().catch(() => undefined);
+    }
   });
 });

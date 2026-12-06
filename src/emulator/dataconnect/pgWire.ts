@@ -15,6 +15,9 @@ export const FrontendMessage = {
   Describe: 0x44,
   Execute: 0x45,
   Close: 0x43,
+  CopyData: 0x64,
+  CopyDone: 0x63,
+  CopyFail: 0x66,
   Sync: 0x53,
   Flush: 0x48,
   Terminate: 0x58,
@@ -25,6 +28,7 @@ export const BackendMessage = {
   ParameterStatus: 0x53,
   BackendKeyData: 0x4b,
   CommandComplete: 0x43,
+  CopyInResponse: 0x47,
   ReadyForQuery: 0x5a,
   ErrorResponse: 0x45,
 } as const;
@@ -185,6 +189,8 @@ export const encodeParse = (stmtName: string, sql: string): Buffer =>
   encodeFrame(FrontendMessage.Parse, cstr(stmtName), cstr(sql), Buffer.from([0, 0]));
 export const encodeClose = (target: "S" | "P", stmtName: string): Buffer =>
   encodeFrame(FrontendMessage.Close, Buffer.from(target, "ascii"), cstr(stmtName));
+export const encodeCopyFail = (message: string): Buffer =>
+  encodeFrame(FrontendMessage.CopyFail, cstr(message));
 export const encodeSync = (): Buffer => encodeFrame(FrontendMessage.Sync);
 
 /** Encodes BackendKeyData ('K'). */
@@ -216,7 +222,7 @@ export function decodeQuerySql(frame: Buffer): string {
 export function rewriteParseFrame(
   frame: Buffer,
   mapName: (origName: string) => string,
-): { rewritten: Buffer; origName: string; wireName: string; querySql: string } {
+): { rewritten: Buffer; origName: string; wireName: string } {
   const nameEnd = frame.indexOf(0, 5);
   if (nameEnd === -1) throw new FrameError("08P01", "malformed Parse: missing name terminator");
   const queryEnd = frame.indexOf(0, nameEnd + 1);
@@ -227,7 +233,6 @@ export function rewriteParseFrame(
     rewritten: replaceSlice(frame, 5, nameEnd, wireName),
     origName,
     wireName,
-    querySql: frame.toString("utf8", nameEnd + 1, queryEnd),
   };
 }
 
@@ -263,64 +268,52 @@ export interface BackendScanResult {
   sawError: boolean;
   sawReadyForQuery: boolean;
   txStatus?: TxStatus;
-  withoutReadyForQuery: Buffer;
+  payload: Buffer;
 }
 
-/** Scans a raw PGlite response buffer for errors and ReadyForQuery status. */
+/** Scans a raw PGlite response buffer, stripping CopyInResponse (and optionally ReadyForQuery). */
 export function scanBackendResponse(buf: Buffer, stripRfq: boolean): BackendScanResult {
   let sawError = false;
   let sawReadyForQuery = false;
   let txStatus: TxStatus | undefined;
-  const kept: Buffer[] = [];
-  let stripped = false;
+  let kept: Buffer[] | null = null;
   for (let off = 0; off + 5 <= buf.length; ) {
     const type = buf[off];
     const len = buf.readInt32BE(off + 1);
     const end = off + 1 + len;
     if (len < 4 || end > buf.length) break;
+    let strip = false;
     if (type === BackendMessage.ErrorResponse) {
       sawError = true;
+    } else if (type === BackendMessage.CopyInResponse) {
+      strip = true;
     } else if (type === BackendMessage.ReadyForQuery && len === 5) {
       sawReadyForQuery = true;
       const st = String.fromCharCode(buf[off + 5]);
       if (st === "I" || st === "T" || st === "E") txStatus = st;
-      if (stripRfq) {
-        stripped = true;
-        off = end;
-        continue;
-      }
+      if (stripRfq) strip = true;
     }
-    if (stripRfq) kept.push(buf.subarray(off, end));
+    if (strip) {
+      if (kept === null) kept = off > 0 ? [buf.subarray(0, off)] : [];
+    } else if (kept !== null) {
+      kept.push(buf.subarray(off, end));
+    }
     off = end;
   }
   return {
     sawError,
     sawReadyForQuery,
     txStatus,
-    withoutReadyForQuery: !stripRfq || !stripped ? buf : Buffer.concat(kept),
+    payload: kept === null ? buf : Buffer.concat(kept),
   };
 }
 
-const SQL_COMMENTS = /--[^\n]*|\/\*[\s\S]*?\*\//g;
+const LEADING_SQL_TRIVIA = /^(?:\s|--[^\n]*\n?|\/\*[\s\S]*?\*\/)+/;
 const SESSION_RESET_RE = /^(deallocate(?:\s+prepare)?|discard)\s+all\s*;?$/i;
-
-function stripSqlComments(sql: string): string {
-  return sql.replace(SQL_COMMENTS, " ");
-}
-
-/** Detects COPY ... FROM STDIN in any statement segment, which traps PGlite 0.4.6 WASM. */
-export function isCopyFromStdin(sql: string): boolean {
-  return stripSqlComments(sql)
-    .split(";")
-    .some((seg) => {
-      const trimmed = seg.trim();
-      return /^copy\b[\s\S]*\bfrom\s+stdin\b/i.test(trimmed) && !/\bto\s+stdout\b/i.test(trimmed);
-    });
-}
 
 /** Matches standalone DEALLOCATE [PREPARE] ALL or DISCARD ALL queries. */
 export function matchSessionResetCommand(sql: string): "DEALLOCATE ALL" | "DISCARD ALL" | null {
-  const match = SESSION_RESET_RE.exec(stripSqlComments(sql).trim());
+  const match = SESSION_RESET_RE.exec(sql.replace(LEADING_SQL_TRIVIA, "").trim());
   if (!match) return null;
   return match[1].toLowerCase().startsWith("discard") ? "DISCARD ALL" : "DEALLOCATE ALL";
 }
