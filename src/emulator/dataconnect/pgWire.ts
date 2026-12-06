@@ -29,6 +29,7 @@ export const BackendMessage = {
   BackendKeyData: 0x4b,
   CommandComplete: 0x43,
   CopyInResponse: 0x47,
+  EmptyQueryResponse: 0x49,
   ReadyForQuery: 0x5a,
   ErrorResponse: 0x45,
 } as const;
@@ -182,6 +183,8 @@ export const encodeParameterStatus = (name: string, value: string): Buffer =>
   encodeFrame(BackendMessage.ParameterStatus, cstr(name), cstr(value));
 export const encodeCommandComplete = (tag: string): Buffer =>
   encodeFrame(BackendMessage.CommandComplete, cstr(tag));
+export const encodeEmptyQueryResponse = (): Buffer =>
+  encodeFrame(BackendMessage.EmptyQueryResponse);
 export const encodeReadyForQuery = (status: TxStatus): Buffer =>
   encodeFrame(BackendMessage.ReadyForQuery, Buffer.from(status, "ascii"));
 export const encodeQuery = (sql: string): Buffer => encodeFrame(FrontendMessage.Query, cstr(sql));
@@ -308,8 +311,14 @@ export function scanBackendResponse(buf: Buffer, stripRfq: boolean): BackendScan
   };
 }
 
+const EMPTY_QUERY_RE = /^(?:[\s;]|--[^\r\n]*(?=[\r\n]|$))*$/;
 const LEADING_SQL_TRIVIA = /^(?:\s|--[^\n]*\n?|\/\*[\s\S]*?\*\/)+/;
 const SESSION_RESET_RE = /^(deallocate(?:\s+prepare)?|discard)\s+all\s*;?$/i;
+
+/** Matches empty simple queries (only whitespace, semicolons, and `--` comments). */
+export function isEmptyQuery(sql: string): boolean {
+  return EMPTY_QUERY_RE.test(sql);
+}
 
 /** Matches standalone DEALLOCATE [PREPARE] ALL or DISCARD ALL queries. */
 export function matchSessionResetCommand(

@@ -10,6 +10,7 @@ import {
   CANCEL_REQUEST_CODE,
   FrameBuffer,
   GSSENC_REQUEST_CODE,
+  isEmptyQuery,
   SSL_REQUEST_CODE,
   WireFrame,
 } from "./pgWire";
@@ -230,6 +231,19 @@ describe("pgWire", () => {
       if (off + 4096 < frame.length) expect(decoded).to.be.undefined;
     }
     expect(decoded?.raw.equals(frame)).to.be.true;
+  });
+
+  it("classifies empty simple queries safely without backtracking", () => {
+    for (const sql of ["", ";", "  ; ; ", "-- ping", "-- ping\n;"]) {
+      expect(isEmptyQuery(sql), JSON.stringify(sql)).to.be.true;
+    }
+    for (const sql of [
+      "/* a */ DELETE FROM t /* b */",
+      "-- x\rDELETE FROM t",
+      `${"-".repeat(80)}\nSELECT 1`,
+    ]) {
+      expect(isEmptyQuery(sql), JSON.stringify(sql)).to.be.false;
+    }
   });
 });
 
@@ -1025,6 +1039,31 @@ describe("PGliteMux", function (this: Mocha.Suite) {
     await holder.query("COMMIT");
     expect((await holder.query<{ v: number }>("SELECT v FROM keep_alive")).rows).to.deep.equal([
       { v: 42 },
+    ]);
+  });
+
+  it("short-circuits idle empty-query pings while another client holds a transaction", async () => {
+    harness = await attachMux(sharedDb, { idleTransactionTimeoutMs: 80 });
+    const holder = await harness.connectPg();
+    await holder.query("CREATE TABLE ping_t (v int)");
+
+    const pinger = await harness.connectRaw();
+    await pinger.handshake();
+
+    await holder.query("BEGIN");
+    await holder.query("INSERT INTO ping_t VALUES (1)");
+
+    for (const sql of [";", "-- ping"]) {
+      pinger.write(wireMsg("Q", cstr(sql)));
+      const msgs = await pinger.readUntilReady();
+      expect(msgs.map((m) => m.type)).to.deep.equal(["I", "Z"]);
+      expect(msgs[1].body.toString("ascii")).to.equal("I");
+    }
+
+    await new Promise((r) => setTimeout(r, 150));
+    await holder.query("COMMIT");
+    expect((await holder.query<{ v: number }>("SELECT v FROM ping_t")).rows).to.deep.equal([
+      { v: 1 },
     ]);
   });
 

@@ -10,6 +10,10 @@ const MISSING_STMT_NAME = "__mux_0";
 const COPY_FAIL_FRAME = wire.encodeCopyFail(
   "COPY FROM STDIN is not supported by the local PGlite emulator",
 );
+const EMPTY_QUERY_REPLY = Buffer.concat([
+  wire.encodeEmptyQueryResponse(),
+  wire.encodeReadyForQuery("I"),
+]);
 const DEAD_SESSION_MSG = "Database session terminated unexpectedly; restart the emulator.";
 
 const STARTUP_PARAM_ALLOWLIST: Readonly<Record<string, string>> = {
@@ -317,6 +321,24 @@ export class PGliteMux {
       this.clearIdleTimer();
       if (!client.processing) void this.processClientLoop(client);
       return;
+    }
+    if (
+      this.owner !== undefined &&
+      !client.queued &&
+      !client.closed &&
+      !client.inExtendedBatch &&
+      !client.batchAborted &&
+      !client.needsCleanup
+    ) {
+      while (
+        client.inbox.length > 0 &&
+        client.inbox[0].type === wire.FrontendMessage.Query &&
+        wire.isEmptyQuery(wire.decodeQuerySql(client.inbox[0].raw))
+      ) {
+        client.inbox.shift();
+        client.write(EMPTY_QUERY_REPLY);
+      }
+      if (client.inbox.length === 0) return;
     }
     this.enqueueClient(client);
   }
