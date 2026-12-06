@@ -328,6 +328,9 @@ export class PGliteMux {
       client.needsCleanup = true;
       this.enqueueClient(client);
     }
+    if (this.owner !== null && !this.hasLiveWaiters()) {
+      this.clearIdleTimer();
+    }
   }
 
   private releaseLock(): void {
@@ -357,9 +360,13 @@ export class PGliteMux {
     }
   }
 
+  private hasLiveWaiters(): boolean {
+    return this.queue.some((c) => !c.closed);
+  }
+
   private maybeArmIdleTimer(): void {
     if (this.idleTimeoutMs <= 0 || this.idleTimer !== null || this.unavailable) return;
-    if (!this.owner || this.owner.processing || this.queue.length === 0) {
+    if (!this.owner || this.owner.processing || !this.hasLiveWaiters()) {
       return;
     }
     if (this.backendTxStatus === "I" && !this.owner.inExtendedBatch) return;
@@ -370,7 +377,7 @@ export class PGliteMux {
         this.unavailable ||
         this.owner !== target ||
         target.processing ||
-        this.queue.length === 0
+        !this.hasLiveWaiters()
       ) {
         return;
       }

@@ -859,6 +859,41 @@ describe("PGliteMux", function (this: Mocha.Suite) {
     }
   });
 
+  it("does not evict idle tx when queued clients disconnect before timeout", async () => {
+    harness = await attachMux(sharedDb, { idleTransactionTimeoutMs: 120 });
+    const holder = await harness.connectPg();
+    await holder.query("CREATE TABLE keep_alive (v int)");
+
+    const cleanupPeer = await harness.connectRaw();
+    await cleanupPeer.handshake();
+    cleanupPeer.write(
+      Buffer.concat([
+        wireMsg("P", cstr("cleanup_stmt"), cstr("SELECT 1"), Buffer.from([0, 0])),
+        wireMsg("S"),
+      ]),
+    );
+    await cleanupPeer.readUntilReady();
+
+    const transientWaiter = await harness.connectRaw();
+    await transientWaiter.handshake();
+
+    await holder.query("BEGIN");
+    await holder.query("INSERT INTO keep_alive VALUES (42)");
+
+    // Disconnecting peer with prepared statement queues for cleanup; must not arm idle eviction.
+    cleanupPeer.destroy();
+    // Live waiter queues and arms the idle timer, then disconnects before timeout; must disarm it.
+    transientWaiter.write(wireMsg("Q", cstr("SELECT 1")));
+    await new Promise((r) => setTimeout(r, 20));
+    transientWaiter.destroy();
+
+    await new Promise((r) => setTimeout(r, 220));
+    await holder.query("COMMIT");
+    expect((await holder.query<{ v: number }>("SELECT v FROM keep_alive")).rows).to.deep.equal([
+      { v: 42 },
+    ]);
+  });
+
   it("drains concurrent stop() calls cleanly with an active tx client and queued client waiter", async () => {
     const h = (harness = await attachMux(sharedDb, { idleTransactionTimeoutMs: 0 }));
     const holder = await h.connectRaw();
