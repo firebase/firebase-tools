@@ -194,14 +194,14 @@ export class PGliteMux {
 
   private nextClientId = 1;
   private stmtSeq = 0;
-  private owner: MuxClient | null = null;
-  private lastSessionClient: MuxClient | null = null;
+  private owner?: MuxClient;
+  private lastSessionClient?: MuxClient;
   private backendTxStatus: wire.TxStatus = "I";
-  private idleTimer: NodeJS.Timeout | null = null;
+  private idleTimer?: NodeJS.Timeout;
   private draining = false;
   private stopped = false;
   private dead = false;
-  private stopPromise: Promise<void> | null = null;
+  private stopPromise?: Promise<void>;
 
   constructor(
     private readonly db: PGlite,
@@ -253,8 +253,8 @@ export class PGliteMux {
   private async stopImpl(): Promise<void> {
     this.stopped = true;
     this.abortAll("57P01", "terminating connection due to server shutdown");
-    if (this.owner && !this.owner.processing) this.owner = null;
-    if (this.owner !== null) {
+    if (this.owner && !this.owner.processing) this.owner = undefined;
+    if (this.owner !== undefined) {
       await new Promise<void>((resolve) => this.stopWaiters.push(resolve));
     }
   }
@@ -335,14 +335,14 @@ export class PGliteMux {
       client.needsCleanup = true;
       this.enqueueClient(client);
     }
-    if (this.owner !== null && !this.hasLiveWaiters()) {
+    if (this.owner !== undefined && !this.hasLiveWaiters()) {
       this.clearIdleTimer();
     }
   }
 
   private releaseLock(): void {
     this.clearIdleTimer();
-    this.owner = null;
+    this.owner = undefined;
     this.pump();
   }
 
@@ -350,7 +350,7 @@ export class PGliteMux {
     if (this.draining) return;
     this.draining = true;
     try {
-      while (this.owner === null && !this.unavailable) {
+      while (this.owner === undefined && !this.unavailable) {
         const next = this.queue.shift();
         if (!next) break;
         next.queued = false;
@@ -359,7 +359,7 @@ export class PGliteMux {
         void this.processClientLoop(next);
         break;
       }
-      if (this.owner === null && this.unavailable) {
+      if (this.owner === undefined && this.unavailable) {
         for (const resolve of this.stopWaiters.splice(0)) resolve();
       }
     } finally {
@@ -372,14 +372,14 @@ export class PGliteMux {
   }
 
   private maybeArmIdleTimer(): void {
-    if (this.idleTimeoutMs <= 0 || this.idleTimer !== null || this.unavailable) return;
+    if (this.idleTimeoutMs <= 0 || this.idleTimer !== undefined || this.unavailable) return;
     if (!this.owner || this.owner.processing || !this.hasLiveWaiters()) {
       return;
     }
     if (this.backendTxStatus === "I" && !this.owner.inExtendedBatch) return;
     const target = this.owner;
     this.idleTimer = setTimeout(() => {
-      this.idleTimer = null;
+      this.idleTimer = undefined;
       if (
         this.unavailable ||
         this.owner !== target ||
@@ -399,9 +399,9 @@ export class PGliteMux {
   }
 
   private clearIdleTimer(): void {
-    if (this.idleTimer !== null) {
+    if (this.idleTimer !== undefined) {
       clearTimeout(this.idleTimer);
-      this.idleTimer = null;
+      this.idleTimer = undefined;
     }
   }
 
@@ -486,7 +486,7 @@ export class PGliteMux {
 
       case wire.FrontendMessage.Query: {
         const sql = wire.decodeQuerySql(frame.raw);
-        const resetCmd = !client.inExtendedBatch ? wire.matchSessionResetCommand(sql) : null;
+        const resetCmd = !client.inExtendedBatch ? wire.matchSessionResetCommand(sql) : undefined;
         if (resetCmd === "DEALLOCATE ALL" && this.backendTxStatus !== "E") {
           if (this.clients.size === 1) {
             const reply = await this.execRawCopy(frame.raw, true);
@@ -513,7 +513,7 @@ export class PGliteMux {
               client.savedSessionUser = undefined;
               client.savedRole = undefined;
               client.savedSettings = [];
-              this.lastSessionClient = null;
+              this.lastSessionClient = undefined;
               // PGlite 0.4.6 treats RESET SESSION AUTHORIZATION (part of DISCARD ALL) as a no-op.
               await this.execRawCopy(
                 wire.encodeQuery(`SET SESSION AUTHORIZATION ${quoteIdent(BOOT_USER)}`),
@@ -667,7 +667,7 @@ export class PGliteMux {
         }
         // Security invariant: never allow a client to fall back to superuser on failed restore.
         await this.resetBackendSession().catch(() => undefined);
-        this.lastSessionClient = null;
+        this.lastSessionClient = undefined;
         incoming.failAndClose(
           getPgErrorCode(err) ?? "28000",
           `failed to restore session state: ${getErrMessage(err)}`,
@@ -680,7 +680,7 @@ export class PGliteMux {
   }
 
   private async saveAndResetOutgoingSession(): Promise<boolean> {
-    if (this.lastSessionClient === null) return true;
+    if (this.lastSessionClient === undefined) return true;
     const outgoing = this.lastSessionClient;
     if (!outgoing.closed) {
       try {
@@ -704,7 +704,7 @@ export class PGliteMux {
           this.markDead(err);
           return false;
         }
-        this.lastSessionClient = null;
+        this.lastSessionClient = undefined;
         this.logger?.warn(
           `PGliteMux failed to save session for client #${outgoing.id}: ${getErrMessage(err)}`,
         );
@@ -723,7 +723,7 @@ export class PGliteMux {
       }
       throw err;
     }
-    this.lastSessionClient = null;
+    this.lastSessionClient = undefined;
     return true;
   }
 
@@ -787,7 +787,7 @@ export class PGliteMux {
         true,
       );
       await this.execRawCopy(wire.encodeQuery("DISCARD ALL"), true);
-      this.lastSessionClient = null;
+      this.lastSessionClient = undefined;
       return;
     }
 
@@ -797,7 +797,7 @@ export class PGliteMux {
     }
     if (forceReset || this.lastSessionClient === client) {
       await run(() => this.resetBackendSession());
-      this.lastSessionClient = null;
+      this.lastSessionClient = undefined;
     }
   }
 }

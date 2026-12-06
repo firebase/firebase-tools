@@ -6,7 +6,13 @@ import * as path from "node:path";
 import { PGlite } from "@electric-sql/pglite";
 import * as pg from "pg";
 
-import { CANCEL_REQUEST_CODE, FrameBuffer, GSSENC_REQUEST_CODE, SSL_REQUEST_CODE } from "./pgWire";
+import {
+  CANCEL_REQUEST_CODE,
+  FrameBuffer,
+  GSSENC_REQUEST_CODE,
+  SSL_REQUEST_CODE,
+  WireFrame,
+} from "./pgWire";
 import { PGliteMux, PGliteMuxOptions } from "./pgliteMux";
 import { SqlPostgresServer } from "./sqlPostgresServer";
 
@@ -217,11 +223,11 @@ describe("pgWire", () => {
     const sql = `SELECT '${"a".repeat(2 * 1024 * 1024 + 4096)}'`;
     const frame = wireMsg("Q", cstr(sql));
 
-    let decoded = null;
+    let decoded: WireFrame | undefined;
     for (let off = 0; off < frame.length; off += 4096) {
       fb.push(frame.subarray(off, Math.min(frame.length, off + 4096)));
       decoded = fb.readMessage();
-      if (off + 4096 < frame.length) expect(decoded).to.be.null;
+      if (off + 4096 < frame.length) expect(decoded).to.be.undefined;
     }
     expect(decoded?.raw.equals(frame)).to.be.true;
   });

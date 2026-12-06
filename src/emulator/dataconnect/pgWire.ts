@@ -68,13 +68,13 @@ export class FrameBuffer {
     this.totalBytes += chunk.length;
   }
 
-  public readStartupPacket(): StartupPacket | null {
-    if (this.totalBytes < 4) return null;
+  public readStartupPacket(): StartupPacket | undefined {
+    if (this.totalBytes < 4) return undefined;
     const len = this.peekInt32BE(0);
     if (len < 8 || len > MAX_STARTUP_PACKET_BYTES) {
       throw new FrameError("08P01", `invalid startup packet length: ${len}`);
     }
-    if (this.totalBytes < len) return null;
+    if (this.totalBytes < len) return undefined;
     const buf = this.consume(len);
     const code = buf.readInt32BE(4);
     if (code === SSL_REQUEST_CODE || code === GSSENC_REQUEST_CODE) {
@@ -101,13 +101,13 @@ export class FrameBuffer {
     return { kind: "startup", params };
   }
 
-  public readMessage(): WireFrame | null {
-    if (this.totalBytes < 5) return null;
+  public readMessage(): WireFrame | undefined {
+    if (this.totalBytes < 5) return undefined;
     const len = this.peekInt32BE(1);
     if (len < 4 || len > MAX_FRAME_BYTES) {
       throw new FrameError("08P01", `invalid message length: ${len}`);
     }
-    if (this.totalBytes < 1 + len) return null;
+    if (this.totalBytes < 1 + len) return undefined;
     const raw = this.consume(1 + len);
     return { type: raw[0], raw };
   }
@@ -276,7 +276,7 @@ export function scanBackendResponse(buf: Buffer, stripRfq: boolean): BackendScan
   let sawError = false;
   let sawReadyForQuery = false;
   let txStatus: TxStatus | undefined;
-  let kept: Buffer[] | null = null;
+  let kept: Buffer[] | undefined;
   for (let off = 0; off + 5 <= buf.length; ) {
     const type = buf[off];
     const len = buf.readInt32BE(off + 1);
@@ -294,8 +294,8 @@ export function scanBackendResponse(buf: Buffer, stripRfq: boolean): BackendScan
       if (stripRfq) strip = true;
     }
     if (strip) {
-      if (kept === null) kept = off > 0 ? [buf.subarray(0, off)] : [];
-    } else if (kept !== null) {
+      if (kept === undefined) kept = off > 0 ? [buf.subarray(0, off)] : [];
+    } else if (kept !== undefined) {
       kept.push(buf.subarray(off, end));
     }
     off = end;
@@ -304,7 +304,7 @@ export function scanBackendResponse(buf: Buffer, stripRfq: boolean): BackendScan
     sawError,
     sawReadyForQuery,
     txStatus,
-    payload: kept === null ? buf : Buffer.concat(kept),
+    payload: kept === undefined ? buf : Buffer.concat(kept),
   };
 }
 
@@ -312,8 +312,10 @@ const LEADING_SQL_TRIVIA = /^(?:\s|--[^\n]*\n?|\/\*[\s\S]*?\*\/)+/;
 const SESSION_RESET_RE = /^(deallocate(?:\s+prepare)?|discard)\s+all\s*;?$/i;
 
 /** Matches standalone DEALLOCATE [PREPARE] ALL or DISCARD ALL queries. */
-export function matchSessionResetCommand(sql: string): "DEALLOCATE ALL" | "DISCARD ALL" | null {
+export function matchSessionResetCommand(
+  sql: string,
+): "DEALLOCATE ALL" | "DISCARD ALL" | undefined {
   const match = SESSION_RESET_RE.exec(sql.replace(LEADING_SQL_TRIVIA, "").trim());
-  if (!match) return null;
+  if (!match) return undefined;
   return match[1].toLowerCase().startsWith("discard") ? "DISCARD ALL" : "DEALLOCATE ALL";
 }
