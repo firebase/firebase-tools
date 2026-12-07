@@ -1,4 +1,5 @@
 - Fixed `firebase deploy --only functions` requiring permission to act as the App Engine default service account. The deploy now checks the service accounts the functions will actually run as (#11227).
+- Updated `qs`, `fast-uri`, `ip-address` and `stream-json` to resolve moderate severity security advisories.
 - Updated `glob` to `^14.0.6` and transitive `minimatch` floors to `^11.0.8` to resolve `glob` and `minimatch` security advisories.
 - Updated `tar` override to `^8.1.2` in the `firebase-cli` Docker image to resolve `tar` security advisories.
 - Fixed CVE-2026-137199 by updating `cross-spawn` to `^7.1.2`.
