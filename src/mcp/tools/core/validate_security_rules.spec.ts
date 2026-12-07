@@ -103,4 +103,17 @@ describe("validate_security_rules tool", () => {
       text: `Error: No default Realtime Database instance found for project ${PROJECT_ID}`,
     });
   });
+
+  it("returns an error when the default rtdb instance lookup fails", async () => {
+    (defaultInstance.getDefaultDatabaseInstance as sinon.SinonStub).rejects(
+      new Error("permission denied"),
+    );
+
+    const result = await validate_security_rules.fn({ type: "rtdb", source: RULES }, context);
+
+    expect(result.isError).to.be.true;
+    expect(result.content[0]).to.deep.include({
+      text: "Error: Failed to look up the default Realtime Database instance: permission denied",
+    });
+  });
 });

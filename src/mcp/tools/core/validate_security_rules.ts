@@ -128,7 +128,14 @@ export const validate_security_rules = tool(
     }
 
     if (type === "rtdb") {
-      const instance = await getDefaultDatabaseInstance(projectId);
+      let instance: string;
+      try {
+        instance = await getDefaultDatabaseInstance(projectId);
+      } catch (e: unknown) {
+        return mcpError(
+          `Failed to look up the default Realtime Database instance: ${getErrMsg(e)}`,
+        );
+      }
       if (!instance) {
         return mcpError(`No default Realtime Database instance found for project ${projectId}`);
       }
