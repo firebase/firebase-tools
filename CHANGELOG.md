@@ -1,5 +1,6 @@
 - Fixed the function discovery timeout error to name `FUNCTIONS_DISCOVERY_TIMEOUT` and report the elapsed time in seconds, the unit the variable accepts.
 - `FUNCTIONS_DISCOVERY_TIMEOUT` now accepts an explicit `s` or `ms` suffix, warns when a bare value looks like milliseconds, and ignores values it cannot parse with a warning.
+- Updated `ws` to `^8.23.0` to resolve GHSA-37g9-w4hg-h9qr.
 - Updated `qs`, `fast-uri`, `ip-address` and `stream-json` to resolve moderate severity security advisories.
 - Updated `glob` to `^14.0.6` and transitive `minimatch` floors to `^11.0.8` to resolve `glob` and `minimatch` security advisories.
 - Updated `tar` override to `^8.1.2` in the `firebase-cli` Docker image to resolve `tar` security advisories.
