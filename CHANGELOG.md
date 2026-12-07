@@ -1,3 +1,4 @@
+- Fixed the MCP server staying alive after its client closes stdin. `firebase mcp` now exits when stdin ends, instead of leaving orphaned processes running. (#11652)
 - Updated `glob` to `^14.0.6` and transitive `minimatch` floors to `^11.0.8` to resolve `glob` and `minimatch` security advisories.
 - Updated `tar` override to `^8.1.2` in the `firebase-cli` Docker image to resolve `tar` security advisories.
 - Fixed CVE-2026-137199 by updating `cross-spawn` to `^7.1.2`.
