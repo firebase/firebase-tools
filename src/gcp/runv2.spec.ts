@@ -8,6 +8,7 @@ import { CODEBASE_LABEL } from "../functions/constants";
 import { Client } from "../apiv2";
 import { FirebaseError } from "../error";
 import * as poller from "../operation-poller";
+import { logger } from "../logger";
 
 describe("runv2", () => {
   const PROJECT_ID = "project-id";
