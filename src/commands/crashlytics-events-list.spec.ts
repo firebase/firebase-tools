@@ -48,7 +48,7 @@ describe("crashlytics:events:list", () => {
   });
 
   it("should explain in --help which ID to pass to crashlytics:events:get", () => {
-    const helpText = (command as unknown as { helpText: string }).helpText;
+    const helpText = Reflect.get(command, "helpText") as string;
     expect(helpText).to.include(
       `To fetch a listed event with 'crashlytics:events:get', pass the last segment of its "name"`,
     );

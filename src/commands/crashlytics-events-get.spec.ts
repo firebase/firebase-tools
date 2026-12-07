@@ -107,7 +107,7 @@ describe("crashlytics:events:get", () => {
   });
 
   it("should document the 100-ID limit and accepted ID formats in --help", () => {
-    const helpText = (command as unknown as { helpText: string }).helpText;
+    const helpText = Reflect.get(command, "helpText") as string;
     expect(helpText).to.include("Gets up to 100 Crashlytics events per call");
     expect(helpText).to.include("Android/Apple apps:  <sessionId>_<eventId>");
     expect(helpText).to.include('The numeric "eventId"');

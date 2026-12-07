@@ -21,7 +21,7 @@ const CRASHLYTICS_COMMANDS: ReadonlyArray<[string, Command]> = [
 /** Registers a command on a fresh Commander program and returns its option help, whitespace-collapsed. */
 function optionHelp(name: string, command: Command): string {
   const cli = new program.Command();
-  const client: CLIClient = { cli: cli as unknown as typeof program, errorOut: sinon.stub() };
+  const client: CLIClient = { cli: cli as typeof program, errorOut: sinon.stub() };
   command.register(client);
   const registered = cli.commands.find((cmd) => cmd.name() === name);
   if (!registered) {
@@ -31,7 +31,7 @@ function optionHelp(name: string, command: Command): string {
 }
 
 function helpText(command: Command): string {
-  return (command as unknown as { helpText: string }).helpText;
+  return Reflect.get(command, "helpText") as string;
 }
 
 describe("crashlytics command --help", () => {
