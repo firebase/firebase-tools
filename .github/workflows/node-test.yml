@@ -45,6 +45,7 @@ jobs:
       - run: npm i -g npm@9.5
       - run: npm ci
       - run: npm run lint:changed-files
+        if: contains(fromJSON('["pull_request", "merge_group"]'), github.event_name)
       - run: npm run lint:quiet
       - run: npm run test:compile
       - run: npm run lint
