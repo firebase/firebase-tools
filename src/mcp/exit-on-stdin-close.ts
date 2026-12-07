@@ -8,6 +8,10 @@ export function exitOnStdinClose(stdin: Readable, server: Server): void {
     stdin.off("close", close);
     void server.close();
   };
+  if (stdin.readableEnded || stdin.destroyed || stdin.closed) {
+    close();
+    return;
+  }
   stdin.once("end", close);
   stdin.once("close", close);
 }

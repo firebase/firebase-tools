@@ -47,6 +47,31 @@ describe("exitOnStdinClose", () => {
     expect(exitStub).to.have.been.calledOnceWithExactly(0);
   });
 
+  it("exits with code 0 when stdin already ended before the call", async () => {
+    exitStub.resetHistory();
+    const ended = new PassThrough();
+    const closed = new Promise((resolve) => ended.once("close", resolve));
+    ended.resume();
+    ended.end();
+    await closed;
+
+    exitOnStdinClose(ended, server);
+    await new Promise((resolve) => setImmediate(resolve));
+
+    expect(exitStub).to.have.been.calledOnceWithExactly(0);
+  });
+
+  it("exits with code 0 when stdin was destroyed before the call", async () => {
+    exitStub.resetHistory();
+    const destroyed = new PassThrough();
+    destroyed.destroy();
+
+    exitOnStdinClose(destroyed, server);
+    await new Promise((resolve) => setImmediate(resolve));
+
+    expect(exitStub).to.have.been.calledOnceWithExactly(0);
+  });
+
   it("keeps running while stdin is open", async () => {
     stdin.write("");
     await new Promise((resolve) => setImmediate(resolve));
