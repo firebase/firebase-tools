@@ -1,4 +1,5 @@
 - Fixed `functions.ignore` patterns containing a `/`, such as `deployment/*`, so they match paths relative to the functions source directory, in both deploys and the Functions emulator. The emulator no longer matches patterns containing a `/` at any depth. (#8131)
+- Updated `qs`, `fast-uri`, `ip-address` and `stream-json` to resolve moderate severity security advisories.
 - Updated `glob` to `^14.0.6` and transitive `minimatch` floors to `^11.0.8` to resolve `glob` and `minimatch` security advisories.
 - Updated `tar` override to `^8.1.2` in the `firebase-cli` Docker image to resolve `tar` security advisories.
 - Fixed CVE-2026-137199 by updating `cross-spawn` to `^7.1.2`.
