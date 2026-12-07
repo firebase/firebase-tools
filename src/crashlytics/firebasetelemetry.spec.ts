@@ -48,7 +48,7 @@ describe("firebasetelemetry", () => {
         enablementState: "ENABLED",
       };
 
-      nock(firebaseTelemetryAdminOrigin())
+      nock(firebaseTelemetryAdminOrigin("us-central1"))
         .post(
           "/v1alpha/projects/test-project/locations/us-central1/configs?configId=1-123-web-456",
           regionalReqConfig,
@@ -77,13 +77,13 @@ describe("firebasetelemetry", () => {
         enablementState: "ENABLED",
       };
 
-      nock(firebaseTelemetryAdminOrigin())
+      nock(firebaseTelemetryAdminOrigin("us-central1"))
         .post(
           "/v1alpha/projects/test-project/locations/us-central1/configs?configId=1-123-web-456",
           regionalReqConfig,
         )
         .reply(409, { error: { status: "ALREADY_EXISTS" } });
-      nock(firebaseTelemetryAdminOrigin())
+      nock(firebaseTelemetryAdminOrigin("us-central1"))
         .patch(
           "/v1alpha/projects/test-project/locations/us-central1/configs/1-123-web-456?updateMask=samplingRate",
           regionalReqConfig,

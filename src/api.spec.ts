@@ -12,6 +12,7 @@ describe("api", () => {
   afterEach(() => {
     delete process.env.FIRESTORE_EMULATOR_HOST;
     delete process.env.FIRESTORE_URL;
+    delete process.env.FIREBASE_TELEMETRY_ADMIN_URL;
 
     // This is dirty, but utils keeps stateful overrides and we need to clear it
     utils.envOverrides.length = 0;
@@ -34,5 +35,34 @@ describe("api", () => {
 
     const api = require("./api");
     expect(api.firestoreOriginOrEmulator()).to.eq("http://localhost:8080");
+  });
+
+  describe("firebaseTelemetryAdminOrigin", () => {
+    it("should return the global origin when location is omitted, empty, or global", () => {
+      const api = require("./api");
+      expect(api.firebaseTelemetryAdminOrigin()).to.eq(
+        "https://firebasetelemetryadmin.googleapis.com",
+      );
+      expect(api.firebaseTelemetryAdminOrigin("")).to.eq(
+        "https://firebasetelemetryadmin.googleapis.com",
+      );
+      expect(api.firebaseTelemetryAdminOrigin("global")).to.eq(
+        "https://firebasetelemetryadmin.googleapis.com",
+      );
+    });
+
+    it("should return the regional origin when a non-global location is provided", () => {
+      const api = require("./api");
+      expect(api.firebaseTelemetryAdminOrigin("us-central1")).to.eq(
+        "https://us-central1-firebasetelemetryadmin.googleapis.com",
+      );
+    });
+
+    it("should override with FIREBASE_TELEMETRY_ADMIN_URL", () => {
+      process.env.FIREBASE_TELEMETRY_ADMIN_URL = "http://localhost:9000";
+
+      const api = require("./api");
+      expect(api.firebaseTelemetryAdminOrigin("us-central1")).to.eq("http://localhost:9000");
+    });
   });
 });

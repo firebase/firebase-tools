@@ -130,11 +130,13 @@ export const messagingApiOrigin = (): string =>
   utils.envOverride("FIREBASE_MESSAGING_CONFIG_URL", "https://fcm.googleapis.com");
 export const crashlyticsApiOrigin = (): string =>
   utils.envOverride("FIREBASE_CRASHLYTICS_URL", "https://firebasecrashlytics.googleapis.com");
-export const firebaseTelemetryAdminOrigin = (): string =>
-  utils.envOverride(
-    "FIREBASE_TELEMETRY_ADMIN_URL",
-    "https://firebasetelemetryadmin.googleapis.com",
-  );
+export const firebaseTelemetryAdminOrigin = (location?: string): string => {
+  const normalizedLocation = location?.trim().toLowerCase();
+  const prefix =
+    normalizedLocation && normalizedLocation !== "global" ? `${normalizedLocation}-` : "";
+  const origin = `https://${prefix}firebasetelemetryadmin.googleapis.com`;
+  return utils.envOverride("FIREBASE_TELEMETRY_ADMIN_URL", origin);
+};
 export const resourceManagerOrigin = (): string =>
   utils.envOverride("FIREBASE_RESOURCEMANAGER_URL", "https://cloudresourcemanager.googleapis.com");
 export const rulesOrigin = (): string =>
