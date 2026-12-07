@@ -159,33 +159,107 @@ describe("crashlytics commandUtils", () => {
         .be.true;
     });
 
-    it("should prompt when file exists and write if confirmed", async () => {
-      sinon.stub(fs, "existsSync").returns(true);
-      const writeStub = sinon.stub(fs, "outputFileSync");
-      const confirmStub = sinon.stub(prompt, "confirm").resolves(true);
+    describe("when the output file already exists", () => {
+      let dir: string;
+      let outputPath: string;
+      let originalGlobalNonInteractive: boolean;
 
-      const wrote = await writeOutputFileIfRequested({ id: "123" }, {
-        output: "/tmp/out.json",
-        force: true,
-        nonInteractive: false,
-      } as CrashlyticsCommandOptions);
+      beforeEach(() => {
+        originalGlobalNonInteractive = prompt.isNonInteractive();
+        prompt.setNonInteractive(false);
+        dir = fs.mkdtempSync(path.join(os.tmpdir(), "crashlytics-out-"));
+        outputPath = path.join(dir, "out.json");
+        fs.writeFileSync(outputPath, "original");
+      });
 
-      expect(wrote).to.be.true;
-      expect(confirmStub.calledOnce).to.be.true;
-      expect(writeStub.calledOnce).to.be.true;
-    });
+      afterEach(() => {
+        prompt.setNonInteractive(originalGlobalNonInteractive);
+        fs.removeSync(dir);
+      });
 
-    it("should not write file when overwrite prompt is declined", async () => {
-      sinon.stub(fs, "existsSync").returns(true);
-      const writeStub = sinon.stub(fs, "outputFileSync");
-      sinon.stub(prompt, "confirm").resolves(false);
+      it("should prompt in interactive mode and overwrite if confirmed", async () => {
+        const confirmStub = sinon.stub(prompt, "confirm").resolves(true);
 
-      const wrote = await writeOutputFileIfRequested({ id: "123" }, {
-        output: "/tmp/out.json",
-      } as CrashlyticsCommandOptions);
+        const wrote = await writeOutputFileIfRequested({ id: "123" }, {
+          output: outputPath,
+          nonInteractive: false,
+        } as CrashlyticsCommandOptions);
 
-      expect(wrote).to.be.true;
-      expect(writeStub.called).to.be.false;
+        expect(wrote).to.be.true;
+        expect(confirmStub.calledOnce).to.be.true;
+        expect(confirmStub.firstCall.args[0]).to.deep.include({
+          message: `File ${outputPath} already exists. Overwrite?`,
+          nonInteractive: false,
+        });
+        expect(fs.readFileSync(outputPath, "utf8")).to.equal('{\n  "id": "123"\n}\n');
+      });
+
+      it("should prompt in interactive mode and keep the file if declined", async () => {
+        const confirmStub = sinon.stub(prompt, "confirm").resolves(false);
+
+        const wrote = await writeOutputFileIfRequested({ id: "123" }, {
+          output: outputPath,
+          nonInteractive: false,
+        } as CrashlyticsCommandOptions);
+
+        expect(wrote).to.be.true;
+        expect(confirmStub.calledOnce).to.be.true;
+        expect(fs.readFileSync(outputPath, "utf8")).to.equal("original");
+      });
+
+      it("should throw an actionable --force error with --non-interactive and no --force", async () => {
+        const confirmSpy = sinon.spy(prompt, "confirm");
+
+        const err = await writeOutputFileIfRequested({ id: "123" }, {
+          output: outputPath,
+          nonInteractive: true,
+        } as CrashlyticsCommandOptions).catch((e: unknown) => e);
+
+        expect(err).to.be.instanceOf(FirebaseError);
+        expect((err as FirebaseError).message).to.equal(
+          `File ${outputPath} already exists. Pass --force to overwrite.`,
+        );
+        expect((err as FirebaseError).exit).to.equal(1);
+
+        expect(confirmSpy.called).to.be.false;
+        expect(fs.readFileSync(outputPath, "utf8")).to.equal("original");
+      });
+
+      it("should throw the --force error when non-interactive is set globally (e.g. --json)", async () => {
+        prompt.setNonInteractive(true);
+        const confirmSpy = sinon.spy(prompt, "confirm");
+
+        await expect(
+          writeOutputFileIfRequested({ id: "123" }, {
+            output: outputPath,
+          } as CrashlyticsCommandOptions),
+        ).to.be.rejectedWith(FirebaseError, /Pass --force to overwrite\.$/);
+
+        expect(confirmSpy.called).to.be.false;
+        expect(fs.readFileSync(outputPath, "utf8")).to.equal("original");
+      });
+
+      it("should overwrite without prompting with --non-interactive and --force", async () => {
+        const wrote = await writeOutputFileIfRequested({ id: "123" }, {
+          output: outputPath,
+          nonInteractive: true,
+          force: true,
+        } as CrashlyticsCommandOptions);
+
+        expect(wrote).to.be.true;
+        expect(fs.readFileSync(outputPath, "utf8")).to.equal('{\n  "id": "123"\n}\n');
+      });
+
+      it("should overwrite without prompting with --force in interactive mode", async () => {
+        const wrote = await writeOutputFileIfRequested({ id: "123" }, {
+          output: outputPath,
+          nonInteractive: false,
+          force: true,
+        } as CrashlyticsCommandOptions);
+
+        expect(wrote).to.be.true;
+        expect(fs.readFileSync(outputPath, "utf8")).to.equal('{\n  "id": "123"\n}\n');
+      });
     });
 
     it("should create missing parent directories for --output", async () => {
