@@ -2,7 +2,7 @@ import { expect } from "chai";
 import { load } from "js-yaml";
 import * as sinon from "sinon";
 import * as events from "../../../crashlytics/events";
-import { ErrorType, Event } from "../../../crashlytics/types";
+import { ErrorType, Event, Frame } from "../../../crashlytics/types";
 import { McpContext } from "../../types";
 import { batch_get_events, list_events } from "./events";
 
@@ -33,6 +33,17 @@ describe("crashlytics events MCP tools", () => {
       },
     ],
   };
+
+  function eventWithFrames(count: number): Event {
+    const frames: Frame[] = Array.from({ length: count }, (_, i) => ({
+      symbol: `frame${i + 1}`,
+      file: "Main.kt",
+      line: i + 1,
+    }));
+    return {
+      exceptions: [{ type: "java.lang.RuntimeException", exceptionMessage: "boom", frames }],
+    };
+  }
 
   beforeEach(() => {
     sandbox = sinon.createSandbox();
@@ -100,6 +111,47 @@ describe("crashlytics events MCP tools", () => {
       expect(parsed[0].threads).to.equal(
         "Thread: main (crashed)\nat App.crash (App.swift:42)\nat App.main (App.swift:10)",
       );
+    });
+  });
+
+  describe("maxFrames", () => {
+    it("truncates stack traces to 20 frames by default", async () => {
+      listEventsStub.resolves({ events: [eventWithFrames(25)] });
+
+      const result = await list_events.fn(
+        { appId: APP_ID, filter: { issueId: ISSUE_ID }, pageSize: 1 },
+        MOCK_CONTEXT,
+      );
+
+      const text = (result.content[0] as { text: string }).text;
+      expect(text).to.include("at frame20 ");
+      expect(text).to.not.include("at frame21 ");
+      expect(text).to.include("... frames omitted ...");
+    });
+
+    it("includes more frames when maxFrames is raised", async () => {
+      listEventsStub.resolves({ events: [eventWithFrames(25)] });
+
+      const result = await list_events.fn(
+        { appId: APP_ID, filter: { issueId: ISSUE_ID }, pageSize: 1, maxFrames: 100 },
+        MOCK_CONTEXT,
+      );
+
+      const text = (result.content[0] as { text: string }).text;
+      expect(text).to.include("at frame25 ");
+      expect(text).to.not.include("... frames omitted ...");
+    });
+
+    it("passes maxFrames through when batch getting events", async () => {
+      const names = [`projects/1234567890/apps/${APP_ID}/events/evt-1`];
+      batchGetEventsStub.resolves({ events: [eventWithFrames(25)] });
+
+      const result = await batch_get_events.fn({ appId: APP_ID, names, maxFrames: 5 }, MOCK_CONTEXT);
+
+      const text = (result.content[0] as { text: string }).text;
+      expect(text).to.include("at frame5 ");
+      expect(text).to.not.include("at frame6 ");
+      expect(text).to.include("... frames omitted ...");
     });
   });
 });
