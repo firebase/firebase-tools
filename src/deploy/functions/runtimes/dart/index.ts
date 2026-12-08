@@ -3,6 +3,7 @@ import * as path from "path";
 import { promisify } from "util";
 import * as spawn from "cross-spawn";
 import { ChildProcess } from "child_process";
+import * as semver from "semver";
 
 import * as runtimes from "..";
 import * as backend from "../../backend";
@@ -15,7 +16,6 @@ import { Build } from "../../build";
 import { EmulatorRegistry } from "../../../../emulator/registry";
 import { Emulators } from "../../../../emulator/types";
 import * as experiments from "../../../../experiments";
-import { DartVersionFeatures } from "./features";
 
 /**
  * Create a runtime delegate for the Dart runtime, if applicable.
@@ -46,14 +46,21 @@ export async function tryCreateDelegate(
   return Promise.resolve(new Delegate(context.projectId, context.sourceDir, runtime));
 }
 
+/**
+ * Minimum Dart SDK version required.
+ * Dart 3.13.3+ is needed for `dart build cli` to support cross-compilation flags
+ * (--target-os, --target-arch).
+ */
+const MIN_DART_SDK_VERSION = "3.13.3";
+
 /** Default entry point for Dart functions projects. */
 export const DART_ENTRY_POINT = "bin/server.dart";
 
-/** Path to the executable produced by `dart compile exe`, used below the native-assets language version threshold. */
-export const DART_COMPILE_EXE_PATH = "bin/server";
-
-/** Path to the bundle (executable, shared libraries, and metadata) produced by `dart build cli` for native-build-hook projects. */
+/** Path to the executable produced by `dart build cli` for a linux-x64 target. */
 export const DART_BUNDLE_EXECUTABLE_PATH = "build/cli/linux_x64/bundle/bin/server";
+
+/** Startup command emitted by `firebase_functions` < 0.8.0 (and projects targeting Dart < 3.13). */
+const LEGACY_DART_COMMAND = "./bin/server";
 
 export class Delegate implements runtimes.RuntimeDelegate {
   public readonly language = "dart";
@@ -70,7 +77,7 @@ export class Delegate implements runtimes.RuntimeDelegate {
   ) {}
 
   async validate(): Promise<void> {
-    // Verify the Dart binary exists.
+    // Verify the Dart binary exists and meets the minimum version requirement.
     const result = spawn.sync(this.bin, ["--version"], {
       encoding: "utf8",
       timeout: 10_000,
@@ -81,8 +88,22 @@ export class Delegate implements runtimes.RuntimeDelegate {
         `Could not find a Dart SDK. Make sure the '${this.bin}' command is available on your PATH.`,
       );
     }
-    // `dart --version` outputs e.g. "Dart SDK version: 3.8.0 (stable) ... on "macos_arm64""
+
+    // `dart --version` outputs e.g. "Dart SDK version: 3.13.3 (stable) ... on "macos_arm64""
     const versionOutput = (result.stdout || result.stderr || "").toString();
+    const match = /Dart SDK version:\s*(\d+\.\d+\.\d+)/.exec(versionOutput);
+    const installedVersion = match ? semver.valid(match[1]) : null;
+    if (installedVersion) {
+      if (semver.lt(installedVersion, MIN_DART_SDK_VERSION)) {
+        throw new FirebaseError(
+          `Dart SDK version ${installedVersion} is not supported. ` +
+            `Firebase Functions for Dart requires Dart ${MIN_DART_SDK_VERSION} or later. ` +
+            `Please upgrade your Dart SDK.`,
+        );
+      }
+    } else {
+      logger.debug(`Could not parse Dart SDK version from: ${versionOutput}`);
+    }
 
     // Verify pubspec.yaml exists and is readable.
     const pubspecYamlPath = path.join(this.sourceDir, "pubspec.yaml");
@@ -135,23 +156,6 @@ export class Delegate implements runtimes.RuntimeDelegate {
         pubGetProcess.on("error", reject);
       });
     }
-
-    // Verify the installed Dart SDK meets the minimum version required.
-    const match = /Dart SDK version:\s*(\d+\.\d+\.\d+)/.exec(versionOutput);
-    if (match) {
-      const installedVersion = match[1];
-      const features = await DartVersionFeatures.detect(this.sourceDir);
-      const minVersion = features.minDartSdkVersion;
-      if (installedVersion.localeCompare(minVersion, undefined, { numeric: true }) < 0) {
-        throw new FirebaseError(
-          `Dart SDK version ${installedVersion} is not supported. ` +
-            `Firebase Functions for Dart requires Dart ${minVersion} or later. ` +
-            `Please upgrade your Dart SDK.`,
-        );
-      }
-    } else {
-      logger.debug(`Could not parse Dart SDK version from: ${versionOutput}`);
-    }
   }
 
   async build(): Promise<void> {
@@ -196,7 +200,7 @@ export class Delegate implements runtimes.RuntimeDelegate {
       buildRunnerProcess.on("error", reject);
     });
 
-    // Cross-compile Dart to a Linux x86_64 executable for Cloud Run.
+    // Cross-compile Dart to a Linux x86_64 bundle for Cloud Run.
     // Skip compilation when running in the emulator (the emulator runs
     // Dart source directly via `dart run`).
     if (EmulatorRegistry.isRunning(Emulators.FUNCTIONS)) {
@@ -204,70 +208,6 @@ export class Delegate implements runtimes.RuntimeDelegate {
       return;
     }
 
-    const features = await DartVersionFeatures.detect(this.sourceDir);
-    if (features.isNativeAssetsAvailable) {
-      await this.buildCli();
-    } else {
-      await this.compileExe();
-    }
-  }
-
-  /** Cross-compiles the entry point to a linux-x64 executable via `dart compile exe`. */
-  private async compileExe(): Promise<void> {
-    const binDir = path.join(this.sourceDir, "bin");
-    await fs.promises.mkdir(binDir, { recursive: true });
-
-    logLabeledBullet("functions", "compiling Dart to linux-x64 executable...");
-
-    const compileProcess = spawn(
-      this.bin,
-      [
-        "compile",
-        "exe",
-        this.entryPoint,
-        "-o",
-        DART_COMPILE_EXE_PATH,
-        "--target-os=linux",
-        "--target-arch=x64",
-      ],
-      {
-        cwd: this.sourceDir,
-        stdio: ["ignore", "pipe", "pipe"],
-      },
-    );
-
-    compileProcess.stdout?.on("data", (chunk: Buffer) => {
-      logger.debug(`[dart compile] ${chunk.toString("utf8").trim()}`);
-    });
-    compileProcess.stderr?.on("data", (chunk: Buffer) => {
-      logger.debug(`[dart compile] ${chunk.toString("utf8").trim()}`);
-    });
-
-    await new Promise<void>((resolve, reject) => {
-      compileProcess.on("exit", (code) => {
-        if (code === 0 || code === null) {
-          resolve();
-        } else {
-          reject(
-            new FirebaseError(
-              `Dart compilation failed with exit code ${code}. ` +
-                `Make sure your Dart project compiles successfully with: ` +
-                `dart compile exe ${this.entryPoint} --target-os=linux --target-arch=x64\n` +
-                `If your dependencies require native build hooks (e.g. sqlite3), bump the ` +
-                `SDK constraint in your pubspec.yaml's "environment" section to "^3.13.0" or ` +
-                `later to use dart build cli instead.`,
-            ),
-          );
-        }
-      });
-      compileProcess.on("error", reject);
-    });
-
-    logLabeledBullet("functions", "Dart compilation complete.");
-  }
-
-  /** Cross-compiles the entry point to a linux-x64 bundle via `dart build cli`. */
-  private async buildCli(): Promise<void> {
     logLabeledBullet("functions", "building Dart linux-x64 bundle...");
 
     const buildProcess = spawn(
@@ -451,6 +391,14 @@ export class Delegate implements runtimes.RuntimeDelegate {
       for (const ep of Object.values(discovered.endpoints)) {
         if (ep.platform === "gcfv2") {
           (ep as any).platform = "run";
+        }
+        // `firebase_functions` < 0.8.0 (and >= 0.8.0 projects whose pubspec.yaml still
+        // declares an SDK constraint below 3.13) emit `./bin/server`, whereas `dart build cli`
+        // outputs the executable at `DART_BUNDLE_EXECUTABLE_PATH`.
+        // TODO: Remove this rewrite once only `firebase_functions` >= 0.8.0 is supported and
+        // it unconditionally emits `DART_BUNDLE_EXECUTABLE_PATH`.
+        if (ep.command?.[0] === LEGACY_DART_COMMAND) {
+          ep.command = [`./${DART_BUNDLE_EXECUTABLE_PATH}`, ...ep.command.slice(1)];
         }
       }
     }
