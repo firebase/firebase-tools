@@ -1,4 +1,4 @@
-FROM us-docker.pkg.dev/artifact-foundry-prod/docker-3p-trusted/node:24.21.0-trixie-slim AS app-env
+FROM us-docker.pkg.dev/artifact-foundry-prod/docker-3p-trusted/node:24.22.2-trixie-slim AS app-env
 
 ARG FIREBASE_TOOLS_VERSION=""
 ARG FIREBASE_TOOLS_TARBALL=""
