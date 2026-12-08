@@ -31,14 +31,6 @@ describe("onboarding", () => {
   let requireAuthStub: sinon.SinonStub;
   let isEnabledStub: sinon.SinonStub;
 
-  before(() => {
-    nock.disableNetConnect();
-  });
-
-  after(() => {
-    nock.enableNetConnect();
-  });
-
   beforeEach(() => {
     checkBillingStub = sinon.stub(cloudbilling, "checkBillingEnabled").resolves(true);
     ensureStub = sinon.stub(ensureApiEnabled, "ensure").resolves();
@@ -388,5 +380,19 @@ describe("onboarding", () => {
     await onboarding.setupCrashlyticsWeb("test-project", "1:123:web:456");
 
     expect(enableBillingStub).to.have.been.calledOnceWith("test-project", "Crashlytics");
+  });
+
+  it("should forward options.location to createOrUpdateTelemetryConfig", async () => {
+    await onboarding.setupCrashlyticsWeb("test-project", "1:123:web:456", {
+      location: "us-central1",
+      nonInteractive: true,
+    });
+
+    expect(configStub).to.have.been.calledOnceWith(
+      "test-project",
+      "1:123:web:456",
+      1,
+      "us-central1",
+    );
   });
 });

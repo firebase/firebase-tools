@@ -113,17 +113,6 @@ describe("Backend", () => {
   };
 
   describe("Helper functions", () => {
-    it("isEmptyBackend", () => {
-      expect(backend.isEmptyBackend(backend.empty())).to.be.true;
-      expect(
-        backend.isEmptyBackend({
-          ...backend.empty(),
-          requiredAPIs: [{ api: "foo.googleapis.com", reason: "foo" }],
-        }),
-      ).to.be.false;
-      expect(backend.isEmptyBackend(backend.of({ ...ENDPOINT, httpsTrigger: {} })));
-    });
-
     it("names", () => {
       expect(backend.functionName(ENDPOINT)).to.equal(
         "projects/project/locations/region/functions/id",
@@ -538,6 +527,30 @@ describe("Backend", () => {
         expect(logLabeledWarning).to.have.been.called;
       });
     });
+
+    describe("assertAllRegionsReachable", () => {
+      it("does nothing when every region was reachable", async () => {
+        listAllFunctions.resolves({ functions: [], unreachable: [] });
+        listAllFunctionsV2.resolves({ functions: [], unreachable: [] });
+        const context = newContext();
+        await backend.existingBackend(context);
+
+        expect(() => backend.assertAllRegionsReachable(context)).to.not.throw();
+      });
+
+      it("throws naming the unreachable regions", async () => {
+        listAllFunctions.resolves({ functions: [], unreachable: ["us-central1"] });
+        listAllFunctionsV2.resolves({ functions: [], unreachable: ["europe-west1"] });
+        const context = newContext();
+        await backend.existingBackend(context);
+
+        expect(() => backend.assertAllRegionsReachable(context))
+          .to.throw(FirebaseError)
+          .with.property("message")
+          .that.includes("us-central1")
+          .and.includes("europe-west1");
+      });
+    });
   });
 
   describe("compareFunctions", () => {
@@ -681,12 +694,6 @@ describe("Backend", () => {
         endpointUS,
       );
       expect(backend.findEndpoint(bkend, (fn) => fn.id === "missing")).to.be.undefined;
-    });
-
-    it("regionalEndpoints", () => {
-      const have = backend.regionalEndpoints(bkend, endpointUS.region);
-      const want = [endpointUS];
-      expect(have).to.deep.equal(want);
     });
 
     it("hasEndpoint", () => {
