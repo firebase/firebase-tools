@@ -3,7 +3,10 @@ import { expect } from "chai";
 
 import * as iam from "./iam";
 import * as secretManager from "./secretManager";
+import { secretManagerOrigin } from "../api";
 import { FirebaseError } from "../error";
+import { logger } from "../logger";
+import nock from "../test/helpers/nock";
 import { ensureServiceAgentRole } from "./secretManager";
 
 describe("secretManager", () => {
@@ -130,6 +133,68 @@ describe("secretManager", () => {
 
       setupStubs(existing);
       await ensureServiceAgentRole(secret, ["1@foobar.com"], role);
+    });
+  });
+
+  describe("debug logging of secret values", () => {
+    const secretValue = "not-a-real-secret";
+    const encodedValue = Buffer.from(secretValue).toString("base64");
+
+    let debugStub: sinon.SinonStub;
+
+    beforeEach(() => {
+      debugStub = sinon.stub(logger, "debug");
+    });
+
+    afterEach(() => {
+      debugStub.restore();
+      nock.cleanAll();
+    });
+
+    function debugOutput(): string {
+      return debugStub.args.map((args) => args.join(" ")).join("\n");
+    }
+
+    it("does not log the value returned by accessSecretVersion", async () => {
+      nock(secretManagerOrigin())
+        .get("/v1/projects/my-project/secrets/MY_SECRET/versions/1:access")
+        .reply(200, { payload: { data: encodedValue } });
+
+      const value = await secretManager.accessSecretVersion("my-project", "MY_SECRET", "1");
+
+      expect(value).to.equal(secretValue);
+      expect(debugOutput()).to.include("MY_SECRET/versions/1:access");
+      expect(debugOutput()).not.to.include(encodedValue);
+    });
+
+    it("does not log the value sent by addVersion", async () => {
+      nock(secretManagerOrigin())
+        .post("/v1/projects/my-project/secrets/MY_SECRET:addVersion", {
+          payload: { data: encodedValue },
+        })
+        .reply(200, {
+          name: "projects/my-project/secrets/MY_SECRET/versions/1",
+          state: "ENABLED",
+        });
+
+      const version = await secretManager.addVersion("my-project", "MY_SECRET", secretValue);
+
+      expect(version.versionId).to.equal("1");
+      expect(debugOutput()).to.include("MY_SECRET:addVersion");
+      expect(debugOutput()).not.to.include(encodedValue);
+    });
+
+    it("does not log the value sent by addVersion when the request fails", async () => {
+      nock(secretManagerOrigin())
+        .post("/v1/projects/my-project/secrets/MY_SECRET:addVersion")
+        .replyWithError("connection reset");
+
+      await expect(
+        secretManager.addVersion("my-project", "MY_SECRET", secretValue),
+      ).to.be.rejectedWith(FirebaseError, /Failed to make request/);
+
+      expect(debugOutput()).to.include("error from fetch");
+      expect(debugOutput()).not.to.include(encodedValue);
     });
   });
 });
