@@ -88,4 +88,37 @@ describe("commands/index", () => {
       "appcheck:debugtokens:delete",
     ]);
   });
+
+  it("registers developerknowledge commands", () => {
+    const program = new Program();
+    const client = load({
+      cli: program as CLIClient["cli"],
+      errorOut: sinon.stub(),
+    });
+
+    const dk = client.developerknowledge as {
+      answer?: unknown;
+      documents?: Record<string, unknown>;
+    };
+    expect(isCommandModule(dk.answer)).to.be.true;
+    expect(dk.documents).to.be.an("object");
+    expect(Object.keys(dk.documents ?? {})).to.have.members(["get", "search"]);
+
+    if (isCommandModule(dk.answer)) {
+      dk.answer.load();
+    }
+    for (const cmdModule of Object.values(dk.documents ?? {})) {
+      expect(isCommandModule(cmdModule)).to.be.true;
+      if (isCommandModule(cmdModule)) {
+        cmdModule.load();
+      }
+    }
+
+    const registeredNames = program.commands.map((cmd: { name: () => string }) => cmd.name());
+    expect(registeredNames).to.include.members([
+      "developerknowledge:answer",
+      "developerknowledge:documents:get",
+      "developerknowledge:documents:search",
+    ]);
+  });
 });
