@@ -1,4 +1,5 @@
 - Fixed `.env` values written by the CLI for function params and extensions being truncated at `#`, trimmed, split across lines, or joined to the previous line when read back.
+- Fixed Cloud Run v2 function deployments (such as Dart functions) failing with an invalid argument error by using `service.ingress` instead of the unsupported `run.googleapis.com/ingress` annotation.
 - Updated `ws` to `^8.23.0` to resolve GHSA-37g9-w4hg-h9qr.
 - Updated `qs`, `fast-uri`, `ip-address` and `stream-json` to resolve moderate severity security advisories.
 - Updated `glob` to `^14.0.6` and transitive `minimatch` floors to `^11.0.8` to resolve `glob` and `minimatch` security advisories.
