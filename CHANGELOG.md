@@ -8,6 +8,7 @@
 - Fixed CVE-2026-137199 by updating `cross-spawn` to `^7.1.2`.
 - Fixed `functions:secrets:set` and `functions:secrets:prune` not destroying unused versions of secrets created with v13.6.1 or later. In non-interactive mode, `functions:secrets:prune` now exits with an error when there are unused versions, unless `--force` is passed. (#11066)
 - The App Hosting emulator now uses a port set in `startCommand` instead of rejecting it, and errors if it differs from `emulators.apphosting.port`. (#11180)
+- Fixed `firebase deploy` skipping functions as unchanged when only their runtime changed in `firebase.json`. (#11597)
 - Fixed the `validate_security_rules` MCP tool for Realtime Database, which failed with `Invalid URL` and ignored `source_file`. (#11674)
 - Fixed Crashlytics MCP tools failing with "requires a quota project" when signed in with user credentials, by sending the app's project as `x-goog-user-project`. (#11545)
 - Added `--location` option to `crashlytics:setup` and `crashlytics:sourcemap:upload` to specify the region for interactions with Crashlytics.
