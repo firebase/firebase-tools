@@ -128,6 +128,11 @@ export function load(client: CLIClient): CLIClient {
   client.database.settings.set = loadCommand("database-settings-set");
   client.database.update = loadCommand("database-update");
   client.deploy = loadCommand("deploy");
+  client.developerknowledge = {};
+  client.developerknowledge.answer = loadCommand("developerknowledge-answer");
+  client.developerknowledge.documents = {};
+  client.developerknowledge.documents.get = loadCommand("developerknowledge-documents-get");
+  client.developerknowledge.documents.search = loadCommand("developerknowledge-documents-search");
   client.emulators = {};
   client.emulators.exec = loadCommand("emulators-exec");
   client.emulators.export = loadCommand("emulators-export");
