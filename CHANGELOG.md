@@ -1,4 +1,5 @@
 - Fixed `functions.ignore` patterns containing a `/`, such as `deployment/*`, so they match paths relative to the functions source directory, in both deploys and the Functions emulator. The emulator no longer matches patterns containing a `/` at any depth. (#8131)
+- Added `developerknowledge:documents:search`, `developerknowledge:documents:get`, and `developerknowledge:answer` commands for searching, retrieving, and querying Firebase and Google developer documentation via the Developer Knowledge API.
 - Fixed `firebase_init` MCP tool overwriting existing security rules files when rules content is not explicitly specified.
 - Deprecated Java versions below 25. Support will be dropped in Firebase CLI v16. Please upgrade to Java version 25 or above to continue using the emulators.
 - Fixed Cloud Run v2 function deployments (such as Dart functions) failing with an invalid argument error by using `service.ingress` instead of the unsupported `run.googleapis.com/ingress` annotation.
