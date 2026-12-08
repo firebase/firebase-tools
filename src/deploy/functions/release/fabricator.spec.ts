@@ -1991,6 +1991,42 @@ describe("Fabricator", () => {
       expect(ep2Result?.error?.message).to.match(/delete function/);
     });
 
+    it("queues smaller changesets first so each changeset's build starts right away", async () => {
+      const large = ["A", "B", "C"].map((id) =>
+        endpoint({ httpsTrigger: {} }, { id, availableMemoryMb: 256 }),
+      );
+      const small = endpoint({ httpsTrigger: {} }, { id: "D", availableMemoryMb: 1024 });
+      const plan: planner.DeploymentPlan = {
+        default: {
+          plannedBackend: backend.of(...large, small),
+          regionalChangesets: {
+            "default-us-central1-256": {
+              endpointsToCreate: large,
+              endpointsToUpdate: [],
+              endpointsToDelete: [],
+              endpointsToSkip: [],
+            },
+            "default-us-central1-1024": {
+              endpointsToCreate: [small],
+              endpointsToUpdate: [],
+              endpointsToDelete: [],
+              endpointsToSkip: [],
+            },
+          },
+        },
+      };
+
+      const started: string[] = [];
+      sinon.stub(fab, "createEndpoint").callsFake((ep: backend.Endpoint) => {
+        started.push(ep.id);
+        return Promise.resolve();
+      });
+
+      await fab.applyPlan(plan);
+
+      expect(started).to.deep.equal(["D", "A", "B", "C"]);
+    });
+
     it("waits for all creates/updates to complete before doing deletes", async () => {
       const ep1 = endpoint({ httpsTrigger: {} }, { region: "us-central1", id: "A" });
       const ep2 = endpoint({ httpsTrigger: {} }, { region: "us-west1", id: "B" });
