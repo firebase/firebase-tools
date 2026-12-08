@@ -269,6 +269,11 @@ export const ALL_EXPERIMENTS = experiments({
     default: false,
     public: false,
   },
+  fdcsqlconnect: {
+    shortDescription: "Enable SQL Connect PostgREST and SQL migrations emulator support.",
+    default: false,
+    public: false,
+  },
 });
 
 export type ExperimentName = keyof typeof ALL_EXPERIMENTS;
