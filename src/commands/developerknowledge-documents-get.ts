@@ -12,7 +12,6 @@ import { logger } from "../logger";
 import { Options } from "../options";
 import { getProjectId } from "../projectUtils";
 import { requireAuth } from "../requireAuth";
-import { logWarning } from "../utils";
 
 export interface DeveloperKnowledgeGetOptions extends Options {
   view?: string;
@@ -64,12 +63,6 @@ Examples:
 
       if (documents.length === 0) {
         throw new FirebaseError(`Document not found: ${normalizedNames.join(", ")}`, { exit: 1 });
-      }
-
-      const returnedNames = new Set(documents.map((doc) => doc.name));
-      const missingNames = normalizedNames.filter((name) => !returnedNames.has(name));
-      if (missingNames.length > 0) {
-        logWarning(`The following document(s) were not found: ${missingNames.join(", ")}`);
       }
 
       logger.info(documents.map((doc) => formatDocument(doc)).join("\n\n---\n\n"));

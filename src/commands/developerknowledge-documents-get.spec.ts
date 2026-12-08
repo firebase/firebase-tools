@@ -7,7 +7,6 @@ import { FirebaseError } from "../error";
 import * as developerknowledge from "../gcp/developerknowledge";
 import { logger } from "../logger";
 import * as requireAuthModule from "../requireAuth";
-import * as utils from "../utils";
 
 chai.use(chaiAsPromised);
 const expect = chai.expect;
@@ -27,7 +26,6 @@ describe("developerknowledge:documents:get", () => {
 
   let batchGetStub: sinon.SinonStub;
   let loggerInfoStub: sinon.SinonStub;
-  let logWarningStub: sinon.SinonStub;
   let originalBefores: unknown[];
 
   beforeEach(() => {
@@ -36,7 +34,6 @@ describe("developerknowledge:documents:get", () => {
     (command as unknown as { befores: unknown[] }).befores = [];
     batchGetStub = sinon.stub(developerknowledge, "batchGetDocuments").resolves(sampleResponse);
     loggerInfoStub = sinon.stub(logger, "info");
-    logWarningStub = sinon.stub(utils, "logWarning");
   });
 
   afterEach(() => {
@@ -74,19 +71,6 @@ describe("developerknowledge:documents:get", () => {
     ).to.be.true;
     expect(result).to.deep.equal(sampleResponse);
     expect(loggerInfoStub.calledOnce).to.be.true;
-    expect(logWarningStub.called).to.be.false;
-  });
-
-  it("warns when some requested documents are missing in a batch request", async () => {
-    await command.runner()(
-      ["documents/firebase.google.com/docs/cli", "documents/firebase.google.com/docs/missing"],
-      {},
-    );
-
-    expect(logWarningStub.calledOnce).to.be.true;
-    expect(logWarningStub.firstCall.args[0]).to.include(
-      "documents/firebase.google.com/docs/missing",
-    );
   });
 
   it("throws FirebaseError when no requested documents are found", async () => {
