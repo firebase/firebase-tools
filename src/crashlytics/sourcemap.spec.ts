@@ -14,6 +14,7 @@ import {
   findHiddenSourceMapTarget,
   findSourceMapMappings,
   CommandOptions,
+  generateUploadUri,
   uploadMap,
   uploadSourceMaps,
   UploadRequest,
@@ -72,6 +73,63 @@ describe("crashlytics:sourcemap helpers", () => {
     it("should replace all slashes with hyphens", () => {
       expect(normalizeFileName("path/to/some/file.js")).to.equal("path-to-some-file.js");
       expect(normalizeFileName("file.js")).to.equal("file.js");
+    });
+  });
+
+  describe("generateUploadUri", () => {
+    it("should call generateUploadUri endpoint and return uploadUri and fileUri", async () => {
+      const expected = {
+        uploadUri:
+          "https://storage.googleapis.com/tenant-bucket/unverified/abc.zip?X-Goog-Signature=sig",
+        fileUri: "gs://tenant-bucket/unverified/abc.zip",
+      };
+      const clientPostStub = sandbox.stub(Client.prototype, "post").resolves({
+        status: 200,
+        response: {} as unknown as ClientResponse<unknown>["response"],
+        body: expected,
+      } as unknown as ClientResponse<unknown>);
+
+      const result = await generateUploadUri("test-project");
+
+      expect(result).to.deep.equal(expected);
+      expect(clientPostStub).to.be.calledOnceWith(
+        "/projects/test-project/locations/global/mappingFiles:generateUploadUri",
+        {},
+      );
+    });
+
+    it("should call generateUploadUri endpoint with the specified location", async () => {
+      const expected = {
+        uploadUri:
+          "https://storage.googleapis.com/tenant-bucket/unverified/abc.zip?X-Goog-Signature=sig",
+        fileUri: "gs://tenant-bucket/unverified/abc.zip",
+      };
+      const clientPostStub = sandbox.stub(Client.prototype, "post").resolves({
+        status: 200,
+        response: {} as unknown as ClientResponse<unknown>["response"],
+        body: expected,
+      } as unknown as ClientResponse<unknown>);
+
+      const result = await generateUploadUri("test-project", "us-central1");
+
+      expect(result).to.deep.equal(expected);
+      expect(clientPostStub).to.be.calledOnceWith(
+        "/projects/test-project/locations/us-central1/mappingFiles:generateUploadUri",
+        {},
+      );
+    });
+
+    it("should throw FirebaseError if response is missing uploadUri or fileUri", async () => {
+      sandbox.stub(Client.prototype, "post").resolves({
+        status: 200,
+        response: {} as unknown as ClientResponse<unknown>["response"],
+        body: {},
+      } as unknown as ClientResponse<unknown>);
+
+      await expect(generateUploadUri("test-project")).to.be.rejectedWith(
+        FirebaseError,
+        "incomplete response",
+      );
     });
   });
 
@@ -623,7 +681,13 @@ describe("crashlytics:sourcemap helpers", () => {
   });
 
   describe("uploadMap", () => {
+    const SIGNED_UPLOAD_URI =
+      "https://storage.googleapis.com/tenant-bucket/unverified/mock-uuid.zip?X-Goog-Signature=sig";
+    const TENANT_FILE_URI = "gs://tenant-bucket/unverified/mock-uuid.zip";
+
     let archiveFileStub: sinon.SinonStub;
+    let clientPostStub: sinon.SinonStub;
+    let uploadStub: sinon.SinonStub;
     let uploadObjectStub: sinon.SinonStub;
     let clientPatchStub: sinon.SinonStub;
     let logLabeledWarningStub: sinon.SinonStub;
@@ -634,7 +698,6 @@ describe("crashlytics:sourcemap helpers", () => {
         projectId: "test-project",
         mappingFile: "path/to/file.js.map",
         obfuscatedFilePath: "path/to/file.js",
-        bucketName: "test-bucket",
         appVersion: "1.0.0",
         options: mockCommandOptions({ app: "1:12345:web:abc" }),
         ...overrides,
@@ -647,6 +710,19 @@ describe("crashlytics:sourcemap helpers", () => {
         fs.writeFileSync(tmpFile.name, "dummy-content");
         tempFiles.push(tmpFile);
         return Promise.resolve(tmpFile.name);
+      });
+
+      clientPostStub = sandbox.stub(Client.prototype, "post").resolves({
+        status: 200,
+        response: {} as unknown as ClientResponse<unknown>["response"],
+        body: {
+          uploadUri: SIGNED_UPLOAD_URI,
+          fileUri: TENANT_FILE_URI,
+        },
+      } as unknown as ClientResponse<unknown>);
+
+      uploadStub = sandbox.stub(gcs, "upload").resolves({
+        generation: "123",
       });
 
       uploadObjectStub = sandbox
@@ -678,7 +754,7 @@ describe("crashlytics:sourcemap helpers", () => {
       tempFiles.length = 0;
     });
 
-    it("should archive, upload, and register a source map successfully", async () => {
+    it("should archive, generate upload URI, upload, and register a source map successfully", async () => {
       const request = mockUploadRequest({
         mappingFile: "/mock-root/path/to/file.js.map",
         obfuscatedFilePath: "path/to/file.js",
@@ -701,10 +777,19 @@ describe("crashlytics:sourcemap helpers", () => {
           archivedFileName: "mapping.js.map",
         },
       ]);
-      expect(uploadObjectStub.callCount).to.equal(1);
-      const uploadArg = uploadObjectStub.firstCall.args[0] as { file: string };
-      expect(uploadArg.file).to.equal("1:12345:web:abc-1.0.0-path-to-file.js.zip");
-      expect(uploadObjectStub.firstCall.args[1]).to.equal("test-bucket");
+      expect(clientPostStub.callCount).to.equal(1);
+      expect(clientPostStub.firstCall.args).to.deep.equal([
+        "/projects/test-project/locations/global/mappingFiles:generateUploadUri",
+        {},
+      ]);
+      expect(uploadStub.callCount).to.equal(1);
+      expect(uploadStub.firstCall.args[0]).to.have.property("stream");
+      expect(uploadStub.firstCall.args[0]).to.not.have.property("file");
+      expect(uploadStub.firstCall.args[1]).to.equal(SIGNED_UPLOAD_URI);
+      expect(uploadStub.firstCall.args[2]).to.deep.equal({
+        "x-goog-content-length-range": "0,52428800",
+      });
+      expect(uploadStub.firstCall.args[3]).to.be.true;
       expect(clientPatchStub.callCount).to.equal(1);
       expect(clientPatchStub.firstCall.args[0]).to.match(
         /^projects\/test-project\/locations\/global\/mappingFiles\/\w+$/,
@@ -714,10 +799,43 @@ describe("crashlytics:sourcemap helpers", () => {
         appId: "1:12345:web:abc",
         version: "1.0.0",
         obfuscatedFilePath: "/path/to/file.js",
-        fileUri: "gs://test-bucket/1:12345:web:abc-1.0.0-path-to-file.js.zip",
+        fileUri: TENANT_FILE_URI,
       });
       expect(clientPatchStub.firstCall.args[2]).to.deep.equal({
         queryParams: { allowMissing: "true" },
+      });
+    });
+
+    it("should archive, upload to bucket, and register a source map when bucketName is provided", async () => {
+      const request = mockUploadRequest({
+        mappingFile: "/mock-root/path/to/file.js.map",
+        obfuscatedFilePath: "path/to/file.js",
+        bucketName: "test-bucket",
+        options: mockCommandOptions({
+          app: "1:12345:web:abc",
+          projectRoot: "/mock-root",
+        }),
+      });
+
+      const result = await uploadMap(request);
+
+      const expectedUid = utils.murmurHashV3("path/to/file.js");
+      const expectedName = `projects/test-project/locations/global/mappingFiles/${expectedUid}`;
+
+      expect(result).to.be.true;
+      expect(clientPostStub.callCount).to.equal(0);
+      expect(uploadStub.callCount).to.equal(0);
+      expect(uploadObjectStub.callCount).to.equal(1);
+      const uploadArg = uploadObjectStub.firstCall.args[0] as { file: string };
+      expect(uploadArg.file).to.equal("1:12345:web:abc-1.0.0-path-to-file.js.zip");
+      expect(uploadObjectStub.firstCall.args[1]).to.equal("test-bucket");
+      expect(clientPatchStub.callCount).to.equal(1);
+      expect(clientPatchStub.firstCall.args[1] as unknown).to.deep.equal({
+        name: expectedName,
+        appId: "1:12345:web:abc",
+        version: "1.0.0",
+        obfuscatedFilePath: "/path/to/file.js",
+        fileUri: "gs://test-bucket/1:12345:web:abc-1.0.0-path-to-file.js.zip",
       });
     });
 
@@ -738,6 +856,11 @@ describe("crashlytics:sourcemap helpers", () => {
       const expectedName = `projects/test-project/locations/us-central1/mappingFiles/${expectedUid}`;
 
       expect(result).to.be.true;
+      expect(clientPostStub.callCount).to.equal(1);
+      expect(clientPostStub.firstCall.args).to.deep.equal([
+        "/projects/test-project/locations/us-central1/mappingFiles:generateUploadUri",
+        {},
+      ]);
       expect(clientPatchStub.callCount).to.equal(1);
       expect(clientPatchStub.firstCall.args[0]).to.equal(expectedName);
       expect(clientPatchStub.firstCall.args[1] as unknown).to.deep.equal({
@@ -745,7 +868,7 @@ describe("crashlytics:sourcemap helpers", () => {
         appId: "1:12345:web:abc",
         version: "1.0.0",
         obfuscatedFilePath: "/path/to/file.js",
-        fileUri: "gs://test-bucket/1:12345:web:abc-1.0.0-path-to-file.js.zip",
+        fileUri: TENANT_FILE_URI,
       });
     });
 
@@ -799,8 +922,27 @@ describe("crashlytics:sourcemap helpers", () => {
       expect(clientDeleteStub.firstCall.args[0]).to.equal(legacyName);
       expect(clientPatchStub.secondCall.args[0]).to.equal(expectedName);
     });
-
     it("should generate the same mappingFile UID across different appVersions for the same obfuscatedPath", async () => {
+      clientPostStub
+        .onFirstCall()
+        .resolves({
+          status: 200,
+          response: {} as unknown as ClientResponse<unknown>["response"],
+          body: {
+            uploadUri: SIGNED_UPLOAD_URI,
+            fileUri: "gs://tenant-bucket/unverified/v1.zip",
+          },
+        } as unknown as ClientResponse<unknown>)
+        .onSecondCall()
+        .resolves({
+          status: 200,
+          response: {} as unknown as ClientResponse<unknown>["response"],
+          body: {
+            uploadUri: SIGNED_UPLOAD_URI,
+            fileUri: "gs://tenant-bucket/unverified/v2.zip",
+          },
+        } as unknown as ClientResponse<unknown>);
+
       const requestV1 = mockUploadRequest({
         mappingFile: "/mock-root/path/to/file.js.map",
         obfuscatedFilePath: "path/to/file.js",
@@ -830,10 +972,10 @@ describe("crashlytics:sourcemap helpers", () => {
       expect(clientPatchStub.firstCall.args[0]).to.equal(expectedName);
       expect(clientPatchStub.secondCall.args[0]).to.equal(expectedName);
       expect((clientPatchStub.firstCall.args[1] as { fileUri: string }).fileUri).to.equal(
-        "gs://test-bucket/1:12345:web:abc-1.0.0-path-to-file.js.zip",
+        "gs://tenant-bucket/unverified/v1.zip",
       );
       expect((clientPatchStub.secondCall.args[1] as { fileUri: string }).fileUri).to.equal(
-        "gs://test-bucket/1:12345:web:abc-2.0.0-path-to-file.js.zip",
+        "gs://tenant-bucket/unverified/v2.zip",
       );
     });
 
@@ -850,16 +992,12 @@ describe("crashlytics:sourcemap helpers", () => {
       const result = await uploadMap(request);
 
       expect(result).to.be.true;
-      const uploadArg = uploadObjectStub.firstCall.args[0] as { file: string };
-      expect(uploadArg.file).to.equal("1:12345:web:abc-1.0.0-path-to-_next-file.js.zip");
       const patchArg = clientPatchStub.firstCall.args[1] as {
         obfuscatedFilePath: string;
         fileUri: string;
       };
       expect(patchArg.obfuscatedFilePath).to.equal("/path/to/_next/file.js");
-      expect(patchArg.fileUri).to.equal(
-        "gs://test-bucket/1:12345:web:abc-1.0.0-path-to-_next-file.js.zip",
-      );
+      expect(patchArg.fileUri).to.equal(TENANT_FILE_URI);
     });
 
     it("should strip Angular browser build directory prefix from obfuscatedFilePath", async () => {
@@ -880,13 +1018,37 @@ describe("crashlytics:sourcemap helpers", () => {
         fileUri: string;
       };
       expect(patchArg.obfuscatedFilePath).to.equal("/chunk-GNZJHBSG.js");
-      expect(patchArg.fileUri).to.equal(
-        "gs://test-bucket/1:12345:web:abc-1.0.0-chunk-GNZJHBSG.js.zip",
-      );
+      expect(patchArg.fileUri).to.equal(TENANT_FILE_URI);
+    });
+
+    it("should return false and log a warning when generateUploadUri fails with attemptsRemaining === 0", async () => {
+      clientPostStub.rejects(new Error("generateUploadUri failed"));
+      const request = mockUploadRequest();
+
+      const result = await uploadMap(request, 0);
+
+      expect(result).to.be.false;
+      expect(uploadStub.callCount).to.equal(0);
+      expect(clientPatchStub.callCount).to.equal(0);
+      expect(logLabeledWarningStub.callCount).to.equal(1);
+      expect(logLabeledWarningStub.firstCall.args[1]).to.contain("Failed to upload mapping file");
+    });
+
+    it("should fail and clean up without uploading when archived file exceeds 50 MiB", async () => {
+      sandbox.stub(fs.promises, "stat").resolves({ size: 52428801 } as fs.Stats);
+      const request = mockUploadRequest();
+
+      const result = await uploadMap(request, 0);
+
+      expect(result).to.be.false;
+      expect(clientPostStub.callCount).to.equal(0);
+      expect(uploadStub.callCount).to.equal(0);
+      expect(logLabeledWarningStub.callCount).to.equal(1);
+      expect(logLabeledWarningStub.firstCall.args[1]).to.contain("exceeds maximum upload size");
     });
 
     it("should return false and log a warning when upload fails with attemptsRemaining === 0", async () => {
-      uploadObjectStub.rejects(new Error("upload failed"));
+      uploadStub.rejects(new Error("upload failed"));
       const request = mockUploadRequest();
 
       const result = await uploadMap(request, 0);
@@ -897,7 +1059,7 @@ describe("crashlytics:sourcemap helpers", () => {
     });
 
     it("should return false and not log a warning when upload fails with attemptsRemaining > 0", async () => {
-      uploadObjectStub.rejects(new Error("upload failed"));
+      uploadStub.rejects(new Error("upload failed"));
       const request = mockUploadRequest();
 
       const result = await uploadMap(request, 1);
@@ -1096,29 +1258,40 @@ describe("crashlytics:sourcemap helpers", () => {
   });
 
   describe("uploadSourceMaps", () => {
+    const SIGNED_UPLOAD_URI =
+      "https://storage.googleapis.com/tenant-bucket/unverified/mock-uuid.zip?X-Goog-Signature=sig";
+    const TENANT_FILE_URI = "gs://tenant-bucket/unverified/mock-uuid.zip";
+
     let archiveFileStub: sinon.SinonStub;
-    let uploadObjectStub: sinon.SinonStub;
+    let clientPostStub: sinon.SinonStub;
+    let uploadStub: sinon.SinonStub;
     let clientPatchStub: sinon.SinonStub;
     let logLabeledWarningStub: sinon.SinonStub;
     const tempFiles: tmp.FileResult[] = [];
 
     beforeEach(() => {
-      archiveFileStub = sandbox.stub(archiver, "archiveFile").callsFake(() => {
-        const tmpFile = tmp.fileSync({ postfix: ".zip" });
+      archiveFileStub = sandbox.stub(archiver, "archiveFile").callsFake((filePath: string) => {
+        const tmpFile = tmp.fileSync({
+          prefix: `${path.basename(filePath)}-`,
+          postfix: ".zip",
+        });
         fs.writeFileSync(tmpFile.name, "dummy-content");
         tempFiles.push(tmpFile);
         return Promise.resolve(tmpFile.name);
       });
 
-      uploadObjectStub = sandbox
-        .stub(gcs, "uploadObject")
-        .callsFake((source: { file: string }, bucketName: string) => {
-          return Promise.resolve({
-            bucket: bucketName,
-            object: path.basename(source.file),
-            generation: "123",
-          });
-        });
+      clientPostStub = sandbox.stub(Client.prototype, "post").resolves({
+        status: 200,
+        response: {} as unknown as ClientResponse<unknown>["response"],
+        body: {
+          uploadUri: SIGNED_UPLOAD_URI,
+          fileUri: TENANT_FILE_URI,
+        },
+      } as unknown as ClientResponse<unknown>);
+
+      uploadStub = sandbox.stub(gcs, "upload").resolves({
+        generation: "123",
+      });
 
       clientPatchStub = sandbox.stub(Client.prototype, "patch").resolves({
         status: 200,
@@ -1146,7 +1319,6 @@ describe("crashlytics:sourcemap helpers", () => {
       ];
       const request = {
         projectId: "test-project",
-        bucketName: "test-bucket",
         appVersion: "1.0.0",
         options: mockCommandOptions({
           app: "1:12345:web:abc",
@@ -1161,7 +1333,8 @@ describe("crashlytics:sourcemap helpers", () => {
         failedFiles: [],
       });
       expect(archiveFileStub.callCount).to.equal(2);
-      expect(uploadObjectStub.callCount).to.equal(2);
+      expect(clientPostStub.callCount).to.equal(2);
+      expect(uploadStub.callCount).to.equal(2);
       expect(clientPatchStub.callCount).to.equal(2);
     });
 
@@ -1169,7 +1342,6 @@ describe("crashlytics:sourcemap helpers", () => {
       const mappings = [{ mapFilePath: "/mock-root/file1.js.map", obfuscatedFilePath: "file1.js" }];
       const request = {
         projectId: "test-project",
-        bucketName: "test-bucket",
         appVersion: "1.0.0",
         options: mockCommandOptions({
           app: "1:12345:web:abc",
@@ -1178,10 +1350,8 @@ describe("crashlytics:sourcemap helpers", () => {
         }),
       };
 
-      uploadObjectStub.onFirstCall().rejects(new Error("transient upload error"));
-      uploadObjectStub.onSecondCall().resolves({
-        bucket: "test-bucket",
-        object: "mock-object.zip",
+      uploadStub.onFirstCall().rejects(new Error("transient upload error"));
+      uploadStub.onSecondCall().resolves({
         generation: "123",
       });
 
@@ -1192,7 +1362,8 @@ describe("crashlytics:sourcemap helpers", () => {
         failedFiles: [],
       });
       expect(archiveFileStub.callCount).to.equal(2);
-      expect(uploadObjectStub.callCount).to.equal(2);
+      expect(clientPostStub.callCount).to.equal(2);
+      expect(uploadStub.callCount).to.equal(2);
       expect(clientPatchStub.callCount).to.equal(1);
       expect(logLabeledWarningStub.callCount).to.equal(0);
     });
@@ -1204,7 +1375,6 @@ describe("crashlytics:sourcemap helpers", () => {
       ];
       const request = {
         projectId: "test-project",
-        bucketName: "test-bucket",
         appVersion: "1.0.0",
         options: mockCommandOptions({
           app: "1:12345:web:abc",
@@ -1213,13 +1383,11 @@ describe("crashlytics:sourcemap helpers", () => {
         }),
       };
 
-      uploadObjectStub.callsFake((source: { file: string }, bucketName: string) => {
-        if (source.file.includes("file2.js")) {
+      uploadStub.callsFake((source: { stream: fs.ReadStream }) => {
+        if (String(source.stream.path).includes("file2.js")) {
           return Promise.reject(new Error("permanent upload error"));
         }
         return Promise.resolve({
-          bucket: bucketName,
-          object: source.file,
           generation: "123",
         });
       });
@@ -1242,7 +1410,6 @@ describe("crashlytics:sourcemap helpers", () => {
       ];
       const request = {
         projectId: "test-project",
-        bucketName: "test-bucket",
         appVersion: "1.0.0",
         options: mockCommandOptions({
           app: "1:12345:web:abc",
@@ -1314,7 +1481,6 @@ describe("crashlytics:sourcemap helpers", () => {
       const mappings = [{ mapFilePath: "/mock-root/file1.js.map", obfuscatedFilePath: "file1.js" }];
       const request = {
         projectId: "test-project",
-        bucketName: "test-bucket",
         appVersion: "1.0.0",
         options: mockCommandOptions({
           app: "1:12345:web:abc",
@@ -1389,7 +1555,6 @@ describe("crashlytics:sourcemap helpers", () => {
       ];
       const request = {
         projectId: "test-project",
-        bucketName: "test-bucket",
         appVersion: "1.0.0",
         options: mockCommandOptions({
           app: "1:12345:web:abc",
@@ -1420,7 +1585,6 @@ describe("crashlytics:sourcemap helpers", () => {
       ];
       const request = {
         projectId: "test-project",
-        bucketName: "test-bucket",
         appVersion: "1.0.0",
         options: mockCommandOptions({
           app: "1:12345:web:abc",
@@ -1429,13 +1593,11 @@ describe("crashlytics:sourcemap helpers", () => {
         }),
       };
 
-      uploadObjectStub.callsFake((source: { file: string }, bucketName: string) => {
-        if (source.file.includes("file2.js")) {
+      uploadStub.callsFake((source: { stream: fs.ReadStream }) => {
+        if (String(source.stream.path).includes(path.basename(map2.name))) {
           return Promise.reject(new Error("permanent upload error"));
         }
         return Promise.resolve({
-          bucket: bucketName,
-          object: source.file,
           generation: "123",
         });
       });
@@ -1458,7 +1620,6 @@ describe("crashlytics:sourcemap helpers", () => {
       const mappings = [{ mapFilePath: map1.name, obfuscatedFilePath: "file1.js" }];
       const request = {
         projectId: "test-project",
-        bucketName: "test-bucket",
         appVersion: "1.0.0",
         options: mockCommandOptions({
           app: "1:12345:web:abc",

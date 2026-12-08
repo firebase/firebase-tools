@@ -26,7 +26,7 @@ export const command = new Command("crashlytics:sourcemap:upload [mappingFiles]"
   )
   .option(
     "--bucket-location <bucketLocation>",
-    'the location of the Google Cloud Storage bucket (default: "US-CENTRAL1")',
+    "the location of a project Cloud Storage bucket to upload to (defaults to Firebase-managed storage)",
   )
   .option(
     "--app-version <appVersion>",
@@ -42,10 +42,13 @@ export const command = new Command("crashlytics:sourcemap:upload [mappingFiles]"
 
     // Get project identifiers
     const projectId = needProjectId(options);
-    const projectNumber = await getProjectNumber(options);
 
-    // Upsert default GCS bucket
-    const bucketName = await upsertBucket(projectId, projectNumber, options);
+    // Create bucket, if requested
+    let bucketName: string | undefined;
+    if (options.bucketLocation) {
+      const projectNumber = await getProjectNumber(options);
+      bucketName = await upsertBucket(projectId, projectNumber, options);
+    }
 
     // Find and upload mapping files
     const rootDir = path.resolve(options.projectRoot ?? process.cwd());
@@ -87,9 +90,10 @@ export const command = new Command("crashlytics:sourcemap:upload [mappingFiles]"
         "provide a valid directory to mapping file(s), e.g. app/build/outputs",
       );
     }
+    const targetSuffix = bucketName ? ` to ${bucketName}` : "";
     logLabeledBullet(
       "crashlytics",
-      `Uploaded ${successCount} (${failedFiles.length} failed) mapping files to ${bucketName}`,
+      `Uploaded ${successCount} (${failedFiles.length} failed) mapping files${targetSuffix}`,
     );
     if (options.clean && successCount > 0) {
       logLabeledBullet("crashlytics", `Deleted ${successCount} uploaded mapping files`);

@@ -282,6 +282,93 @@ describe("storage", () => {
     });
   });
 
+  describe("upload", () => {
+    let clientRequestStub: sinon.SinonStub;
+
+    beforeEach(() => {
+      clientRequestStub = sinon.stub(Client.prototype, "request").resolves({
+        status: 200,
+        response: new Response(null, {
+          headers: new Headers({
+            "x-goog-generation": "123456789",
+          }),
+        }),
+        body: {},
+      });
+    });
+
+    afterEach(() => {
+      sinon.restore();
+    });
+
+    function createSource(): { file: string; stream: Readable } {
+      return {
+        file: "/path/to/source.zip",
+        stream: new Readable({
+          read() {
+            this.push(null);
+          },
+        }),
+      };
+    }
+
+    it("should disable auth for V4 signed URLs and forward extraHeaders and ignoreQuotaProject", async () => {
+      const source = createSource();
+      const signedUrl =
+        "https://storage.googleapis.com/tenant-bucket/unverified/123.zip" +
+        "?X-Goog-Algorithm=GOOG4-RSA-SHA256&X-Goog-Credential=cred&X-Goog-Date=20260101T000000Z&X-Goog-Expires=900&X-Goog-SignedHeaders=content-type%3Bhost%3Bx-goog-content-length-range&X-Goog-Signature=deadbeef";
+
+      const result = await storage.upload(
+        source,
+        signedUrl,
+        { "x-goog-content-length-range": "0,52428800" },
+        true,
+      );
+
+      expect(result).to.deep.equal({ generation: "123456789" });
+      expect(clientRequestStub).to.be.calledOnce;
+      const clientInstance = clientRequestStub.firstCall.thisValue as {
+        opts: { urlPrefix: string; auth?: boolean };
+      };
+      expect(clientInstance.opts.urlPrefix).to.equal("https://storage.googleapis.com");
+      expect(clientInstance.opts.auth).to.be.false;
+      expect(clientRequestStub.firstCall.args[0]).to.deep.include({
+        method: "PUT",
+        path: "/tenant-bucket/unverified/123.zip",
+        headers: {
+          "content-type": "application/zip",
+          "x-goog-content-length-range": "0,52428800",
+        },
+        body: source.stream,
+        ignoreQuotaProject: true,
+      });
+    });
+
+    it("should disable auth for V2 signed URLs", async () => {
+      const source = createSource();
+      const signedUrl =
+        "https://storage.googleapis.com/bucket/obj.zip?GoogleAccessId=sa@project.iam.gserviceaccount.com&Expires=123&Signature=abc";
+
+      await storage.upload(source, signedUrl);
+
+      const clientInstance = clientRequestStub.firstCall.thisValue as {
+        opts: { auth?: boolean };
+      };
+      expect(clientInstance.opts.auth).to.be.false;
+    });
+
+    it("should enable auth for unsigned upload paths", async () => {
+      const source = createSource();
+
+      await storage.upload(source, "my-bucket/obj.zip");
+
+      const clientInstance = clientRequestStub.firstCall.thisValue as {
+        opts: { auth?: boolean };
+      };
+      expect(clientInstance.opts.auth).to.be.true;
+    });
+  });
+
   describe("uploadObject", () => {
     let clientRequestStub: sinon.SinonStub;
 

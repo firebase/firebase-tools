@@ -19,6 +19,9 @@ const expect = chai.expect;
 const PROJECT_ID = "test-project";
 const PROJECT_NUMBER = "12345";
 const BUCKET_NAME = "test-bucket";
+const SIGNED_UPLOAD_URI =
+  "https://storage.googleapis.com/tenant-bucket/unverified/mock-uuid.zip?X-Goog-Signature=sig";
+const TENANT_FILE_URI = "gs://tenant-bucket/unverified/mock-uuid.zip";
 const DIR_PATH = "src/test/fixtures/mapping-files";
 const DIR_WITH_JS_PATH = "src/test/fixtures/mapping-files-with-js";
 const FILE_PATH = "src/test/fixtures/mapping-files/mock_mapping.js.map";
@@ -30,6 +33,7 @@ describe("crashlytics:sourcemap:upload", () => {
   let getProjectNumberMock: sinon.SinonStubbedInstance<typeof getProjectNumber>;
   let execSyncStub: sinon.SinonStub;
   let commandExistsSyncStub: sinon.SinonStub;
+  let clientPostStub: sinon.SinonStub;
   let clientPatchStub: sinon.SinonStub;
   let logLabeledWarningStub: sinon.SinonStub;
   let logLabeledBulletStub: sinon.SinonStub;
@@ -50,6 +54,9 @@ describe("crashlytics:sourcemap:upload", () => {
       object: "test-object",
       generation: "1",
     });
+    gcsMock.upload.resolves({
+      generation: "1",
+    });
     execSyncStub = sandbox.stub(childProcess, "execSync");
     commandExistsSyncStub = sandbox.stub(utils, "commandExistsSync");
     logLabeledWarningStub = sandbox.stub(utils, "logLabeledWarning");
@@ -57,6 +64,14 @@ describe("crashlytics:sourcemap:upload", () => {
     // Default to git working
     commandExistsSyncStub.withArgs("git").returns(true);
     execSyncStub.withArgs("git rev-parse HEAD").returns(Buffer.from("a".repeat(40)));
+    clientPostStub = sandbox.stub(Client.prototype, "post").resolves({
+      status: 200,
+      response: {} as unknown as Response,
+      body: {
+        uploadUri: SIGNED_UPLOAD_URI,
+        fileUri: TENANT_FILE_URI,
+      },
+    });
     clientPatchStub = sandbox.stub(Client.prototype, "patch").resolves({
       status: 200,
       response: {} as unknown as Response,
@@ -75,23 +90,28 @@ describe("crashlytics:sourcemap:upload", () => {
     );
   });
 
-  it("should create the default cloud storage bucket", async () => {
+  it("should default to signed URI upload without creating a cloud storage bucket", async () => {
     await command.runner()(DIR_PATH, {
       app: "test-app",
     });
-    expect(gcsMock.upsertBucket).to.be.calledOnce;
-    const args = gcsMock.upsertBucket.firstCall.args;
-    expect(args[0].req.baseName).to.equal("firebasecrashlytics-sourcemaps-12345-us-central1");
-    expect(args[0].req.location).to.equal("US-CENTRAL1");
-    expect(args[0].req.autoclass).to.deep.equal({ enabled: true });
+    expect(getProjectNumberMock.getProjectNumber).to.not.be.called;
+    expect(gcsMock.upsertBucket).to.not.be.called;
+    expect(gcsMock.uploadObject).to.not.be.called;
+    expect(clientPostStub).to.be.calledTwice;
+    expect(gcsMock.upload).to.be.calledTwice;
+    expect(logLabeledBulletStub).to.be.calledWith(
+      "crashlytics",
+      "Uploaded 2 (0 failed) mapping files",
+    );
   });
 
-  it("should create a custom cloud storage bucket", async () => {
+  it("should create and upload to a custom cloud storage bucket when --bucket-location is specified", async () => {
     const options = {
       app: "test-app",
       bucketLocation: "a-different-LoCaTiOn",
     };
     await command.runner()(DIR_PATH, options);
+    expect(getProjectNumberMock.getProjectNumber).to.be.calledOnce;
     expect(gcsMock.upsertBucket).to.be.calledOnce;
     const args = gcsMock.upsertBucket.firstCall.args;
     expect(args[0].req.baseName).to.equal(
@@ -99,6 +119,26 @@ describe("crashlytics:sourcemap:upload", () => {
     );
     expect(args[0].req.location).to.equal("A-DIFFERENT-LOCATION");
     expect(args[0].req.autoclass).to.deep.equal({ enabled: true });
+    expect(clientPostStub).to.not.be.called;
+    expect(gcsMock.upload).to.not.be.called;
+    expect(gcsMock.uploadObject).to.be.calledTwice;
+    const uploadedFiles = gcsMock.uploadObject
+      .getCalls()
+      .map((call) => call.args[0].file)
+      .sort();
+    expect(uploadedFiles[0]).to.match(/test-app-.*-mock_mapping\.js\.map\.zip/);
+    expect(uploadedFiles[1]).to.match(/test-app-.*-subdir-subdir_mock_mapping\.js\.map\.zip/);
+    const registeredFileUris = clientPatchStub
+      .getCalls()
+      .map((call) => (call.args[1] as SourceMap).fileUri);
+    expect(registeredFileUris).to.deep.equal([
+      `gs://${BUCKET_NAME}/test-object`,
+      `gs://${BUCKET_NAME}/test-object`,
+    ]);
+    expect(logLabeledBulletStub).to.be.calledWith(
+      "crashlytics",
+      `Uploaded 2 (0 failed) mapping files to ${BUCKET_NAME}`,
+    );
   });
 
   it("should throw an error if the mapping file path is invalid", async () => {
@@ -119,13 +159,17 @@ describe("crashlytics:sourcemap:upload", () => {
 
   it("should find and upload mapping files in a directory", async () => {
     await command.runner()(DIR_PATH, { app: "test-app" });
-    expect(gcsMock.uploadObject).to.be.calledTwice;
-    const uploadedFiles = gcsMock.uploadObject
+    expect(clientPostStub).to.be.calledTwice;
+    expect(gcsMock.upload).to.be.calledTwice;
+    expect(clientPatchStub).to.be.calledTwice;
+    const apiPayloads = clientPatchStub
       .getCalls()
-      .map((call) => call.args[0].file)
+      .map((call) => (call.args[1] as SourceMap).obfuscatedFilePath)
       .sort();
-    expect(uploadedFiles[0]).to.match(/test-app-.*-mock_mapping\.js\.map\.zip/);
-    expect(uploadedFiles[1]).to.match(/test-app-.*-subdir-subdir_mock_mapping\.js\.map\.zip/);
+    expect(apiPayloads).to.deep.equal([
+      "/mock_mapping.js.map",
+      "/subdir/subdir_mock_mapping.js.map",
+    ]);
   });
 
   it("should find and upload mapping files in the current directory if no path is provided", async () => {
@@ -133,20 +177,17 @@ describe("crashlytics:sourcemap:upload", () => {
     try {
       process.chdir("src/test");
       await command.runner()(undefined, { app: "test-app" });
-      const uploadedFiles = gcsMock.uploadObject
+      expect(gcsMock.upload).to.have.callCount(4);
+      const apiPayloads = clientPatchStub
         .getCalls()
-        .map((call) => call.args[0].file)
+        .map((call) => (call.args[1] as SourceMap).obfuscatedFilePath)
         .sort();
-      expect(uploadedFiles[0]).to.match(
-        /test-app-.*-fixtures-mapping-files-mock_mapping\.js\.map\.zip/,
-      );
-      expect(uploadedFiles[1]).to.match(
-        /test-app-.*-fixtures-mapping-files-subdir-subdir_mock_mapping\.js\.map\.zip/,
-      );
-      expect(uploadedFiles[2]).to.match(/test-app-.*-fixtures-mapping-files-with-js-main\.js\.zip/);
-      expect(uploadedFiles[3]).to.match(
-        /test-app-.*-fixtures-mapping-files-with-js-other\.js\.map\.zip/,
-      );
+      expect(apiPayloads).to.deep.equal([
+        "/fixtures/mapping-files-with-js/main.js",
+        "/fixtures/mapping-files-with-js/other.js.map",
+        "/fixtures/mapping-files/mock_mapping.js.map",
+        "/fixtures/mapping-files/subdir/subdir_mock_mapping.js.map",
+      ]);
     } finally {
       process.chdir(originalCwd);
     }
@@ -156,15 +197,7 @@ describe("crashlytics:sourcemap:upload", () => {
     await command.runner()(DIR_WITH_JS_PATH, {
       app: "test-app",
     });
-    expect(gcsMock.uploadObject).to.be.calledTwice;
-    const uploadedFiles = gcsMock.uploadObject
-      .getCalls()
-      .map((call) => call.args[0].file)
-      .sort();
-
-    // The zip name is based on the obfuscated path, so the first one is the "main.js.map" pretending to be the name
-    expect(uploadedFiles[0]).to.match(/test-app-.*-main\.js\.zip/);
-    expect(uploadedFiles[1]).to.match(/test-app-.*-other\.js\.map\.zip/);
+    expect(gcsMock.upload).to.be.calledTwice;
 
     expect(clientPatchStub).to.be.calledTwice;
     const apiPayloads = clientPatchStub
@@ -240,9 +273,7 @@ describe("crashlytics:sourcemap:upload", () => {
         app: "test-app",
       });
 
-      expect(gcsMock.uploadObject).to.be.calledOnce;
-      const uploadedFiles = gcsMock.uploadObject.getCalls().map((call) => call.args[0].file);
-      expect(uploadedFiles[0]).to.match(/test-app-.*-index\.js\.zip/);
+      expect(gcsMock.upload).to.be.calledOnce;
 
       expect(clientPatchStub).to.be.calledOnce;
       const apiPayload = clientPatchStub.firstCall.args[1] as SourceMap;
@@ -277,7 +308,7 @@ describe("crashlytics:sourcemap:upload", () => {
         app: "test-app",
       });
 
-      expect(gcsMock.uploadObject).to.be.calledThrice;
+      expect(gcsMock.upload).to.be.calledThrice;
       expect(clientPatchStub).to.be.calledThrice;
 
       const apiPayloads = clientPatchStub
@@ -298,22 +329,16 @@ describe("crashlytics:sourcemap:upload", () => {
       app: "test-app",
       appVersion: "1.0.0",
     });
-    const uploadedFiles = gcsMock.uploadObject
-      .getCalls()
-      .map((call) => call.args[0].file)
-      .sort();
-    expect(uploadedFiles[0]).to.eq("test-app-1.0.0-mock_mapping.js.map.zip");
+    const versions = clientPatchStub.getCalls().map((call) => (call.args[1] as SourceMap).version);
+    expect(versions).to.deep.equal(["1.0.0", "1.0.0"]);
   });
 
   it("should fall back to the git commit for app version", async () => {
     await command.runner()(DIR_PATH, {
       app: "test-app",
     });
-    const uploadedFiles = gcsMock.uploadObject
-      .getCalls()
-      .map((call) => call.args[0].file)
-      .sort();
-    expect(uploadedFiles[0]).to.match(/test-app-a{40}-mock_mapping\.js\.map\.zip/);
+    const versions = clientPatchStub.getCalls().map((call) => (call.args[1] as SourceMap).version);
+    expect(versions).to.deep.equal(["a".repeat(40), "a".repeat(40)]);
   });
 
   it("should fall back to the package version for app version", async () => {
@@ -325,11 +350,8 @@ describe("crashlytics:sourcemap:upload", () => {
     await command.runner()(DIR_PATH, {
       app: "test-app",
     });
-    const uploadedFiles = gcsMock.uploadObject
-      .getCalls()
-      .map((call) => call.args[0].file)
-      .sort();
-    expect(uploadedFiles[0]).to.eq("test-app-1.2.3-mock_mapping.js.map.zip");
+    const versions = clientPatchStub.getCalls().map((call) => (call.args[1] as SourceMap).version);
+    expect(versions).to.deep.equal(["1.2.3", "1.2.3"]);
   });
 
   it("should fall back to the 'unset' for app version", async () => {
@@ -339,11 +361,8 @@ describe("crashlytics:sourcemap:upload", () => {
     await command.runner()(DIR_PATH, {
       app: "test-app",
     });
-    const uploadedFiles = gcsMock.uploadObject
-      .getCalls()
-      .map((call) => call.args[0].file)
-      .sort();
-    expect(uploadedFiles[0]).to.eq("test-app-unset-mock_mapping.js.map.zip");
+    const versions = clientPatchStub.getCalls().map((call) => (call.args[1] as SourceMap).version);
+    expect(versions).to.deep.equal(["unset", "unset"]);
   });
 
   it("should register the source map after upload", async () => {
@@ -364,7 +383,7 @@ describe("crashlytics:sourcemap:upload", () => {
       appId: "test-app",
       version: "a".repeat(40),
       obfuscatedFilePath: "/mock_mapping.js.map",
-      fileUri: `gs://${BUCKET_NAME}/test-object`,
+      fileUri: TENANT_FILE_URI,
     });
     expect(
       (clientPatchStub.firstCall.args[2] as { queryParams: Record<string, string> }).queryParams,
@@ -388,7 +407,10 @@ describe("crashlytics:sourcemap:upload", () => {
     const expectedName = `projects/test-project/locations/us-east5/mappingFiles/${expectedUid}`;
     expect(payloads[0].path).to.equal(expectedName);
     expect(payloads[0].body.name).to.equal(expectedName);
-    expect(gcsMock.upsertBucket.firstCall.args[0].req.location).to.equal("US-CENTRAL1");
+    expect(clientPostStub.firstCall.args[0]).to.equal(
+      "/projects/test-project/locations/us-east5/mappingFiles:generateUploadUri",
+    );
+    expect(gcsMock.upsertBucket).to.not.be.called;
   });
 
   it("should warn if registration fails", async () => {
