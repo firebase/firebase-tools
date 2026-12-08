@@ -605,7 +605,7 @@ export async function generateUploadUri(
   );
   if (!res.body?.uploadUri || !res.body?.fileUri) {
     throw new FirebaseError(
-      "Firebase Telemetry API returned an incomplete response when generating an upload URI.",
+      "Firebase Telemetry Admin API returned an incomplete response when generating an upload URI.",
     );
   }
   return res.body;
@@ -679,7 +679,8 @@ async function findExistingSourceMapName(
 }
 
 /**
- * Submits resource descriptors to the Firebase Telemetry API to register completed source maps.
+ * Submits resource descriptors to the Firebase Telemetry Admin API to register
+ * completed source maps.
  */
 export async function registerSourceMap(
   sourceMap: SourceMap,
