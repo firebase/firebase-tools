@@ -136,8 +136,8 @@ describe("hosting", () => {
   });
 
   describe("explicit configuration", () => {
-    let originalCwd: string;
-    let tempDir: string;
+    let originalCwd: string | undefined;
+    let tempDir: string | undefined;
 
     beforeEach(() => {
       sandbox.restore();
@@ -160,14 +160,23 @@ describe("hosting", () => {
       try {
         await hosting.stop();
       } finally {
-        process.chdir(originalCwd);
-        fs.rmSync(tempDir, { recursive: true, force: true });
+        if (originalCwd) {
+          process.chdir(originalCwd);
+          originalCwd = undefined;
+        }
+        if (tempDir) {
+          fs.rmSync(tempDir, { recursive: true, force: true });
+          tempDir = undefined;
+        }
         sandbox.restore();
       }
     });
 
     for (const filename of ["firebase.json", "superstatic.json"]) {
       it(`should not inherit headers or rewrites from ${filename} in cwd`, async () => {
+        if (!tempDir) {
+          throw new Error("Expected tempDir to be initialized");
+        }
         const diskHostingConfig = {
           public: "public",
           headers: [{ source: "**", headers: [{ key: "X-From-Disk", value: "leaked" }] }],
