@@ -1,3 +1,4 @@
+- Updated `superstatic` to `^12.0.0` so explicit Hosting configurations are treated as complete, fixing `--config` inheriting omitted fields from `firebase.json`. (#9773)
 - Updated `ws` to `^8.23.0` to resolve GHSA-37g9-w4hg-h9qr.
 - Updated `tar` to `^8.1.2` to resolve `tar` security advisories.
 - [BREAKING] Removed support for running emulators with Java versions prior to 25.
