@@ -54,36 +54,36 @@
   },
   "dataconnect": {
     "darwin": {
-      "version": "3.4.29",
-      "expectedSize": 38102624,
-      "expectedChecksum": "24499c43b5cce5c07064af5ab87046db",
-      "expectedChecksumSHA256": "c3bcb0a6dbca1b04ef67630941691af89d8b95bf00ae69efa1f5eff9305f4fdb",
-      "remoteUrl": "https://storage.googleapis.com/firemat-preview-drop/emulator/dataconnect-emulator-macos-amd64-v3.4.29",
-      "downloadPathRelativeToCacheDir": "dataconnect-emulator-3.4.29"
+      "version": "3.4.30",
+      "expectedSize": 49634304,
+      "expectedChecksum": "26c8b826255d5db0d75d913aa48b0aaa",
+      "expectedChecksumSHA256": "0baaa31990b222dcb92ee6e38c4792c22e59433e913badd503f59f9633d08c68",
+      "remoteUrl": "https://storage.googleapis.com/firemat-preview-drop/emulator/dataconnect-emulator-macos-amd64-v3.4.30",
+      "downloadPathRelativeToCacheDir": "dataconnect-emulator-3.4.30"
     },
     "darwin_arm64": {
-      "version": "3.4.29",
-      "expectedSize": 35919234,
-      "expectedChecksum": "efd8df3f1132a3fb6b4b67f9709c3368",
-      "expectedChecksumSHA256": "9a91a2b8eb958aba24f44a3c23e4a97659bb14b62070d96c17418e0b4cb308ee",
-      "remoteUrl": "https://storage.googleapis.com/firemat-preview-drop/emulator/dataconnect-emulator-macos-arm64-v3.4.29",
-      "downloadPathRelativeToCacheDir": "dataconnect-emulator-3.4.29"
+      "version": "3.4.30",
+      "expectedSize": 47049234,
+      "expectedChecksum": "acd7446f2f61f82a1b26210f53bfd913",
+      "expectedChecksumSHA256": "6b6b34c5a66a3647f13c1818efd557b701511e2f2866f3e258262cb1565e0068",
+      "remoteUrl": "https://storage.googleapis.com/firemat-preview-drop/emulator/dataconnect-emulator-macos-arm64-v3.4.30",
+      "downloadPathRelativeToCacheDir": "dataconnect-emulator-3.4.30"
     },
     "win32": {
-      "version": "3.4.29",
-      "expectedSize": 38045696,
-      "expectedChecksum": "5207920425aa2a0ddbe59c882ae4edab",
-      "expectedChecksumSHA256": "04e04b118f944ec8076f478a60a30a77c7c9b8e2b089810c2a39f0e63c3fc371",
-      "remoteUrl": "https://storage.googleapis.com/firemat-preview-drop/emulator/dataconnect-emulator-windows-amd64-v3.4.29",
-      "downloadPathRelativeToCacheDir": "dataconnect-emulator-3.4.29.exe"
+      "version": "3.4.30",
+      "expectedSize": 49519104,
+      "expectedChecksum": "4fbc42c1fd88767b1b75ee2664ee8f59",
+      "expectedChecksumSHA256": "8dd95f3c6fec0c419ee1caf29ddad91d37040a3f5c9a8af7b57f56837a893dba",
+      "remoteUrl": "https://storage.googleapis.com/firemat-preview-drop/emulator/dataconnect-emulator-windows-amd64-v3.4.30",
+      "downloadPathRelativeToCacheDir": "dataconnect-emulator-3.4.30.exe"
     },
     "linux": {
-      "version": "3.4.29",
-      "expectedSize": 37007522,
-      "expectedChecksum": "7cb21f5c796ebda7e8e76d0a486d6cc0",
-      "expectedChecksumSHA256": "aa862456865a237290a7e51bc857c9139d603fe6e8a004116a4f7c400b67ac12",
-      "remoteUrl": "https://storage.googleapis.com/firemat-preview-drop/emulator/dataconnect-emulator-linux-amd64-v3.4.29",
-      "downloadPathRelativeToCacheDir": "dataconnect-emulator-3.4.29"
+      "version": "3.4.30",
+      "expectedSize": 48259234,
+      "expectedChecksum": "abcca3691455961d8965aa84f69e024a",
+      "expectedChecksumSHA256": "a597d97bdb859ea7cca00d1b055f10d9208669fd7cb42050ef6352d9e1796f62",
+      "remoteUrl": "https://storage.googleapis.com/firemat-preview-drop/emulator/dataconnect-emulator-linux-amd64-v3.4.30",
+      "downloadPathRelativeToCacheDir": "dataconnect-emulator-3.4.30"
     }
   }
 }
