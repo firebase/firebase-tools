@@ -23,6 +23,19 @@ describe("cloudRunProxy", () => {
     await EmulatorRegistry.stopAll();
   });
 
+  it("should error when not provided a valid run field", async () => {
+    const mwGenerator = cloudRunProxy(fakeOptions);
+    const mw = await mwGenerator({});
+    const spyMw = sinon.spy(mw);
+
+    return supertest(spyMw)
+      .get("/")
+      .expect(500, /Cloud Run rewrites must have a valid "run" field/g)
+      .then(() => {
+        expect(spyMw.calledOnce).to.be.true;
+      });
+  });
+
   it("should error when not provided a valid Cloud Run service ID", async () => {
     const mwGenerator = cloudRunProxy(fakeOptions);
     const mw = await mwGenerator({ run: { serviceId: "" } });

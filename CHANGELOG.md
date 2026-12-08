@@ -1,4 +1,6 @@
 - Removed canned prompts from the Firebase MCP server. For guided Firebase workflows and best practices, install [Firebase agent skills](https://firebase.google.com/docs/ai-assistance/agent-skills) (`npx skills add firebase/agent-skills`).
+- Updated `superstatic` to `^12.0.0` so explicit Hosting configurations are treated as complete, fixing `--config` inheriting omitted fields from `firebase.json`. (#9773)
+- Updated `ws` to `^8.23.0` to resolve GHSA-37g9-w4hg-h9qr.
 - Updated `tar` to `^8.1.2` to resolve `tar` security advisories.
 - [BREAKING] Removed support for running emulators with Java versions prior to 25.
 - Updated Firestore emulator to v1.23.0, which adds support for Datastore mode merge joins and multiple inequality indexes, Pipelines API window functions, and Enterprise data types for all database editions. The minimum required Java JRE version for the emulator is now 25.
