@@ -33,7 +33,9 @@ import { confirm } from "../prompt";
 import {
   FLAG_EXPORT_ON_EXIT_NAME,
   JAVA_DEPRECATION_WARNING,
+  JAVA_UNSUPPORTED_ERROR,
   MIN_SUPPORTED_JAVA_MAJOR_VERSION,
+  TARGET_JAVA_MAJOR_VERSION,
 } from "./commandUtils";
 import { fileExistsSync } from "../fsutils";
 import { getStorageRulesConfig } from "./storage/rules/config";
@@ -65,6 +67,7 @@ import { StorageEmulator } from "./storage";
 import { readFirebaseJson } from "../dataconnect/load";
 import { TasksEmulator } from "./tasksEmulator";
 import { AppHostingEmulator } from "./apphosting";
+import { getStartCommandPort } from "./apphosting/serve";
 import { sendVSCodeMessage, VSCODE_MESSAGE } from "../dataconnect/webhook";
 import { dataConnectLocalConnString } from "../api";
 import { AppHostingSingle } from "../firebaseConfig";
@@ -302,8 +305,13 @@ export async function startAll(
   }
   const deprecationNotices: string[] = [];
   if (targets.some(requiresJava)) {
-    if ((await commandUtils.checkJavaMajorVersion()) < MIN_SUPPORTED_JAVA_MAJOR_VERSION) {
-      throw new FirebaseError(JAVA_DEPRECATION_WARNING);
+    const javaMajorVersion = await commandUtils.checkJavaMajorVersion();
+    if (javaMajorVersion < MIN_SUPPORTED_JAVA_MAJOR_VERSION) {
+      throw new FirebaseError(JAVA_UNSUPPORTED_ERROR);
+    }
+    if (javaMajorVersion < TARGET_JAVA_MAJOR_VERSION) {
+      utils.logLabeledError("emulators", JAVA_DEPRECATION_WARNING, "warn");
+      deprecationNotices.push(JAVA_DEPRECATION_WARNING);
     }
   }
   if (options.logVerbosity) {
@@ -1088,7 +1096,10 @@ export async function startAll(
   return { deprecationNotices };
 }
 
-function getListenConfig(
+/**
+ * Exported for unit tests
+ */
+export function getListenConfig(
   options: EmulatorOptions,
   emulator: Exclude<Emulators, Emulators.EXTENSIONS>,
 ): EmulatorListenConfig {
@@ -1103,7 +1114,19 @@ function getListenConfig(
     host = "127.0.0.1";
   }
 
-  const portVal = options.config.src.emulators?.[emulator]?.port;
+  let portVal = options.config.src.emulators?.[emulator]?.port;
+  if (emulator === Emulators.APPHOSTING) {
+    // A port set in the start command counts as the configured port.
+    const apphosting = options.config.src.emulators?.apphosting;
+    const startCommand = apphosting?.startCommand || apphosting?.startCommandOverride || "";
+    const startCommandPort = getStartCommandPort(startCommand);
+    if (portVal && startCommandPort && portVal !== startCommandPort) {
+      throw new FirebaseError(
+        `The start command sets port ${startCommandPort}, but \`firebase.json#emulators.apphosting.port\` is ${portVal}. Set them to the same port.`,
+      );
+    }
+    portVal ||= startCommandPort;
+  }
   let port: number;
   let portFixed: boolean;
   if (portVal) {

@@ -37,6 +37,70 @@ describe("firebasetelemetry", () => {
       expect(res).to.deep.equal(resConfig);
     });
 
+    it("should resolve with config using the specified location when creation succeeds", async () => {
+      const regionalReqConfig = {
+        name: "projects/test-project/locations/us-central1/configs/1-123-web-456",
+        appId: "1:123:web:456",
+        samplingRate: 1,
+      };
+      const regionalResConfig = {
+        ...regionalReqConfig,
+        enablementState: "ENABLED",
+      };
+
+      nock(firebaseTelemetryAdminOrigin())
+        .post(
+          "/v1alpha/projects/test-project/locations/us-central1/configs?configId=1-123-web-456",
+          regionalReqConfig,
+        )
+        .reply(200, regionalResConfig);
+
+      const res = await firebasetelemetry.createOrUpdateTelemetryConfig(
+        "test-project",
+        "1:123:web:456",
+        1,
+        "us-central1",
+      );
+
+      expect(res).to.deep.equal(regionalResConfig);
+      expect(nock.isDone()).to.be.true;
+    });
+
+    it("should fall back to patch using the specified location when creation returns 409", async () => {
+      const regionalReqConfig = {
+        name: "projects/test-project/locations/us-central1/configs/1-123-web-456",
+        appId: "1:123:web:456",
+        samplingRate: 1,
+      };
+      const regionalResConfig = {
+        ...regionalReqConfig,
+        enablementState: "ENABLED",
+      };
+
+      nock(firebaseTelemetryAdminOrigin())
+        .post(
+          "/v1alpha/projects/test-project/locations/us-central1/configs?configId=1-123-web-456",
+          regionalReqConfig,
+        )
+        .reply(409, { error: { status: "ALREADY_EXISTS" } });
+      nock(firebaseTelemetryAdminOrigin())
+        .patch(
+          "/v1alpha/projects/test-project/locations/us-central1/configs/1-123-web-456?updateMask=samplingRate",
+          regionalReqConfig,
+        )
+        .reply(200, regionalResConfig);
+
+      const res = await firebasetelemetry.createOrUpdateTelemetryConfig(
+        "test-project",
+        "1:123:web:456",
+        1,
+        "us-central1",
+      );
+
+      expect(res).to.deep.equal(regionalResConfig);
+      expect(nock.isDone()).to.be.true;
+    });
+
     it("should fall back to patch when creation returns 409", async () => {
       nock(firebaseTelemetryAdminOrigin())
         .post(
