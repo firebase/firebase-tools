@@ -9,18 +9,10 @@ import { RESOURCE_CONTENT as forceAppIdGuide } from "../../resources/guides/app_
 
 const DUMP_OPTIONS: DumpOptions = { lineWidth: 200 };
 
-function toText(response: Report, filters: EventFilter): Record<string, string> {
-  const result: Record<string, string> = {
-    name: response.name || "", // So name is first in the output
-    filters: dump(filters, DUMP_OPTIONS),
-  };
-  for (const [key, value] of Object.entries(response)) {
-    if (key === "name") {
-      continue;
-    }
-    result[key] = dump(value, DUMP_OPTIONS);
-  }
-  return result;
+function toText(response: Report, filters: EventFilter): string {
+  const { name, ...rest } = response;
+  // So name and filters are first in the output.
+  return dump({ name: name || "", filters, ...rest }, DUMP_OPTIONS);
 }
 
 // Generates the tool call fn for requesting a Crashlytics report
@@ -43,7 +35,7 @@ export const get_report = tool(
       requiresAuth: true,
     },
   },
-  async ({ appId, report, pageSize, filter, granularity }) => {
+  async ({ appId, report, pageSize, filter, filterExpression, granularity }) => {
     const result: CallToolResult = { content: [] };
 
     if (!appId) {
@@ -65,7 +57,7 @@ export const get_report = tool(
     // Everything is OK so fetch report
     try {
       const reportResponse = simplifyReport(
-        await getReport(report, appId, filter, pageSize, granularity),
+        await getReport(report, appId, filter, pageSize, granularity, filterExpression),
       );
       reportResponse.usage =
         reportResponse.groups && reportResponse.groups.length
@@ -76,7 +68,7 @@ export const get_report = tool(
         content: [
           {
             type: "text",
-            text: dump(toText(reportResponse, filter), DUMP_OPTIONS),
+            text: toText(reportResponse, filter),
           },
         ],
       };

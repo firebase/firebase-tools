@@ -1,13 +1,11 @@
 - Fixed `firebase_init` MCP tool overwriting existing security rules files when rules content is not explicitly specified.
-- Fixed Hosting commands failing when unable to ensure the Firebase Hosting API is enabled, logging a warning instead. (#11335)
-- Updated `firebase init hosting` and `firebase init hosting:github` to ensure the Firebase Hosting API is enabled during setup.
-- Added an optional `filterExpression` parameter to the Crashlytics MCP `list_events` tool to filter by custom keys.
-- Fixed Crashlytics filter validation rejecting web app version names without a build number.
-- Improved Auth emulator startup time by compiling validation schemas lazily. (#11176)
-- Updated the Firebase SQL Connect local toolkit to v3.4.26, which includes the following changes:
-  - Internal improvements and bug fixes.
-- Fixed the emulators startup message showing 127.0.0.1 for the Emulator UI and Hub when they listen on 0.0.0.0; it now also prints the address they listen on. (#6222)
-- Fixed a race condition across a second boundary during `accounts:signUp` in the Auth emulator where `validSince` could exceed `auth_time`. (#11413)
-- Added local machine config persistence to `appcheck:debugtokens:create`, `--local` support to `appcheck:debugtokens:list`, and `appcheck:debugtokens:prune` to clean up stale local debug tokens.
-- Fixed `database:import` failing with an unhandled promise rejection when a batch write fails.
-- Fixed emulator crashes when a Firestore rules reload or emulator HTTP handler throws.
+- Fixed Cloud Run v2 function deployments (such as Dart functions) failing with an invalid argument error by using `service.ingress` instead of the unsupported `run.googleapis.com/ingress` annotation.
+- Updated `ws` to `^8.23.0` to resolve GHSA-37g9-w4hg-h9qr.
+- Updated `qs`, `fast-uri`, `ip-address` and `stream-json` to resolve moderate severity security advisories.
+- Updated `glob` to `^14.0.6` and transitive `minimatch` floors to `^11.0.8` to resolve `glob` and `minimatch` security advisories.
+- Updated `tar` override to `^8.1.2` in the `firebase-cli` Docker image to resolve `tar` security advisories.
+- Fixed CVE-2026-137199 by updating `cross-spawn` to `^7.1.2`.
+- Fixed `functions:secrets:set` and `functions:secrets:prune` not destroying unused versions of secrets created with v13.6.1 or later. In non-interactive mode, `functions:secrets:prune` now exits with an error when there are unused versions, unless `--force` is passed. (#11066)
+- The App Hosting emulator now uses a port set in `startCommand` instead of rejecting it, and errors if it differs from `emulators.apphosting.port`. (#11180)
+- Added `--location` option to `crashlytics:setup` and `crashlytics:sourcemap:upload` to specify the region for interactions with Crashlytics.
+- Updated the Firebase SQL Connect local toolkit to v3.4.30.
