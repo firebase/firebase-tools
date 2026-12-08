@@ -301,12 +301,14 @@ export async function createCloudProject(
       path: "/projects",
       body: data,
       timeout: CREATE_PROJECT_API_REQUEST_TIMEOUT_MILLIS,
+      ignoreQuotaProject: true,
     });
     const projectInfo = await pollOperation<any>({
       pollerName: "Project Creation Poller",
       apiOrigin: api.resourceManagerOrigin(),
       apiVersion: "v1",
       operationResourceName: response.body.name /* LRO resource name */,
+      ignoreQuotaProject: true,
     });
     return projectInfo;
   } catch (err: any) {
@@ -366,12 +368,14 @@ export async function addFirebaseToCloudProject(
       method: "POST",
       path: `/projects/${projectId}:addFirebase`,
       timeout: CREATE_PROJECT_API_REQUEST_TIMEOUT_MILLIS,
+      ignoreQuotaProject: true,
     });
     const projectInfo = await pollOperation<any>({
       pollerName: "Add Firebase Poller",
       apiOrigin: api.firebaseApiOrigin(),
       apiVersion: "v1beta1",
       operationResourceName: response.body.name /* LRO resource name */,
+      ignoreQuotaProject: true,
     });
     return projectInfo;
   } catch (err: any) {
@@ -409,6 +413,7 @@ async function getProjectPage<T>(
     queryParams,
     timeout: TIMEOUT_MILLIS,
     skipLog: { resBody: true },
+    ignoreQuotaProject: true,
   });
   const projects = res.body[options.responseKey];
   const token = res.body.nextPageToken;
@@ -490,7 +495,7 @@ export async function listFirebaseProjects(pageSize?: number): Promise<FirebaseP
 }
 
 export async function checkAndRecommendProjectId(
-  projectId: String,
+  projectId: string,
 ): Promise<{ isAvailable: boolean; suggestedProjectId?: string }> {
   try {
     const res = await firebaseV1APIClient.request<
@@ -503,6 +508,7 @@ export async function checkAndRecommendProjectId(
         proposedId: projectId,
       },
       timeout: CHECK_PROJECT_ID_API_REQUEST_TIMEOUT_MILLIS,
+      ignoreQuotaProject: true,
     });
 
     const { projectIdStatus, suggestedProjectId } = res.body;

@@ -18,7 +18,11 @@ export interface TOS {
 export type PublisherTOS = TOS;
 export type AppDevTOS = TOS;
 
-const apiClient = new Client({ urlPrefix: extensionsTOSOrigin(), apiVersion: VERSION });
+const apiClient = new Client({
+  urlPrefix: extensionsTOSOrigin(),
+  apiVersion: VERSION,
+  ignoreQuotaProject: true,
+});
 
 export async function getAppDeveloperTOSStatus(projectId: string): Promise<AppDevTOS> {
   const res = await apiClient.get<AppDevTOS>(`/projects/${projectId}/appdevtos`);
@@ -28,7 +32,7 @@ export async function getAppDeveloperTOSStatus(projectId: string): Promise<AppDe
 export async function acceptAppDeveloperTOS(
   projectId: string,
   tosVersion: string,
-  instanceId: string = "",
+  instanceId = "",
 ): Promise<AppDevTOS> {
   const res = await apiClient.post<
     { name: string; instanceId: string; version: string },

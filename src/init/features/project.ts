@@ -16,6 +16,7 @@ import * as prompt from "../../prompt";
 import { requireAuth } from "../../requireAuth";
 import { Constants } from "../../emulator/constants";
 import { FirebaseError } from "../../error";
+import { setDefaultQuotaProject } from "../../apiv2";
 
 const OPTION_NO_PROJECT = "Don't set up a default project";
 const OPTION_USE_PROJECT = "Use an existing project";
@@ -100,12 +101,7 @@ export async function doSetup(setup: any, config: any, options: any): Promise<vo
   }
 }
 
-async function usingProject(
-  setup: any,
-  config: any,
-  projectId: string,
-  from: string = "",
-): Promise<void> {
+async function usingProject(setup: any, config: any, projectId: string, from = ""): Promise<void> {
   const pm = await getFirebaseProject(projectId);
   const label = `${pm.projectId}` + (pm.displayName ? ` (${pm.displayName})` : "");
   utils.logBullet(`Using project ${label} ${from ? "from ${from}" : ""}.`);
@@ -123,6 +119,7 @@ async function usingProjectMetadata(
   // write "default" alias and activate it immediately
   _.set(setup.rcfile, "projects.default", pm.projectId);
   setup.projectId = pm.projectId;
+  setDefaultQuotaProject(Constants.isDemoProject(pm.projectId) ? "" : pm.projectId);
   setup.projectNumber = pm.projectNumber;
   setup.instance = pm.resources?.realtimeDatabaseInstance;
   setup.projectLocation = pm.resources?.locationId;

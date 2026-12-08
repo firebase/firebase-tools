@@ -1,2 +1,7 @@
-- Deploying a task queue function whose name is not a legal Cloud Tasks queue ID (for example one containing an underscore) now fails validation instead of silently leaving the function without a queue, and such functions can now be deleted (#10834).
-- [Fixed] Report the GCFv2-to-GCFv1 downgrade error during validation instead of a misleading CPU error (#5461).
+- [BREAKING] Validate task queue function names against Cloud Tasks queue ID rules before deploy, and allow deleting existing task queue functions with invalid queue IDs (#10834).
+- Updated `ws` to `^8.23.0` to resolve GHSA-37g9-w4hg-h9qr.
+- Updated `tar` to `^8.1.2` to resolve `tar` security advisories.
+- [BREAKING] Removed support for running emulators with Java versions prior to 25.
+- Updated Firestore emulator to v1.23.0, which adds support for Datastore mode merge joins and multiple inequality indexes, Pipelines API window functions, and Enterprise data types for all database editions. The minimum required Java JRE version for the emulator is now 25.
+- Dropped support for Node.js 20 and upgraded Google Cloud dependencies (`@google-cloud/pubsub` to v6, `@google-cloud/cloud-sql-connector` to `^1.13.1`, `google-auth-library` to v11, and `gaxios` to v8) to eliminate deprecated `uuid@9` and `rimraf@5` / `glob@10` transitive dependencies (#11570).
+- Updated API requests to default to setting the `x-goog-user-project` quota header to the active Firebase project.

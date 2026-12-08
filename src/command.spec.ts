@@ -2,11 +2,14 @@ import { expect } from "chai";
 import { Command as Program } from "commander";
 import * as sinon from "sinon";
 import * as rc from "./rc";
+import * as track from "./track";
+import * as utils from "./utils";
 import nock from "./test/helpers/nock";
 import { configstore } from "./configstore";
 
 import { Command, CLIClient, validateProjectId } from "./command";
 import { FirebaseError } from "./error";
+import { getDefaultQuotaProject, setDefaultQuotaProject } from "./apiv2";
 
 describe("Command", () => {
   let command: Command;
@@ -267,6 +270,119 @@ describe("Command", () => {
 
     expect(result).to.deep.eq({
       except: "firestore,hosting,auth",
+    });
+  });
+
+  describe("register", () => {
+    let exitStub: sinon.SinonStub;
+
+    beforeEach(() => {
+      sinon.stub(configstore, "get").returns({});
+      sinon
+        .stub(rc, "loadRC")
+        .returns(new rc.RC(undefined, { projects: { default: "default-project" } }));
+      sinon.stub(track, "trackGA4").resolves();
+      sinon.stub(track, "trackEmulator").resolves();
+      exitStub = sinon.stub(process, "exit");
+    });
+
+    afterEach(() => {
+      sinon.restore();
+      nock.cleanAll();
+    });
+
+    it("should still call client.errorOut when analytics tracking times out on command error", async () => {
+      const deployError = new FirebaseError("There was an error deploying functions", { exit: 2 });
+      sinon.stub(utils, "withTimeout").rejects(new Error("Timed out."));
+      let resolveErrorOut!: () => void;
+      const errorOutCalled = new Promise<void>((resolve) => {
+        resolveErrorOut = resolve;
+      });
+      const errorOutStub = sinon.stub().callsFake(() => {
+        resolveErrorOut();
+      });
+      const client = {
+        cli: new Program(),
+        errorOut: errorOutStub,
+      } as unknown as CLIClient;
+      command.action(() => {
+        throw deployError;
+      });
+      command.register(client);
+
+      client.cli.parse(["node", "firebase", "example"]);
+      await errorOutCalled;
+
+      expect(errorOutStub.calledOnceWithExactly(deployError)).to.be.true;
+      expect(exitStub.called).to.be.false;
+    });
+
+    it("should exit cleanly without calling client.errorOut when analytics tracking times out on success", async () => {
+      sinon.stub(utils, "withTimeout").rejects(new Error("Timed out."));
+      let resolveExit!: () => void;
+      const exitCalled = new Promise<void>((resolve) => {
+        resolveExit = resolve;
+      });
+      exitStub.callsFake((() => {
+        resolveExit();
+      }) as unknown as typeof process.exit);
+      const errorOutStub = sinon.stub();
+      const client = {
+        cli: new Program(),
+        errorOut: errorOutStub,
+      } as unknown as CLIClient;
+      command.action(() => "ok");
+      command.register(client);
+
+      client.cli.parse(["node", "firebase", "example"]);
+      await exitCalled;
+
+      expect(exitStub.calledOnce).to.be.true;
+      expect(errorOutStub.called).to.be.false;
+    });
+  });
+
+  describe("default quota project", () => {
+    let rcStub: sinon.SinonStub;
+    let configstoreStub: sinon.SinonStub;
+
+    beforeEach(() => {
+      setDefaultQuotaProject("");
+      configstoreStub = sinon.stub(configstore, "get").returns({});
+      rcStub = sinon
+        .stub(rc, "loadRC")
+        .returns(new rc.RC(undefined, { projects: { default: "default-project" } }));
+    });
+
+    afterEach(() => {
+      setDefaultQuotaProject("");
+      rcStub.restore();
+      configstoreStub.restore();
+    });
+
+    it("should set default quota project to resolved projectId in prepare()", async () => {
+      await command.prepare({ project: "my-project" } as any);
+      expect(getDefaultQuotaProject()).to.equal("my-project");
+    });
+
+    it("should resolve default quota project from .firebaserc alias", async () => {
+      await command.prepare({} as any);
+      expect(getDefaultQuotaProject()).to.equal("default-project");
+    });
+
+    it("should clear default quota project when no project is active", async () => {
+      setDefaultQuotaProject("stale-project");
+      rcStub.returns(new rc.RC(undefined, {}));
+
+      await command.prepare({} as any);
+      expect(getDefaultQuotaProject()).to.equal("");
+    });
+
+    it("should clear default quota project for demo- projects", async () => {
+      setDefaultQuotaProject("stale-project");
+
+      await command.prepare({ project: "demo-local-app" } as any);
+      expect(getDefaultQuotaProject()).to.equal("");
     });
   });
 });

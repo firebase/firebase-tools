@@ -355,7 +355,7 @@ export function functionIdsAreValid(functions: { id: string; platform: string }[
   if (invalidIds.length !== 0) {
     const msg =
       `${invalidIds.map((f) => f.id).join(", ")} function name(s) can only contain letters, ` +
-      `numbers, hyphens, and not exceed 62 characters in length`;
+      `numbers, underscores, hyphens, and not exceed 63 characters in length`;
     throw new FirebaseError(msg);
   }
 }
@@ -374,9 +374,8 @@ export function taskQueueFunctionNamesAreValid(endpoints: backend.Endpoint[]): v
   if (invalidIds.length !== 0) {
     const msg =
       `Task queue function name(s) ${invalidIds.map((ep) => ep.id).join(", ")} cannot be used as ` +
-      `Cloud Tasks queue IDs, so their queues were never created. Rename each function to use ` +
-      `only letters, numbers, and hyphens. Python function names cannot contain hyphens, so use ` +
-      `a name with no separator at all.`;
+      `Cloud Tasks queue IDs. Rename each function to use only letters, numbers, and hyphens. ` +
+      `In Python, use camelCase (for example, myTaskFunction) or a single word.`;
     throw new FirebaseError(msg);
   }
 }

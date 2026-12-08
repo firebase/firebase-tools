@@ -19,6 +19,9 @@ import { isFirebaseStudio, detectAIAgent } from "./env";
 import * as experiments from "./experiments";
 import { showDeprecationWarningBefore, showDeprecationWarningAfter } from "./extensions/warnings";
 import { setNonInteractive } from "./prompt";
+import { logger } from "./logger";
+import { setDefaultQuotaProject } from "./apiv2";
+import { Constants } from "./emulator/constants";
 
 export interface CommandModule {
   load: () => void;
@@ -58,7 +61,6 @@ export class Command {
   };
   private befores: BeforeFunction[] = [];
   private helpText = "";
-  private client?: CLIClient;
   private positionalArgs: { name: string; required: boolean }[] = [];
 
   /**
@@ -158,7 +160,6 @@ export class Command {
    * @param client the client object (from src/index.js).
    */
   register(client: CLIClient): void {
-    this.client = client;
     const program = client.cli;
     const cmd = program.command(this.cmd);
     if (this.descriptionText) {
@@ -234,28 +235,28 @@ export class Command {
             });
           }
           const duration = Math.floor((process.uptime() - start) * 1000);
-          const trackSuccess = trackGA4(
-            "command_execution",
-            {
-              command_name: this.name,
-              result: "success",
-              interactive: getInheritedOption(options, "nonInteractive") ? "false" : "true",
-            },
-            duration,
-          );
-          if (!isEmulator) {
-            await withTimeout(5000, trackSuccess);
-          } else {
-            await withTimeout(
-              5000,
-              Promise.all([
-                trackSuccess,
+          try {
+            const trackSuccess = trackGA4(
+              "command_execution",
+              {
+                command_name: this.name,
+                result: "success",
+                interactive: getInheritedOption(options, "nonInteractive") ? "false" : "true",
+              },
+              duration,
+            );
+            const tracks = [trackSuccess];
+            if (isEmulator) {
+              tracks.push(
                 trackEmulator("command_success", {
                   command_name: this.name,
                   duration,
                 }),
-              ]),
-            );
+              );
+            }
+            await withTimeout(5000, Promise.all(tracks));
+          } catch (gaErr) {
+            logger.debug("Analytics tracking failed during success path:", gaErr);
           }
           process.exit();
         })
@@ -276,27 +277,30 @@ export class Command {
             });
           }
           const duration = Math.floor((process.uptime() - start) * 1000);
-          await withTimeout(
-            5000,
-            Promise.all([
-              trackGA4(
-                "command_execution",
-                {
+          try {
+            const trackError = trackGA4(
+              "command_execution",
+              {
+                command_name: this.name,
+                result: "error",
+                interactive: getInheritedOption(options, "nonInteractive") ? "false" : "true",
+              },
+              duration,
+            );
+            const tracks = [trackError];
+            if (isEmulator) {
+              tracks.push(
+                trackEmulator("command_error", {
                   command_name: this.name,
-                  result: "error",
-                  interactive: getInheritedOption(options, "nonInteractive") ? "false" : "true",
-                },
-                duration,
-              ),
-              isEmulator
-                ? trackEmulator("command_error", {
-                    command_name: this.name,
-                    duration,
-                    error_type: err.exit === 1 ? "user" : "unexpected",
-                  })
-                : Promise.resolve(),
-            ]),
-          );
+                  duration,
+                  error_type: err?.exit === 1 ? "user" : "unexpected",
+                }),
+              );
+            }
+            await withTimeout(5000, Promise.all(tracks));
+          } catch (gaErr) {
+            logger.debug("Analytics tracking failed during error path:", gaErr);
+          }
 
           client.errorOut(err);
         });
@@ -379,6 +383,11 @@ export class Command {
     if (options.project) {
       await this.resolveProjectIdentifiers(options); // Sets options.projectId.
       validateProjectId(options.projectId!);
+      setDefaultQuotaProject(
+        Constants.isDemoProject(options.projectId) ? "" : options.projectId || "",
+      );
+    } else {
+      setDefaultQuotaProject("");
     }
   }
 
@@ -512,7 +521,7 @@ export function validateProjectId(project: string): void {
   if (PROJECT_ID_REGEX.test(project)) {
     return;
   }
-  trackGA4("error", {
+  void trackGA4("error", {
     error_type: "Error (User)",
     details: "Invalid project ID",
   });

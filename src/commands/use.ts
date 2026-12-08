@@ -1,5 +1,6 @@
 import * as clc from "colorette";
 
+import { setDefaultQuotaProject } from "../apiv2";
 import { Command } from "../command";
 import { getProject, listFirebaseProjects, ProjectInfo } from "../management/projects";
 import { updateStudioFirebaseProject } from "../management/studio";
@@ -45,6 +46,9 @@ export async function setNewActive(
   const hasAlias = rc.hasProjectAlias(projectOrAlias);
   const resolvedProject = rc.resolveAlias(projectOrAlias);
   validateProjectId(resolvedProject);
+  // Clear any default quota project from .firebaserc so switching away from a
+  // deleted or inaccessible project does not fail on x-goog-user-project.
+  setDefaultQuotaProject("");
   try {
     project = await getProject(resolvedProject);
   } catch {
@@ -154,7 +158,7 @@ async function genericUse(options: UseOptions) {
   if (options.projectAlias) {
     logger.info(
       "Active Project:",
-      clc.bold(clc.cyan(options.projectAlias + " (" + options.project + ")")),
+      clc.bold(clc.cyan(`${String(options.projectAlias)} (${String(options.project)})`)),
     );
   } else if (options.project) {
     logger.info("Active Project:", clc.bold(clc.cyan(options.project)));
