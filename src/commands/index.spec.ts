@@ -88,4 +88,24 @@ describe("commands/index", () => {
       "appcheck:debugtokens:delete",
     ]);
   });
+  it("registers the read-only crashlytics commands without any experiment enabled", () => {
+    sinon.stub(experiments, "isEnabled").returns(false);
+    const program = new Program();
+    const client = load({
+      cli: program as CLIClient["cli"],
+      errorOut: sinon.stub(),
+    });
+
+    const crashlytics = client.crashlytics as Record<string, Record<string, unknown>>;
+    for (const [group, command] of [
+      ["issues", "get"],
+      ["events", "list"],
+      ["events", "get"],
+      ["reports", "list"],
+      ["reports", "get"],
+    ]) {
+      expect(isCommandModule(crashlytics[group]?.[command]), `crashlytics:${group}:${command}`).to
+        .be.true;
+    }
+  });
 });
