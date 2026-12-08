@@ -276,6 +276,34 @@ describe("Dart Runtime Delegate", () => {
       expect(result.endpoints.func1.command).to.deep.equal([`./${DART_BUNDLE_EXECUTABLE_PATH}`]);
     });
 
+    it("should preserve trailing command arguments when rewriting ./bin/server during deploy", async () => {
+      const delegate = new Delegate("project", "sourceDir", supported.latest("dart"));
+
+      const mockBuild: build.Build = {
+        endpoints: {
+          func1: {
+            platform: "gcfv2",
+            entryPoint: "func1",
+            project: "project",
+            runtime: supported.latest("dart"),
+            httpsTrigger: {},
+            command: ["./bin/server", "--flag"],
+          },
+        },
+        params: [],
+        requiredAPIs: [],
+      };
+
+      detectFromYamlStub.resolves(mockBuild);
+
+      const result = await delegate.discoverBuild({}, {});
+
+      expect(result.endpoints.func1.command).to.deep.equal([
+        `./${DART_BUNDLE_EXECUTABLE_PATH}`,
+        "--flag",
+      ]);
+    });
+
     it("should preserve non-legacy commands during deploy", async () => {
       const delegate = new Delegate("project", "sourceDir", supported.latest("dart"));
 

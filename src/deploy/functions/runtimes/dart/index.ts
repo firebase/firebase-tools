@@ -48,8 +48,9 @@ export async function tryCreateDelegate(
 
 /**
  * Minimum Dart SDK version required.
- * Dart 3.13.3+ is needed for `dart build cli` to support cross-compilation flags
- * (--target-os, --target-arch).
+ * `dart build cli` added cross-compilation flags (`--target-os`, `--target-arch`) in 3.13.0,
+ * and 3.13.3 fixed Windows-to-Linux cross-compilation producing incorrect executables when
+ * build hooks link native code (dart-lang/sdk#63953).
  */
 const MIN_DART_SDK_VERSION = "3.13.3";
 
@@ -92,7 +93,7 @@ export class Delegate implements runtimes.RuntimeDelegate {
     // `dart --version` outputs e.g. "Dart SDK version: 3.13.3 (stable) ... on "macos_arm64""
     const versionOutput = (result.stdout || result.stderr || "").toString();
     const match = /Dart SDK version:\s*(\d+\.\d+\.\d+)/.exec(versionOutput);
-    const installedVersion = match ? semver.valid(match[1]) : null;
+    const installedVersion = match ? semver.valid(match[1]) : undefined;
     if (installedVersion) {
       if (semver.lt(installedVersion, MIN_DART_SDK_VERSION)) {
         throw new FirebaseError(
