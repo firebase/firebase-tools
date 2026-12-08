@@ -21,6 +21,10 @@ export const command = new Command("crashlytics:sourcemap:upload [mappingFiles]"
   .description("upload javascript source maps to de-minify stack traces")
   .option("--app <appID>", "the app id of your Firebase app")
   .option(
+    "--location <locationId>",
+    "region for registering sourcemap files, for example 'us-east5' (default: 'global')",
+  )
+  .option(
     "--bucket-location <bucketLocation>",
     "the location of a project Cloud Storage bucket to upload to (defaults to Firebase-managed storage)",
   )

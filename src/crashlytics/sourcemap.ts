@@ -18,6 +18,7 @@ import { Options } from "../options";
 
 export interface CommandOptions extends Options {
   app?: string;
+  location?: string;
   bucketLocation?: string;
   appVersion?: string;
   retryDelay?: number;
@@ -61,6 +62,7 @@ interface ListSourceMapsResponse {
 }
 
 export const CONCURRENCY = 25;
+export const DEFAULT_LOCATION = "global";
 
 const SOURCEMAP_RETENTION_DAYS = 180;
 const ENABLE_AUTOCLASS = true;
@@ -493,7 +495,8 @@ export async function uploadMap(request: UploadRequest, attemptsRemaining = 0): 
   const tmpArchive = await archiveFile(filePath, { archivedFileName: "mapping.js.map" });
   const appId = options.app || "";
   const uid = murmurHashV3(obfuscatedPath);
-  const name = `projects/${projectId}/locations/global/mappingFiles/${uid}`;
+  const location = (options.location?.trim() || DEFAULT_LOCATION).toLowerCase();
+  const name = `projects/${projectId}/locations/${location}/mappingFiles/${uid}`;
 
   let stream: fs.ReadStream | undefined;
   try {
@@ -520,7 +523,7 @@ export async function uploadMap(request: UploadRequest, attemptsRemaining = 0): 
         );
       }
 
-      const generated = await generateUploadUri(projectId);
+      const generated = await generateUploadUri(projectId, location);
       logger.debug(`Generated upload URI for ${filePath}: ${generated.fileUri}`);
 
       stream = openArchiveStream(tmpArchive);
@@ -589,9 +592,13 @@ function createTelemetryAdminClient(): Client {
 /**
  * Requests a signed GCS upload URI from the Firebase Telemetry Admin API.
  */
-export async function generateUploadUri(projectId: string): Promise<GenerateUploadUriResponse> {
+export async function generateUploadUri(
+  projectId: string,
+  location = DEFAULT_LOCATION,
+): Promise<GenerateUploadUriResponse> {
   const client = createTelemetryAdminClient();
-  const parent = `projects/${projectId}/locations/global`;
+  const resolvedLocation = (location.trim() || DEFAULT_LOCATION).toLowerCase();
+  const parent = `projects/${projectId}/locations/${resolvedLocation}`;
   const res = await client.post<Record<string, never>, GenerateUploadUriResponse>(
     `/${parent}/mappingFiles:generateUploadUri`,
     {},

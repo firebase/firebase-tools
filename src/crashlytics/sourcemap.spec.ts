@@ -98,6 +98,27 @@ describe("crashlytics:sourcemap helpers", () => {
       );
     });
 
+    it("should call generateUploadUri endpoint with the specified location", async () => {
+      const expected = {
+        uploadUri:
+          "https://storage.googleapis.com/tenant-bucket/unverified/abc.zip?X-Goog-Signature=sig",
+        fileUri: "gs://tenant-bucket/unverified/abc.zip",
+      };
+      const clientPostStub = sandbox.stub(Client.prototype, "post").resolves({
+        status: 200,
+        response: {} as unknown as ClientResponse<unknown>["response"],
+        body: expected,
+      } as unknown as ClientResponse<unknown>);
+
+      const result = await generateUploadUri("test-project", "us-central1");
+
+      expect(result).to.deep.equal(expected);
+      expect(clientPostStub).to.be.calledOnceWith(
+        "/projects/test-project/locations/us-central1/mappingFiles:generateUploadUri",
+        {},
+      );
+    });
+
     it("should throw FirebaseError if response is missing uploadUri or fileUri", async () => {
       sandbox.stub(Client.prototype, "post").resolves({
         status: 200,
@@ -818,6 +839,89 @@ describe("crashlytics:sourcemap helpers", () => {
       });
     });
 
+    it("should register a source map using the specified location", async () => {
+      const request = mockUploadRequest({
+        mappingFile: "/mock-root/path/to/file.js.map",
+        obfuscatedFilePath: "path/to/file.js",
+        options: mockCommandOptions({
+          app: "1:12345:web:abc",
+          projectRoot: "/mock-root",
+          location: "us-central1",
+        }),
+      });
+
+      const result = await uploadMap(request);
+
+      const expectedUid = utils.murmurHashV3("path/to/file.js");
+      const expectedName = `projects/test-project/locations/us-central1/mappingFiles/${expectedUid}`;
+
+      expect(result).to.be.true;
+      expect(clientPostStub.callCount).to.equal(1);
+      expect(clientPostStub.firstCall.args).to.deep.equal([
+        "/projects/test-project/locations/us-central1/mappingFiles:generateUploadUri",
+        {},
+      ]);
+      expect(clientPatchStub.callCount).to.equal(1);
+      expect(clientPatchStub.firstCall.args[0]).to.equal(expectedName);
+      expect(clientPatchStub.firstCall.args[1] as unknown).to.deep.equal({
+        name: expectedName,
+        appId: "1:12345:web:abc",
+        version: "1.0.0",
+        obfuscatedFilePath: "/path/to/file.js",
+        fileUri: TENANT_FILE_URI,
+      });
+    });
+
+    it("should use the specified location for list, delete, and retry on 400 already exists error", async () => {
+      const legacyName = "projects/test-project/locations/us-central1/mappingFiles/legacy-uid-999";
+      const clientGetStub = sandbox.stub(Client.prototype, "get").resolves({
+        status: 200,
+        response: {} as unknown as ClientResponse<unknown>["response"],
+        body: {
+          mappingFiles: [
+            {
+              name: legacyName,
+              obfuscatedFilePath: "/path/to/file.js",
+            },
+          ],
+        },
+      } as unknown as ClientResponse<unknown>);
+      const clientDeleteStub = sandbox.stub(Client.prototype, "delete").resolves({
+        status: 200,
+        response: {} as unknown as ClientResponse<unknown>["response"],
+        body: {},
+      } as unknown as ClientResponse<unknown>);
+
+      clientPatchStub.onFirstCall().rejects(
+        new FirebaseError("A mapping file with this file name already exists.", {
+          status: 400,
+        }),
+      );
+      clientPatchStub.onSecondCall().resolves({
+        status: 200,
+        response: {} as unknown as ClientResponse<unknown>["response"],
+        body: {},
+      } as unknown as ClientResponse<unknown>);
+
+      const request = mockUploadRequest({
+        options: mockCommandOptions({
+          app: "1:12345:web:abc",
+          location: "us-central1",
+        }),
+      });
+      const result = await uploadMap(request);
+
+      const expectedUid = utils.murmurHashV3("path/to/file.js");
+      const expectedName = `projects/test-project/locations/us-central1/mappingFiles/${expectedUid}`;
+
+      expect(result).to.be.true;
+      expect(clientGetStub.firstCall.args).to.deep.equal([
+        "projects/test-project/locations/us-central1/mappingFiles",
+        { queryParams: {} },
+      ]);
+      expect(clientDeleteStub.firstCall.args[0]).to.equal(legacyName);
+      expect(clientPatchStub.secondCall.args[0]).to.equal(expectedName);
+    });
     it("should generate the same mappingFile UID across different appVersions for the same obfuscatedPath", async () => {
       clientPostStub
         .onFirstCall()

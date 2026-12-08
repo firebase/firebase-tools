@@ -6,5 +6,5 @@
 - Fixed CVE-2026-137199 by updating `cross-spawn` to `^7.1.2`.
 - Fixed `functions:secrets:set` and `functions:secrets:prune` not destroying unused versions of secrets created with v13.6.1 or later. In non-interactive mode, `functions:secrets:prune` now exits with an error when there are unused versions, unless `--force` is passed. (#11066)
 - The App Hosting emulator now uses a port set in `startCommand` instead of rejecting it, and errors if it differs from `emulators.apphosting.port`. (#11180)
-- Added `--location` option to `crashlytics:setup` to specify the region for configuring Crashlytics telemetry.
+- Added `--location` option to `crashlytics:setup` and `crashlytics:sourcemap:upload` to specify the region for interactions with Crashlytics.
 - Updated `crashlytics:sourcemap:upload` to upload source maps via signed URIs from Firebase Telemetry by default, while keeping `--bucket-location` to upload to a project Cloud Storage bucket.
