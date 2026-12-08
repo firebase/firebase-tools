@@ -1,5 +1,6 @@
 - Fixed the function discovery timeout error to name `FUNCTIONS_DISCOVERY_TIMEOUT` and report the elapsed time in seconds, the unit the variable accepts.
 - `FUNCTIONS_DISCOVERY_TIMEOUT` now accepts an explicit `s` or `ms` suffix, warns when a bare value looks like milliseconds, and ignores values it cannot parse with a warning.
+- Added `developerknowledge:documents:search`, `developerknowledge:documents:get`, and `developerknowledge:answer` commands for searching, retrieving, and querying Firebase and Google developer documentation via the Developer Knowledge API.
 - Fixed `firebase_init` MCP tool overwriting existing security rules files when rules content is not explicitly specified.
 - Deprecated Java versions below 25. Support will be dropped in Firebase CLI v16. Please upgrade to Java version 25 or above to continue using the emulators.
 - Fixed Cloud Run v2 function deployments (such as Dart functions) failing with an invalid argument error by using `service.ingress` instead of the unsupported `run.googleapis.com/ingress` annotation.
