@@ -85,7 +85,7 @@ describe("crashlytics:setup command", () => {
       (opt) =>
         opt[0] === "--location <locationId>" &&
         opt[1] ===
-          "region for configuring Crashlytics telemetry, for example 'us-central1' (default: 'global')",
+          "region for configuring Crashlytics telemetry, for example 'us-east5' (default: 'global')",
     );
     expect(hasLocationOption).to.be.true;
   });
@@ -193,13 +193,13 @@ describe("crashlytics:setup command", () => {
       const result: unknown = await command.runner()({
         project: projectId,
         app: "1:123:web:456",
-        location: "us-central1",
+        location: "us-east5",
       });
 
       expect(setupCrashlyticsWebStub).to.have.been.calledOnceWith(
         projectId,
         "1:123:web:456",
-        sinon.match({ project: projectId, app: "1:123:web:456", location: "us-central1" }),
+        sinon.match({ project: projectId, app: "1:123:web:456", location: "us-east5" }),
       );
       expect(result).to.deep.equal(mockSetupResult);
     });
