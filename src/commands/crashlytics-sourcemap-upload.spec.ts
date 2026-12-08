@@ -374,7 +374,7 @@ describe("crashlytics:sourcemap:upload", () => {
   it("should register the source map using the specified --location option", async () => {
     await command.runner()(DIR_PATH, {
       app: "test-app",
-      location: "us-central1",
+      location: "us-east5",
     });
     expect(clientPatchStub).to.be.calledTwice;
     const payloads = clientPatchStub
@@ -385,7 +385,7 @@ describe("crashlytics:sourcemap:upload", () => {
       }))
       .sort((a, b) => a.body.obfuscatedFilePath.localeCompare(b.body.obfuscatedFilePath));
     const expectedUid = utils.murmurHashV3("mock_mapping.js.map");
-    const expectedName = `projects/test-project/locations/us-central1/mappingFiles/${expectedUid}`;
+    const expectedName = `projects/test-project/locations/us-east5/mappingFiles/${expectedUid}`;
     expect(payloads[0].path).to.equal(expectedName);
     expect(payloads[0].body.name).to.equal(expectedName);
     expect(gcsMock.upsertBucket.firstCall.args[0].req.location).to.equal("US-CENTRAL1");

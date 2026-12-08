@@ -22,7 +22,7 @@ export const command = new Command("crashlytics:setup [appId]")
   .option("--app <appID>", "the app id of your Firebase app")
   .option(
     "--location <locationId>",
-    "region for configuring Crashlytics telemetry, for example 'us-central1' (default: 'global')",
+    "region for configuring Crashlytics telemetry, for example 'us-east5' (default: 'global')",
   )
   .before(requireAuth)
   .action(

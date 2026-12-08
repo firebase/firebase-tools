@@ -22,7 +22,7 @@ export const command = new Command("crashlytics:sourcemap:upload [mappingFiles]"
   .option("--app <appID>", "the app id of your Firebase app")
   .option(
     "--location <locationId>",
-    "region for registering sourcemap files, for example 'us-central1' (default: 'global')",
+    "region for registering sourcemap files, for example 'us-east5' (default: 'global')",
   )
   .option(
     "--bucket-location <bucketLocation>",
