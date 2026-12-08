@@ -95,6 +95,10 @@ const rethrowAsUnlessNotFound =
     return rethrowAs<T>(endpoint, op)(err);
   };
 
+function countUpserts(changes: planner.Changeset): number {
+  return changes.endpointsToCreate.length + changes.endpointsToUpdate.length;
+}
+
 /** Fabricators make a customer's backend match a spec by applying a plan. */
 export class Fabricator {
   executor: Executor;
@@ -265,6 +269,12 @@ export class Fabricator {
     for (const codebasePlan of Object.values(plan)) {
       allChangesets.push(...Object.values(codebasePlan.regionalChangesets));
     }
+
+    // A changeset's first function builds the source; its other functions wait for that
+    // build while holding a slot of the shared function executor. Queue the smaller
+    // changesets first, so that each changeset gets a slot for its build right away
+    // instead of waiting until the largest changeset has finished rolling out.
+    allChangesets.sort((a, b) => countUpserts(a) - countUpserts(b));
 
     // Phase 1: Creates and Updates
     const createAndUpdatePromises = allChangesets.map((changes) => {
