@@ -98,12 +98,48 @@ describe("crashlytics:events:get", () => {
     expect(batchGetEventsStub.firstCall.args[1]).to.have.length(100);
   });
 
-  it("should reject a bare numeric mobile eventId before calling the API", async () => {
-    await expect(command.runner()(["2288567459715834720"], { app: appId })).to.be.rejectedWith(
-      FirebaseError,
-      "Android and Apple events are requested by '<sessionId>_<eventId>'",
+  it("should add a <sessionId>_<eventId> hint when the API rejects a bare numeric mobile ID", async () => {
+    batchGetEventsStub.rejects(
+      new FirebaseError("Request contains an invalid argument.", { status: 400 }),
     );
-    expect(batchGetEventsStub.called).to.be.false;
+
+    const err: unknown = await command
+      .runner()(["2288567459715834720"], { app: appId })
+      .then(
+        () => undefined,
+        (e: unknown) => e,
+      );
+
+    expect(batchGetEventsStub.calledOnce).to.be.true;
+    expect(err).to.be.instanceOf(FirebaseError);
+    const fbErr = err as FirebaseError;
+    expect(fbErr.message).to.equal(
+      "Request contains an invalid argument.\n" +
+        "Android and Apple event IDs have the form '<sessionId>_<eventId>' (the last segment of " +
+        "the event's 'name' from 'crashlytics:events:list'), not the numeric 'eventId' field " +
+        "alone: 2288567459715834720.",
+    );
+    expect(fbErr.status).to.equal(400);
+  });
+
+  it("should pass API errors through unchanged when no hint applies", async () => {
+    const badRequest = new FirebaseError("Request contains an invalid argument.", { status: 400 });
+
+    // Not a bare numeric ID.
+    batchGetEventsStub.rejects(badRequest);
+    await expect(command.runner()(["abc_123"], { app: appId })).to.be.rejectedWith(badRequest);
+
+    // Web apps use web event IDs, which can be numeric.
+    await expect(
+      command.runner()(["2288567459715834720"], { app: "1:1234567890:web:abcdef1234567890" }),
+    ).to.be.rejectedWith(badRequest);
+
+    // Not an invalid-argument error.
+    const notFound = new FirebaseError("Requested entity was not found.", { status: 404 });
+    batchGetEventsStub.rejects(notFound);
+    await expect(command.runner()(["2288567459715834720"], { app: appId })).to.be.rejectedWith(
+      notFound,
+    );
   });
 
   it("should document the 100-ID limit and accepted ID formats in --help", () => {

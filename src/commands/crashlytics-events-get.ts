@@ -16,13 +16,42 @@ import {
   toText,
 } from "../crashlytics/events";
 import { BatchGetEventsResponse } from "../crashlytics/types";
-import { FirebaseError } from "../error";
+import { parseAppPlatform } from "../crashlytics/utils";
+import { FirebaseError, getErrMsg, getError, getErrStatus } from "../error";
 import { logger } from "../logger";
+import { AppPlatform } from "../management/apps";
 import { requireAuth } from "../requireAuth";
 
 export interface EventsGetOptions extends CrashlyticsCommandOptions {
   maxFrames?: string | number;
   full?: boolean;
+}
+
+/**
+ * The API rejects Android/Apple event IDs that aren't `<sessionId>_<eventId>` with a generic
+ * HTTP 400. If any requested ID is all digits (the numeric `eventId` field shown by
+ * `crashlytics:events:list`), add a hint about the expected format. Validation itself is left to
+ * the API.
+ */
+function withMobileEventIdHint(err: unknown, appId: string, rawIds: string[]): unknown {
+  const platform = parseAppPlatform(appId);
+  const isMobile = platform === AppPlatform.ANDROID || platform === AppPlatform.IOS;
+  const numericIds = rawIds.filter((id) => /^\d+$/.test(id));
+  const message = getErrMsg(err);
+  const status = getErrStatus(err);
+  if (
+    !isMobile ||
+    numericIds.length === 0 ||
+    !(status === 400 || message.includes("INVALID_ARGUMENT"))
+  ) {
+    return err;
+  }
+  return new FirebaseError(
+    `${message}\nAndroid and Apple event IDs have the form '<sessionId>_<eventId>' (the last ` +
+      `segment of the event's 'name' from 'crashlytics:events:list'), not the numeric 'eventId' ` +
+      `field alone: ${numericIds.join(", ")}.`,
+    { exit: 1, status, original: getError(err) },
+  );
 }
 
 export const command = new Command("crashlytics:events:get <eventIds...>")
@@ -79,7 +108,12 @@ Examples:
       });
       const resourceNames = rawIds.map((id) => normalizeEventResourceName(appId, id));
 
-      const response = await batchGetEvents(appId, resourceNames);
+      let response: BatchGetEventsResponse;
+      try {
+        response = await batchGetEvents(appId, resourceNames);
+      } catch (err: unknown) {
+        throw withMobileEventIdHint(err, appId, rawIds);
+      }
       if (!(await writeOutputFileIfRequested(response, options))) {
         const events = response.events || [];
         if (events.length === 0) {
