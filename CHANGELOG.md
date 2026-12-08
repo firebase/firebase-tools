@@ -1,6 +1,15 @@
+- Fixed `firebase_init` MCP tool overwriting existing security rules files when rules content is not explicitly specified.
+- Deprecated Java versions below 25. Support will be dropped in Firebase CLI v16. Please upgrade to Java version 25 or above to continue using the emulators.
+- Fixed Cloud Run v2 function deployments (such as Dart functions) failing with an invalid argument error by using `service.ingress` instead of the unsupported `run.googleapis.com/ingress` annotation.
+- Updated `ws` to `^8.23.0` to resolve GHSA-37g9-w4hg-h9qr.
+- Updated `qs`, `fast-uri`, `ip-address` and `stream-json` to resolve moderate severity security advisories.
 - Updated `glob` to `^14.0.6` and transitive `minimatch` floors to `^11.0.8` to resolve `glob` and `minimatch` security advisories.
 - Updated `tar` override to `^8.1.2` in the `firebase-cli` Docker image to resolve `tar` security advisories.
 - Fixed CVE-2026-137199 by updating `cross-spawn` to `^7.1.2`.
 - Fixed `functions:secrets:set` and `functions:secrets:prune` not destroying unused versions of secrets created with v13.6.1 or later. In non-interactive mode, `functions:secrets:prune` now exits with an error when there are unused versions, unless `--force` is passed. (#11066)
 - The App Hosting emulator now uses a port set in `startCommand` instead of rejecting it, and errors if it differs from `emulators.apphosting.port`. (#11180)
 - Fixed `firebase deploy` skipping functions as unchanged when only their runtime changed in `firebase.json`. (#11597)
+- Fixed the `validate_security_rules` MCP tool for Realtime Database, which failed with `Invalid URL` and ignored `source_file`. (#11674)
+- Fixed Crashlytics MCP tools failing with "requires a quota project" when signed in with user credentials, by sending the app's project as `x-goog-user-project`. (#11545)
+- Added `--location` option to `crashlytics:setup` and `crashlytics:sourcemap:upload` to specify the region for interactions with Crashlytics.
+- Updated the Firebase SQL Connect local toolkit to v3.4.30.
