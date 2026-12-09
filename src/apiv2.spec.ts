@@ -720,6 +720,117 @@ describe("apiv2", () => {
         expect(r.body).to.deep.equal({ success: true });
         expect(nock.isDone()).to.be.true;
       });
+
+      it("should retry without x-goog-user-project on 403 USER_PROJECT_DENIED and omit it on subsequent requests", async () => {
+        setDefaultQuotaProject("denied-project");
+
+        nock("https://example.com")
+          .get("/path/to/foo")
+          .reply(function (this: nock.ReplyFnContext): nock.ReplyFnResult {
+            expect(this.req.headers["x-goog-user-project"]).to.equal("denied-project");
+            return [
+              403,
+              {
+                error: {
+                  code: 403,
+                  message:
+                    "Caller does not have required permission to use project denied-project.",
+                  status: "PERMISSION_DENIED",
+                  details: [
+                    {
+                      "@type": "type.googleapis.com/google.rpc.ErrorInfo",
+                      reason: "USER_PROJECT_DENIED",
+                      domain: "googleapis.com",
+                    },
+                  ],
+                },
+              },
+            ];
+          })
+          .get("/path/to/foo")
+          .reply(function (this: nock.ReplyFnContext): nock.ReplyFnResult {
+            expect(this.req.headers["x-goog-user-project"]).to.be.undefined;
+            return [200, { success: true }];
+          })
+          .get("/path/to/bar")
+          .reply(function (this: nock.ReplyFnContext): nock.ReplyFnResult {
+            // Subsequent request should omit x-goog-user-project immediately.
+            expect(this.req.headers["x-goog-user-project"]).to.be.undefined;
+            return [200, { second: true }];
+          });
+
+        const c = new Client({ urlPrefix: "https://example.com" });
+        const r1 = await c.get("/path/to/foo");
+        expect(r1.body).to.deep.equal({ success: true });
+
+        const r2 = await c.get("/path/to/bar");
+        expect(r2.body).to.deep.equal({ second: true });
+        expect(nock.isDone()).to.be.true;
+      });
+
+      it("should retry without x-goog-user-project on 403 mentioning serviceusage.services.use", async () => {
+        setDefaultQuotaProject("denied-project");
+
+        nock("https://example.com")
+          .get("/path/to/foo")
+          .reply(403, {
+            error: {
+              code: 403,
+              message:
+                "Grant the caller the roles/serviceusage.serviceUsageConsumer role, or a custom role with the serviceusage.services.use permission.",
+              status: "PERMISSION_DENIED",
+            },
+          })
+          .get("/path/to/foo")
+          .reply(function (this: nock.ReplyFnContext): nock.ReplyFnResult {
+            expect(this.req.headers["x-goog-user-project"]).to.be.undefined;
+            return [200, { success: true }];
+          });
+
+        const c = new Client({ urlPrefix: "https://example.com" });
+        const r = await c.get("/path/to/foo", { resolveOnHTTPError: true });
+        expect(r.status).to.equal(200);
+        expect(r.body).to.deep.equal({ success: true });
+        expect(nock.isDone()).to.be.true;
+      });
+
+      it("should not retry on unrelated 403 permission errors", async () => {
+        setDefaultQuotaProject("my-project");
+
+        nock("https://example.com")
+          .get("/path/to/foo")
+          .reply(403, {
+            error: {
+              code: 403,
+              message: "Missing permission datastore.entities.list on project my-project.",
+              status: "PERMISSION_DENIED",
+            },
+          });
+
+        const c = new Client({ urlPrefix: "https://example.com" });
+        await expect(c.get("/path/to/foo")).to.eventually.be.rejectedWith(FirebaseError);
+        expect(nock.isDone()).to.be.true;
+      });
+
+      it("should not fall back when GOOGLE_CLOUD_QUOTA_PROJECT or explicit header is set", async () => {
+        process.env.GOOGLE_CLOUD_QUOTA_PROJECT = "explicit-env-project";
+        setDefaultQuotaProject("default-project");
+
+        nock("https://example.com")
+          .get("/path/to/foo")
+          .reply(403, {
+            error: {
+              code: 403,
+              message: "Caller does not have serviceusage.services.use.",
+              status: "PERMISSION_DENIED",
+              details: [{ reason: "USER_PROJECT_DENIED" }],
+            },
+          });
+
+        const c = new Client({ urlPrefix: "https://example.com" });
+        await expect(c.get("/path/to/foo")).to.eventually.be.rejectedWith(FirebaseError);
+        expect(nock.isDone()).to.be.true;
+      });
     });
 
     it("should handle a 204 response with no data", async () => {
