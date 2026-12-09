@@ -117,7 +117,7 @@ describe("projectConfig", () => {
       ];
       expect(() => projectConfig.validate(config)).to.throw(
         FirebaseError,
-        /More than one functions config specifies the same source directory \('foo'\) and prefix \(''\)/,
+        /functions\.source must be unique but 'foo' was used more than once/,
       );
     });
 

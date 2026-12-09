@@ -137,7 +137,7 @@ function validateSingle(config: FunctionConfig): ValidatedSingle {
  * Check that the property is unique in the given config.
  */
 export function assertUnique(
-  config: ValidatedConfig,
+  config: readonly ValidatedSingle[],
   property: keyof ValidatedSingle,
   propval?: string,
 ): void {
@@ -154,28 +154,6 @@ export function assertUnique(
         );
       }
       values.add(value);
-    }
-  }
-}
-
-function assertUniqueSourcePrefixPair(config: ValidatedConfig): void {
-  const sourcePrefixPairs = new Set<string>();
-  for (const c of config) {
-    const sourceIdentifier = c.source;
-    const sourceDescription = `source directory ('${c.source}')`;
-
-    const prefixes = isKitConfig(c)
-      ? Object.keys(c.instances).map((instanceId) => addKitPrefix(instanceId))
-      : [""];
-
-    for (const prefix of prefixes) {
-      const key = JSON.stringify({ source: sourceIdentifier, prefix });
-      if (sourcePrefixPairs.has(key)) {
-        throw new FirebaseError(
-          `More than one functions config specifies the same ${sourceDescription} and prefix ('${prefix}'). Please use kits with a unique instance ID to resolve this conflict.`,
-        );
-      }
-      sourcePrefixPairs.add(key);
     }
   }
 }
@@ -251,7 +229,7 @@ export function validate(config: NormalizedConfig): ValidatedConfig {
   assertUnique(validated, "codebase");
   assertUnique(validated, "kit");
   assertUniqueKitInstancesAndCodebases(validated);
-  assertUniqueSourcePrefixPair(validated);
+  assertUnique(validated.filter(isLocalConfig), "source");
   return validated;
 }
 
