@@ -124,7 +124,11 @@ async function isStorageProvisioned(projectId: string): Promise<boolean> {
 }
 
 async function isAuthProvisioned(projectId: string): Promise<boolean> {
-  const client = new Client({ urlPrefix: firedataOrigin(), apiVersion: "v1" });
+  const client = new Client({
+    urlPrefix: firedataOrigin(),
+    apiVersion: "v1",
+    ignoreQuotaProject: true,
+  });
   const resp = await client.get<{ activation: { service: string }[] }>(
     `/projects/${projectId}/products`,
   );

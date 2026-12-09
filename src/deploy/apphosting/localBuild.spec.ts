@@ -24,7 +24,7 @@ function listFiles(dir: string, subdir = ""): string[] {
 /** Returns the paths in a tarball. */
 function tarEntries(archive: string): string[] {
   const entries: string[] = [];
-  tar.list({ file: archive, sync: true, onentry: (entry) => entries.push(entry.path) });
+  tar.listSync({ file: archive, onReadEntry: (entry) => entries.push(entry.path) });
   return entries;
 }
 

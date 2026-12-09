@@ -16,7 +16,7 @@ export interface CloudRunProxyOptions {
 }
 
 export interface CloudRunProxyRewrite {
-  run: {
+  run?: {
     serviceId: string;
     region?: string;
   };
@@ -26,15 +26,17 @@ const cloudRunCache: { [s: string]: string } = {};
 
 const apiClient = new Client({ urlPrefix: cloudRunApiOrigin(), apiVersion: "v1" });
 
-async function getCloudRunUrl(rewrite: CloudRunProxyRewrite, projectId: string): Promise<string> {
-  const alreadyFetched = cloudRunCache[`${rewrite.run.region}/${rewrite.run.serviceId}`];
+async function getCloudRunUrl(
+  run: NonNullable<CloudRunProxyRewrite["run"]>,
+  projectId: string,
+): Promise<string> {
+  const region = run.region || "us-central1";
+  const alreadyFetched = cloudRunCache[`${region}/${run.serviceId}`];
   if (alreadyFetched) {
     return Promise.resolve(alreadyFetched);
   }
 
-  const path = `/projects/${projectId}/locations/${rewrite.run.region || "us-central1"}/services/${
-    rewrite.run.serviceId
-  }`;
+  const path = `/projects/${projectId}/locations/${region}/services/${run.serviceId}`;
   try {
     logger.info(`[hosting] Looking up Cloud Run service "${path}" for its URL`);
     const res = await apiClient.get<{ status?: { url?: string } }>(path);
@@ -43,7 +45,7 @@ async function getCloudRunUrl(rewrite: CloudRunProxyRewrite, projectId: string):
       throw new FirebaseError("Cloud Run URL doesn't exist in response.");
     }
 
-    cloudRunCache[`${rewrite.run.region}/${rewrite.run.serviceId}`] = url;
+    cloudRunCache[`${region}/${run.serviceId}`] = url;
     return url;
   } catch (err: any) {
     throw new FirebaseError(`Error looking up URL for Cloud Run service: ${err}`, {
@@ -85,7 +87,7 @@ export default function (
       return proxyRequestHandler(url, `local ${textIdentifier}`);
     }
 
-    return getCloudRunUrl(rewrite, needProjectId(options))
+    return getCloudRunUrl(rewrite.run, needProjectId(options))
       .then((url) => proxyRequestHandler(url, textIdentifier))
       .catch(errorRequestHandler);
   };

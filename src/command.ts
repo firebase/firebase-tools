@@ -20,6 +20,8 @@ import * as experiments from "./experiments";
 import { showDeprecationWarningBefore, showDeprecationWarningAfter } from "./extensions/warnings";
 import { setNonInteractive } from "./prompt";
 import { logger } from "./logger";
+import { setDefaultQuotaProject } from "./apiv2";
+import { Constants } from "./emulator/constants";
 
 export interface CommandModule {
   load: () => void;
@@ -381,6 +383,11 @@ export class Command {
     if (options.project) {
       await this.resolveProjectIdentifiers(options); // Sets options.projectId.
       validateProjectId(options.projectId!);
+      setDefaultQuotaProject(
+        Constants.isDemoProject(options.projectId) ? "" : options.projectId || "",
+      );
+    } else {
+      setDefaultQuotaProject("");
     }
   }
 

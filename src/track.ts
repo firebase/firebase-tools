@@ -27,8 +27,6 @@ type cliEventNames =
   | "mcp_tool_call"
   | "mcp_list_tools"
   | "mcp_client_connected"
-  | "mcp_list_prompts"
-  | "mcp_get_prompt"
   | "mcp_read_resource"
   | "mcp_list_resources"
   | "firebase_studio_migrate";
