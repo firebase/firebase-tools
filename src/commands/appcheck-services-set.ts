@@ -77,7 +77,6 @@ For example:
       const current = await getService(projectNumber, serviceId);
       const question = confirmationForModeChange(
         serviceId,
-        alias,
         current.enforcementMode,
         enforcementMode,
       );
@@ -90,7 +89,12 @@ For example:
           nonInteractive: options.nonInteractive,
         });
         if (!confirmed) {
-          throw new FirebaseError("Command aborted.", { exit: 1 });
+          throw new FirebaseError(
+            options.nonInteractive
+              ? "Command aborted. In non-interactive mode, pass --force to confirm."
+              : "Command aborted.",
+            { exit: 1 },
+          );
         }
       }
 
@@ -101,9 +105,10 @@ For example:
           replayProtection,
         });
       } catch (err: unknown) {
-        // Not every service supports replay protection. Surface the explicit
-        // backend HTTP 400 error message alongside a clear remediation hint.
-        if (replayProtection && getErrStatus(err) === 400) {
+        // Not every service supports replay protection (setting it to OFF is
+        // always allowed). Surface the explicit backend HTTP 400 error message
+        // alongside a clear remediation hint.
+        if (replayProtection && replayProtection !== "OFF" && getErrStatus(err) === 400) {
           const backendMsg =
             (err as { context?: { body?: { error?: { message?: string } } } })?.context?.body?.error
               ?.message ||

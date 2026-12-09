@@ -46,7 +46,7 @@ Only the providers that work on the app's platform are shown:
 
 ${providerHelp()}
 
-"Configured" is "n/a" for App Attest and Play Integrity because confirming whether they are configured depends on Firebase app metadata in Firedata (appleTeamId for iOS; Android SHA-256 certificate fingerprints and Play Integrity enablement), which the App Check config API alone does not return. "No" means a required App Check config field (such as siteKey for recaptcha-enterprise, or keyId and privateKey for device-check, which also requires appleTeamId in Firedata) is unset.
+"Configured" is "n/a" for App Attest and Play Integrity because confirming whether they are configured depends on Firebase app settings (Apple Team ID for iOS; Android SHA-256 certificate fingerprints and Play Integrity enablement), which the App Check config API alone does not return. "No" means a required App Check config field (such as siteKey for recaptcha-enterprise, or keyId and privateKey for device-check, which also requires an Apple Team ID in Firebase app settings) is unset.
 
 reCAPTCHA now works on iOS and Android as well as web, through the reCAPTCHA attestation provider added to the mobile SDKs in June 2026. It uses the same reCAPTCHA Enterprise settings as the web provider, so configure it with \`recaptcha-enterprise\`. That provider is in public preview on mobile.`,
   )

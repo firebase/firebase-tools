@@ -18,20 +18,21 @@ import {
 describe("appcheck providers helpers", () => {
   describe("parseProviderType", () => {
     it("accepts the four providers", () => {
-      for (const p of [
-        "app-attest",
-        "device-check",
-        "play-integrity",
-        "recaptcha-enterprise",
-      ]) {
+      for (const p of ["app-attest", "device-check", "play-integrity", "recaptcha-enterprise"]) {
         expect(parseProviderType(p)).to.equal(p);
       }
     });
 
     it("rejects anything else and lists the valid ones", () => {
       expect(() => parseProviderType("safetynet")).to.throw(FirebaseError, /Unknown provider/);
-      expect(() => parseProviderType("recaptcha-v3")).to.throw(FirebaseError, /Unknown provider/);
       expect(() => parseProviderType("recaptcha")).to.throw(FirebaseError, /recaptcha-enterprise/);
+    });
+
+    it("recommends recaptcha-enterprise when given deprecated recaptcha-v3", () => {
+      expect(() => parseProviderType("recaptcha-v3")).to.throw(
+        FirebaseError,
+        /reCAPTCHA v3 is deprecated.*recaptcha-enterprise/,
+      );
     });
   });
 

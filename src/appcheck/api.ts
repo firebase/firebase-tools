@@ -202,16 +202,22 @@ export async function batchGetProviderConfigs(
     return [];
   }
   const { configResource } = PROVIDER_META[provider];
-  const configs: ProviderConfig[] = [];
+  const chunkPromises = [];
   for (let i = 0; i < appIds.length; i += BATCH_GET_MAX_NAMES) {
     const queryParams = new URLSearchParams();
     for (const appId of appIds.slice(i, i + BATCH_GET_MAX_NAMES)) {
       queryParams.append("names", `projects/${projectNumber}/apps/${appId}/${configResource}`);
     }
-    const res = await client.get<BatchGetConfigsResponse>(
-      `projects/${projectNumber}/apps/-/${configResource}:batchGet`,
-      { queryParams },
+    chunkPromises.push(
+      client.get<BatchGetConfigsResponse>(
+        `projects/${projectNumber}/apps/-/${configResource}:batchGet`,
+        { queryParams },
+      ),
     );
+  }
+  const responses = await Promise.all(chunkPromises);
+  const configs: ProviderConfig[] = [];
+  for (const res of responses) {
     // Every batchGet response uses the same `configs` key, and the body is empty
     // when no app in the chunk has that provider configured.
     if (res.body?.configs) {

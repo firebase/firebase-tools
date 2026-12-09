@@ -52,12 +52,15 @@ describe("appcheck:services:set", () => {
     });
   });
 
-  it("aborts with Command aborted. in --non-interactive mode without --force", async () => {
+  it("aborts with a --force hint in --non-interactive mode without --force", async () => {
     confirmStub.restore();
 
     await expect(
       command.runner()("firestore", "enforced", { project: "p", nonInteractive: true }),
-    ).to.be.rejectedWith(FirebaseError, "Command aborted.");
+    ).to.be.rejectedWith(
+      FirebaseError,
+      "Command aborted. In non-interactive mode, pass --force to confirm.",
+    );
     expect(updateServiceStub).to.not.have.been.called;
   });
 
@@ -177,6 +180,18 @@ describe("appcheck:services:set", () => {
     await expect(
       command.runner()("firestore", "enforced", { project: "p", force: true }),
     ).to.be.rejectedWith(FirebaseError, /some other problem/);
+  });
+
+  it("does not reinterpret a 400 when replay protection is set to off", async () => {
+    updateServiceStub.rejects(new FirebaseError("some other problem", { status: 400 }));
+
+    await expect(
+      command.runner()("firestore", "enforced", {
+        project: "p",
+        force: true,
+        replayProtection: "off",
+      }),
+    ).to.be.rejectedWith(FirebaseError, /^some other problem$/);
   });
 
   it("rejects an unknown service and an unknown mode before any API call", async () => {

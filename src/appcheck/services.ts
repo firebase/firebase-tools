@@ -210,7 +210,7 @@ export function formatUpdateTime(updateTime?: string): string {
 }
 
 /** One line of the services table. */
-export interface ServiceRow {
+interface ServiceRow {
   alias: string;
   serviceId: string;
   enforcementMode: EnforcementMode | null;
@@ -253,7 +253,6 @@ export function buildServiceRows(services: Service[]): ServiceRow[] {
  */
 export function confirmationForModeChange(
   serviceId: string,
-  _alias: string,
   current: EnforcementMode | undefined,
   next: EnforcementMode,
 ): string | null {

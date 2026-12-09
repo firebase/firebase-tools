@@ -50,6 +50,12 @@ export function parseProviderType(provider: string): ProviderType {
   if (provider in PROVIDER_META) {
     return provider as ProviderType;
   }
+  if (provider === "recaptcha-v3") {
+    throw new FirebaseError(
+      "reCAPTCHA v3 is deprecated for Firebase App Check and new onboardings are no longer supported. " +
+        "Use recaptcha-enterprise instead (existing reCAPTCHA v3 apps can still be managed in the Firebase console).",
+    );
+  }
   throw new FirebaseError(`Unknown provider: ${provider}\n\nValid providers:\n\n${providerHelp()}`);
 }
 

@@ -37,7 +37,7 @@ export const command = new Command("appcheck:apps:list")
 
 Use this to see which apps are ready before turning enforcement on with \`appcheck:services:set\`.
 
-The Providers column only lists providers that can be confirmed from the App Check config API alone. App Attest and Play Integrity are left out of this column because confirming whether they are configured also requires Firebase app metadata from Firedata (appleTeamId for iOS; Android SHA-256 certificate fingerprints and Play Integrity enablement). Use \`appcheck:providers:list --app <appId>\` to see their settings.`,
+The Providers column only lists providers that can be confirmed from the App Check config API alone. App Attest and Play Integrity are left out of this column because confirming whether they are configured also requires Firebase app settings (Apple Team ID for iOS; Android SHA-256 certificate fingerprints and Play Integrity enablement). Use \`appcheck:providers:list --app <appId>\` to see their settings.`,
   )
   .before(requireAuth)
   .before(requirePermissions, [
