@@ -228,9 +228,28 @@ describe("util", () => {
       fs.rmSync(await util.createSourceDeployArchive(web, rootDir, rootDir, size));
       await expect(
         util.createSourceDeployArchive(web, rootDir, rootDir, size - 1),
-      ).to.be.rejectedWith(
+      ).to.be.rejectedWith(FirebaseError, "over the CLI's upload limit");
+    });
+
+    it("says how big the zip is, in bytes if MB would round it to the limit", async () => {
+      sinon.stub(fsAsync, "readdirRecursive").resolves([]);
+      const zip = path.join(rootDir, "web.zip");
+      sinon.stub(tmp, "fileSync").returns({ name: zip } as tmp.FileResult);
+      const zipStat = sinon.stub(fs, "statSync").callThrough().withArgs(zip);
+      const limit = gcs.DEFAULT_UPLOAD_SIZE_LIMIT_BYTES;
+
+      zipStat.returns({ size: limit + 1024 * 1024 } as fs.Stats);
+      await expect(util.createSourceDeployArchive(web, rootDir)).to.be.rejectedWith(
         FirebaseError,
-        /^The zipped source for web is [\d.]+ MB, over the CLI's [\d.]+ MB upload limit\. .* "ignore" in firebase\.json\.$/,
+        "The zipped source for web is 118.6 MB, over the CLI's upload limit of 117.6 MB. " +
+          'Leave out files and folders that the build doesn\'t need by listing them under "ignore" ' +
+          "in firebase.json.",
+      );
+
+      zipStat.returns({ size: limit + 1 } as fs.Stats);
+      await expect(util.createSourceDeployArchive(web, rootDir)).to.be.rejectedWith(
+        FirebaseError,
+        "is 123,289,601 bytes, over the CLI's upload limit of 123,289,600 bytes.",
       );
     });
   });

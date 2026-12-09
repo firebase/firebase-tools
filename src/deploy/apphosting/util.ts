@@ -141,11 +141,14 @@ export async function createSourceDeployArchive(
   const sizeBytes = fs.statSync(tmpFile).size;
   if (sizeBytes > sizeLimitBytes) {
     fs.rmSync(tmpFile, { force: true });
-    const toMB = (bytes: number): string => (bytes / (1024 * 1024)).toFixed(1);
+    // Sizes in MB, or in bytes if both would round to the same number of MB.
+    const toMB = (bytes: number): string => `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+    const toBytes = (bytes: number): string => `${bytes.toLocaleString("en-US")} bytes`;
+    const size = toMB(sizeBytes) === toMB(sizeLimitBytes) ? toBytes : toMB;
     throw new FirebaseError(
-      `The zipped source for ${config.backendId} is ${toMB(sizeBytes)} MB, over the CLI's ` +
-        `${toMB(sizeLimitBytes)} MB upload limit. Leave out files and folders that the build ` +
-        `doesn't need by listing them under "ignore" in firebase.json.`,
+      `The zipped source for ${config.backendId} is ${size(sizeBytes)}, over the CLI's upload ` +
+        `limit of ${size(sizeLimitBytes)}. Leave out files and folders that the build doesn't ` +
+        `need by listing them under "ignore" in firebase.json.`,
     );
   }
   return tmpFile;
