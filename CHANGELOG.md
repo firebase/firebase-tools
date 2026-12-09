@@ -1,1 +1,2 @@
 - Fixed emulator crashes from unhandled promise rejections in the Pub/Sub, Eventarc, and Storage rules emulators and in `functions:shell`.
+- App Hosting deploys now fail with a clear error when the zipped source is over the CLI's 117.6 MB upload limit, instead of `Unable to parse JSON: SyntaxError: Unexpected token '<'`. (#8740)

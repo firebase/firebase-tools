@@ -217,6 +217,22 @@ describe("util", () => {
 
       expect(walk).to.have.been.calledWithMatch({ path: rootDir, gitIgnoreRoot: rootDir });
     });
+
+    it("fails, instead of uploading, if the zip is over the upload limit", async () => {
+      sinon.stub(fsAsync, "readdirRecursive").resolves([]);
+      const zip = await util.createSourceDeployArchive(web, rootDir);
+      const size = fs.statSync(zip).size;
+      fs.rmSync(zip);
+
+      // A zip as big as the limit is fine, one byte over isn't.
+      fs.rmSync(await util.createSourceDeployArchive(web, rootDir, rootDir, size));
+      await expect(
+        util.createSourceDeployArchive(web, rootDir, rootDir, size - 1),
+      ).to.be.rejectedWith(
+        FirebaseError,
+        /^The zipped source for web is [\d.]+ MB, over the CLI's [\d.]+ MB upload limit\. .* "ignore" in firebase\.json\.$/,
+      );
+    });
   });
 
   describe("buildDirectory", () => {

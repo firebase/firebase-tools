@@ -97,12 +97,14 @@ export async function createLocalBuildTarArchive(
  * service's build folder (see BuildDirectory), and App Hosting zips the whole project. Files that
  * the config's ignore list or a .gitignore file ignores are left out. Like in git, that includes
  * the .gitignore files above `folderToZip`, up to `projectFolder`, the folder with firebase.json.
+ * Throws if the zip is bigger than `sizeLimitBytes`, which uploadArchive can't upload.
  * Based heavily on functions upload logic in src/deploy/functions/prepareFunctionsUpload.ts.
  */
 export async function createSourceDeployArchive(
   config: AppHostingSingle,
   folderToZip: string,
   projectFolder = folderToZip,
+  sizeLimitBytes: number = gcs.DEFAULT_UPLOAD_SIZE_LIMIT_BYTES,
 ): Promise<string> {
   const tmpFile = tmp.fileSync({ prefix: `${config.backendId}-`, postfix: ".zip" }).name;
   const fileStream = fs.createWriteStream(tmpFile, {
@@ -132,6 +134,18 @@ export async function createSourceDeployArchive(
     throw new FirebaseError(
       `Could not read source directory. Remove links and shortcuts and try again. Original: ${String(err)}`,
       { original: err as Error, exit: 1 },
+    );
+  }
+
+  // Cloud Storage would reject a bigger upload with an XML error, which the CLI can't parse.
+  const sizeBytes = fs.statSync(tmpFile).size;
+  if (sizeBytes > sizeLimitBytes) {
+    fs.rmSync(tmpFile, { force: true });
+    const toMB = (bytes: number): string => (bytes / (1024 * 1024)).toFixed(1);
+    throw new FirebaseError(
+      `The zipped source for ${config.backendId} is ${toMB(sizeBytes)} MB, over the CLI's ` +
+        `${toMB(sizeLimitBytes)} MB upload limit. Leave out files and folders that the build ` +
+        `doesn't need by listing them under "ignore" in firebase.json.`,
     );
   }
   return tmpFile;
