@@ -105,6 +105,21 @@ describe("Dart Runtime Delegate", () => {
 
       await expect(delegate.validate()).to.be.fulfilled;
     });
+
+    it("should continue when Dart SDK version output cannot be parsed", async () => {
+      sinon.stub(childProcess, "spawnSync").returns({
+        stdout: "unexpected version output",
+        stderr: "",
+        status: 0,
+        signal: null,
+        pid: 1,
+        output: [],
+      } as unknown as ReturnType<typeof childProcess.spawnSync>);
+
+      const delegate = new Delegate("project", tmpDir, supported.latest("dart"));
+
+      await expect(delegate.validate()).to.be.fulfilled;
+    });
   });
 
   describe("build", () => {
