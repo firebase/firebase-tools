@@ -4,10 +4,10 @@ import type { ActiveRuntime } from "../deploy/functions/runtimes/supported/types
 import * as experiments from "../experiments";
 
 export type NormalizedConfig = [FunctionConfig, ...FunctionConfig[]];
-// Stronger validated variants: local vs remote vs kit.
+// Stronger validated variants: local vs kit.
 type FunctionConfigCommon = Omit<
   FunctionConfig,
-  "source" | "remoteSource" | "codebase" | "runtime" | "kit" | "sourcePackage" | "instances"
+  "source" | "codebase" | "runtime" | "kit" | "sourcePackage" | "instances"
 >;
 
 export type ValidatedLocalSingle = FunctionConfigCommon & {
@@ -15,17 +15,7 @@ export type ValidatedLocalSingle = FunctionConfigCommon & {
   codebase: string;
   // runtime optional for local (auto-detected if not provided)
   runtime?: ActiveRuntime;
-  remoteSource?: never;
   disallowLegacyRuntimeConfig?: boolean;
-  kit?: never;
-};
-
-export type ValidatedRemoteSingle = FunctionConfigCommon & {
-  remoteSource: { repository: string; ref: string; dir?: string };
-  // runtime required for remote
-  runtime: ActiveRuntime;
-  codebase: string;
-  source?: never;
   kit?: never;
 };
 
@@ -36,11 +26,9 @@ export type ValidatedKitSingle = FunctionConfigCommon & {
   instances: Record<string, string>;
   codebase?: never;
   runtime?: ActiveRuntime;
-  remoteSource?: never;
-  prefix?: never;
 };
 
-export type ValidatedSingle = ValidatedLocalSingle | ValidatedRemoteSingle | ValidatedKitSingle;
+export type ValidatedSingle = ValidatedLocalSingle | ValidatedKitSingle;
 export type ValidatedConfig = [ValidatedSingle, ...ValidatedSingle[]];
 
 export const DEFAULT_CODEBASE = "default";
@@ -87,22 +75,19 @@ export function validateKit(kit: string): void {
   }
 }
 
-/**
- * Check that the prefix contains only allowed characters.
- */
-export function validatePrefix(prefix: string): void {
-  if (prefix.length > 30) {
-    throw new FirebaseError("Invalid prefix. Prefix must be 30 characters or less.");
-  }
-  // Must start with a letter so that the resulting function id also starts with a letter.
-  if (!/^[a-z](?:[a-z0-9-]*[a-z0-9])?$/.test(prefix)) {
-    throw new FirebaseError(
-      "Invalid prefix. Prefix must start with a lowercase letter, can contain only lowercase letters, numeric characters, and dashes, and cannot start or end with a dash.",
-    );
-  }
-}
+// TODO: Remove these explicit checks in a future major version once users have migrated off
+// these previously unannounced firebase.json fields.
+const DISALLOWED_FUNCTION_CONFIG_KEYS = ["remoteSource", "configDir", "prefix"] as const;
 
 function validateSingle(config: FunctionConfig): ValidatedSingle {
+  for (const key of DISALLOWED_FUNCTION_CONFIG_KEYS) {
+    if (Object.getOwnPropertyDescriptor(config, key)?.value !== undefined) {
+      throw new FirebaseError(
+        `'${key}' is not supported in firebase.json functions configuration.`,
+      );
+    }
+  }
+
   if ("kit" in config) {
     experiments.assertEnabled("kits", "use functions kits");
     if (!config.kit) {
@@ -113,14 +98,6 @@ function validateSingle(config: FunctionConfig): ValidatedSingle {
       throw new FirebaseError(
         "Cannot specify both 'kit' and 'codebase' in a single functions config.",
       );
-    }
-    if (config.remoteSource) {
-      throw new FirebaseError(
-        "Cannot specify both 'kit' and 'remoteSource' in a single functions config.",
-      );
-    }
-    if (config.prefix) {
-      throw new FirebaseError("Cannot specify 'prefix' in a functions kit config.");
     }
     if (!config.source) {
       throw new FirebaseError("Must specify 'source' in a functions kit config.");
@@ -137,58 +114,27 @@ function validateSingle(config: FunctionConfig): ValidatedSingle {
     return config as ValidatedKitSingle;
   }
 
-  const { source, remoteSource, runtime, codebase: providedCodebase, ...rest } = config;
+  const { source, runtime, codebase: providedCodebase, ...rest } = config;
 
-  // Exactly one of source or remoteSource must be specified
-  if (source && remoteSource) {
-    throw new FirebaseError(
-      "Cannot specify both 'source' and 'remoteSource' in a single functions config. Please choose one.",
-    );
-  }
-  if (!source && !remoteSource) {
-    throw new FirebaseError(
-      "codebase source must be specified. Must specify either 'source' or 'remoteSource' in a functions config.",
-    );
+  if (!source) {
+    throw new FirebaseError("codebase source must be specified");
   }
 
   const codebase = providedCodebase ?? DEFAULT_CODEBASE;
   validateCodebase(codebase);
-  if (config.prefix) {
-    validatePrefix(config.prefix);
-  }
-  const commonConfig = { codebase, ...rest };
-  if (source) {
-    return {
-      ...commonConfig,
-      source,
-      ...(runtime ? { runtime } : {}),
-    } as ValidatedLocalSingle;
-  } else if (remoteSource) {
-    if (!remoteSource.repository || !remoteSource.ref) {
-      throw new FirebaseError("remoteSource requires 'repository' and 'ref' to be specified.");
-    }
-    if (!runtime) {
-      // TODO: Once functions.yaml can provide a runtime, relax this requirement.
-      throw new FirebaseError(
-        "functions.runtime is required when using remoteSource in firebase.json.",
-      );
-    }
-    return {
-      ...commonConfig,
-      remoteSource,
-      runtime,
-    } as ValidatedRemoteSingle;
-  }
-
-  // Unreachable due to XOR guard
-  throw new FirebaseError("Invalid functions config.");
+  return {
+    codebase,
+    ...rest,
+    source,
+    ...(runtime ? { runtime } : {}),
+  } as ValidatedLocalSingle;
 }
 
 /**
  * Check that the property is unique in the given config.
  */
 export function assertUnique(
-  config: ValidatedConfig,
+  config: readonly ValidatedSingle[],
   property: keyof ValidatedSingle,
   propval?: string,
 ): void {
@@ -205,40 +151,6 @@ export function assertUnique(
         );
       }
       values.add(value);
-    }
-  }
-}
-
-function assertUniqueSourcePrefixPair(config: ValidatedConfig): void {
-  const sourcePrefixPairs = new Set<string>();
-  for (const c of config) {
-    let sourceIdentifier: string;
-    let sourceDescription: string;
-    if (c.source) {
-      sourceIdentifier = c.source;
-      sourceDescription = `source directory ('${c.source}')`;
-    } else if (c.remoteSource) {
-      sourceIdentifier = `remote:${c.remoteSource.repository}#${c.remoteSource.ref}@dir:${
-        c.remoteSource.dir || "."
-      }`;
-      sourceDescription = `remote source ('${c.remoteSource.repository}')`;
-    } else {
-      // This case should be prevented by `validateSingle`.
-      continue;
-    }
-
-    const prefixes = isKitConfig(c)
-      ? Object.keys(c.instances).map((instanceId) => addKitPrefix(instanceId))
-      : [c.prefix || ""];
-
-    for (const prefix of prefixes) {
-      const key = JSON.stringify({ source: sourceIdentifier, prefix });
-      if (sourcePrefixPairs.has(key)) {
-        throw new FirebaseError(
-          `More than one functions config specifies the same ${sourceDescription} and prefix ('${prefix}'). Please use kits with a unique instance ID to resolve this conflict.`,
-        );
-      }
-      sourcePrefixPairs.add(key);
     }
   }
 }
@@ -314,7 +226,7 @@ export function validate(config: NormalizedConfig): ValidatedConfig {
   assertUnique(validated, "codebase");
   assertUnique(validated, "kit");
   assertUniqueKitInstancesAndCodebases(validated);
-  assertUniqueSourcePrefixPair(validated);
+  assertUnique(validated.filter(isLocalConfig), "source");
   return validated;
 }
 
@@ -353,11 +265,6 @@ export function isLocalConfig(c: ValidatedSingle): c is ValidatedLocalSingle {
   return "source" in c && !("kit" in c);
 }
 
-/** Returns true if the codebase uses a remote source. */
-export function isRemoteConfig(c: ValidatedSingle): c is ValidatedRemoteSingle {
-  return "remoteSource" in c;
-}
-
 /** Returns true if the config uses a functions kit. */
 export function isKitConfig(c: ValidatedSingle): c is ValidatedKitSingle {
   return "kit" in c;
@@ -372,50 +279,21 @@ export function addKitPrefix(instanceId: string): string {
 }
 
 /**
- * Require a local functions config. Throws a FirebaseError if the config is remote.
- * @param c The validated functions config entry.
- * @param purpose Optional message to use in the error.
- */
-export function requireLocal(c: ValidatedKitSingle, purpose?: string): ValidatedKitSingle;
-export function requireLocal(
-  c: ValidatedLocalSingle | ValidatedRemoteSingle,
-  purpose?: string,
-): ValidatedLocalSingle;
-export function requireLocal(
-  c: ValidatedSingle,
-  purpose?: string,
-): ValidatedLocalSingle | ValidatedKitSingle;
-export function requireLocal(
-  c: ValidatedSingle,
-  purpose?: string,
-): ValidatedLocalSingle | ValidatedKitSingle {
-  if (isRemoteConfig(c)) {
-    const msg =
-      purpose ??
-      "This operation requires a local functions source directory, but the codebase is configured with a remote source.";
-    throw new FirebaseError(msg);
-  }
-  return c;
-}
-
-/**
  * Resolve the directory used for .env files.
  * - Kit: returns `instances[instanceId]` if instanceId provided and present, otherwise `undefined`.
- * - Local: returns `configDir` if set, otherwise `source`.
- * - Remote: returns `configDir` if set, otherwise `undefined`.
+ * - Local: returns `source`.
  */
 export function resolveConfigDir(c: ValidatedSingle, instanceId?: string): string | undefined {
   if (isKitConfig(c)) {
     return instanceId ? c.instances[instanceId] : undefined;
   }
-  return c.configDir || (isLocalConfig(c) ? c.source : undefined);
+  return c.source;
 }
 
 /**
  * Determines if a codebase should use runtime config.
  *
  * Only local sources that haven't opted out via disallowLegacyRuntimeConfig use runtime config.
- * Remote sources never use runtime config.
  *
  * @param cfg The codebase configuration to check
  * @returns true if this codebase should use runtime config, false otherwise

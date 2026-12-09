@@ -48,13 +48,11 @@ import {
   configForCodebase,
   normalizeAndValidate,
   ValidatedConfig,
-  requireLocal,
   shouldUseRuntimeConfig,
   isKitConfig,
   addKitPrefix,
   resolveConfigDir,
-  ValidatedLocalSingle,
-  ValidatedKitSingle,
+  ValidatedSingle,
 } from "../../functions/projectConfig";
 import { AUTH_BLOCKING_EVENTS } from "../../functions/events/v1";
 import { generateServiceIdentity } from "../../gcp/serviceusage";
@@ -310,17 +308,15 @@ export async function prepare(
       projectId,
       isKitConfig(config) ? codebase : undefined,
     );
-    const localCfg = requireLocal(config, "Remote sources are not supported.");
-
-    checkKitForGen1(localCfg, wantBuild);
+    checkKitForGen1(config, wantBuild);
 
     const userEnvOpt: functionsEnv.UserEnvsOpts = {
-      functionsSource: options.config.path(localCfg.source),
+      functionsSource: options.config.path(config.source),
       projectId: projectId,
       projectAlias: options.projectAlias,
       projectDir: options.config.projectDir,
     };
-    const configDir = resolveConfigDir(localCfg, codebase);
+    const configDir = resolveConfigDir(config, codebase);
     if (configDir) {
       userEnvOpt.configDir = options.config.path(configDir);
     }
@@ -426,8 +422,7 @@ export async function prepare(
   context.sources = {};
   for (const [codebase, wantBackend] of Object.entries(wantBackends)) {
     const cfg = configForCodebase(context.config, codebase);
-    const localCfg = requireLocal(cfg, "Remote sources are not supported.");
-    const sourceDirName = localCfg.source;
+    const sourceDirName = cfg.source;
     const sourceDir = options.config.path(sourceDirName);
     const source: args.Source = {};
     if (backend.someEndpoint(wantBackend, () => true)) {
@@ -455,7 +450,7 @@ export async function prepare(
       const uploadCfg = await stripStaleDartBuildIgnore(
         wantBuilds[codebase].runtime,
         sourceDir,
-        localCfg,
+        cfg,
       );
 
       const packagedSource = await prepareFunctionsUpload(
@@ -470,11 +465,11 @@ export async function prepare(
       source.functionsSourceV2Hash = packagedSource?.hash;
     }
     if (backend.someEndpoint(wantBackend, (e) => e.platform === "gcfv1")) {
-      const configForUpload = shouldUseRuntimeConfig(localCfg) ? runtimeConfig : undefined;
+      const configForUpload = shouldUseRuntimeConfig(cfg) ? runtimeConfig : undefined;
       const packagedSource = await prepareFunctionsUpload(
         options.config.projectDir,
         sourceDir,
-        localCfg,
+        cfg,
         [],
         configForUpload,
       );
@@ -892,14 +887,11 @@ export async function loadCodebases(
       GOOGLE_CLOUD_QUOTA_PROJECT: projectId,
     });
     discoveredBuild.runtime = codebaseConfig.runtime;
-    // Mutate discoveredBuild to prevent collisions:
-    // - Endpoint names are prefixed with a kits instance ID, or a configured codebase prefix
-    // - The default resource ID a secret expects to find its backing Cloud Secret is prefixed with kits instance ID
-    const prefix = isKitConfig(codebaseConfig)
-      ? addKitPrefix(codebase)
-      : codebaseConfig.prefix || "";
-    build.applyEndpointPrefix(discoveredBuild, prefix);
+    // Mutate discoveredBuild to prevent collisions for functions kits:
+    // - Endpoint names are prefixed with the kit instance ID
+    // - The default resource ID a secret expects to find its backing Cloud Secret is prefixed with the kit instance ID
     if (isKitConfig(codebaseConfig)) {
+      build.applyEndpointPrefix(discoveredBuild, addKitPrefix(codebase));
       build.applyKitSecretRefPrefix(discoveredBuild, codebase);
     }
     wantBuilds[codebase] = discoveredBuild;
@@ -1188,10 +1180,7 @@ export function partitionUserEnvs(allEnvs: Record<string, string>): {
  * Validates that a function kit codebase does not contain any gen1 functions.
  * Throws a FirebaseError if a gen1 function is found.
  */
-export function checkKitForGen1(
-  localCfg: ValidatedLocalSingle | ValidatedKitSingle,
-  wantBuild: build.Build,
-): void {
+export function checkKitForGen1(localCfg: ValidatedSingle, wantBuild: build.Build): void {
   if (
     isKitConfig(localCfg) &&
     Object.values(wantBuild.endpoints).some((e) => e.platform === "gcfv1")

@@ -42,12 +42,7 @@ import { getProjectDefaultAccount } from "../auth";
 import { Options } from "../options";
 import { ParsedTriggerDefinition } from "./functionsEmulatorShared";
 import { ExtensionsEmulator } from "./extensionsEmulator";
-import {
-  isKitConfig,
-  addKitPrefix,
-  normalizeAndValidate,
-  requireLocal,
-} from "../functions/projectConfig";
+import { isKitConfig, addKitPrefix, normalizeAndValidate } from "../functions/projectConfig";
 import { requiresJava } from "./downloadableEmulators";
 import { prepareFrameworks } from "../frameworks";
 import * as experiments from "../experiments";
@@ -531,11 +526,7 @@ export async function startAll(
     utils.assertIsStringOrUndefined(options.extDevDir);
 
     for (const cfg of functionsCfg) {
-      const localCfg = requireLocal(
-        cfg,
-        "Remote sources are not supported in the Functions emulator.",
-      );
-      const functionsDir = path.join(projectDir, localCfg.source);
+      const functionsDir = path.join(projectDir, cfg.source);
       const runtime = (options.extDevRuntime ?? cfg.runtime) as Runtime | undefined;
       // N.B. (Issue #6965) it's OK for runtime to be undefined because the functions discovery process
       // will dynamically detect it later.
@@ -547,8 +538,8 @@ export async function startAll(
         );
       }
 
-      if (isKitConfig(localCfg)) {
-        for (const [instanceId, configDir] of Object.entries(localCfg.instances)) {
+      if (isKitConfig(cfg)) {
+        for (const [instanceId, configDir] of Object.entries(cfg.instances)) {
           const backend: EmulatableBackend = {
             functionsDir,
             runtime,
@@ -561,7 +552,7 @@ export async function startAll(
             },
             secretEnv: [],
             predefinedTriggers: options.extDevTriggers as ParsedTriggerDefinition[] | undefined,
-            ignore: localCfg.ignore,
+            ignore: cfg.ignore,
           };
           emulatableBackends.push(backend);
         }
@@ -569,15 +560,13 @@ export async function startAll(
         const backend: EmulatableBackend = {
           functionsDir,
           runtime,
-          codebase: localCfg.codebase,
-          ...(localCfg.prefix ? { prefix: localCfg.prefix } : {}),
-          ...(localCfg.configDir ? { configDir: path.join(projectDir, localCfg.configDir) } : {}),
+          codebase: cfg.codebase,
           env: {
             ...options.extDevEnv,
           },
           secretEnv: [],
           predefinedTriggers: options.extDevTriggers as ParsedTriggerDefinition[] | undefined,
-          ignore: localCfg.ignore,
+          ignore: cfg.ignore,
         };
         emulatableBackends.push(backend);
       }
