@@ -90,11 +90,8 @@ describe("commands/index", () => {
   });
   it("registers the read-only crashlytics commands without any experiment enabled", () => {
     sinon.stub(experiments, "isEnabled").returns(false);
-
-  it("registers developerknowledge commands", () => {
-    const program = new Program();
     const client = load({
-      cli: program as CLIClient["cli"],
+      cli: new Program() as CLIClient["cli"],
       errorOut: sinon.stub(),
     });
 
@@ -109,6 +106,15 @@ describe("commands/index", () => {
       expect(isCommandModule(crashlytics[group]?.[command]), `crashlytics:${group}:${command}`).to
         .be.true;
     }
+  });
+
+  it("registers developerknowledge commands", () => {
+    const program = new Program();
+    const client = load({
+      cli: program as CLIClient["cli"],
+      errorOut: sinon.stub(),
+    });
+
     const dk = client.developerknowledge as {
       answer?: unknown;
       documents?: Record<string, unknown>;
