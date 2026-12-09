@@ -41,7 +41,11 @@ import { promptForFailurePolicies, promptForMinInstances } from "./prompts";
 import { needProjectId, needProjectNumber } from "../../projectUtils";
 import { logger } from "../../logger";
 import { ensureTriggerRegions } from "./triggerRegionHelper";
-import { ensureServiceAgentRoles, ensureGenkitMonitoringRoles } from "./checkIam";
+import {
+  checkServiceAccountIam,
+  ensureServiceAgentRoles,
+  ensureGenkitMonitoringRoles,
+} from "./checkIam";
 import { FirebaseError, getErrMsg, getErrStack } from "../../error";
 
 import {
@@ -535,6 +539,7 @@ export async function prepare(
 
   // ===Phase 7. Finalize preparation by "fixing" all extraneous environment issues like IAM policies.
   // We limit the scope endpoints being deployed.
+  await checkServiceAccountIam(projectId, matchingBackend);
   await backend.checkAvailability(context, matchingBackend);
   await validate.secretsAreValid(projectId, matchingBackend);
   await ensureServiceAgentRoles(

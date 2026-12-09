@@ -4,6 +4,7 @@ import * as checkIam from "./checkIam";
 import * as storage from "../../gcp/storage";
 import * as rm from "../../gcp/resourceManager";
 import * as backend from "./backend";
+import * as iam from "../../gcp/iam";
 
 const projectId = "my-project";
 const projectNumber = "123456789";
@@ -43,6 +44,64 @@ describe("checkIam", () => {
 
   afterEach(() => {
     sinon.verifyAndRestore();
+  });
+
+  describe("checkServiceAccountIam", () => {
+    const APPSPOT = `projects/${projectId}/serviceAccounts/${projectId}@appspot.gserviceaccount.com`;
+    const httpsFn = (id: string, serviceAccount?: string): backend.Endpoint => ({
+      id,
+      entryPoint: id,
+      platform: "gcfv2",
+      httpsTrigger: {},
+      ...SPEC,
+      ...(serviceAccount ? { serviceAccount } : {}),
+    });
+    let testIamStub: sinon.SinonStub;
+
+    beforeEach(() => {
+      testIamStub = sinon.stub(iam, "testResourceIamPermissions");
+    });
+
+    it("should skip the check when every endpoint names its own service account", async () => {
+      const want = backend.of(
+        httpsFn("a", "fn-a@my-project.iam.gserviceaccount.com"),
+        httpsFn("b", "fn-b@my-project.iam.gserviceaccount.com"),
+      );
+
+      await checkIam.checkServiceAccountIam(projectId, want);
+
+      expect(testIamStub).to.not.have.been.called;
+    });
+
+    it("should check the default service account when an endpoint does not name its own", async () => {
+      testIamStub.resolves({ allowed: ["iam.serviceAccounts.actAs"], missing: [], passed: true });
+      const want = backend.of(
+        httpsFn("a", "fn-a@my-project.iam.gserviceaccount.com"),
+        httpsFn("b"),
+      );
+
+      await checkIam.checkServiceAccountIam(projectId, want);
+
+      expect(testIamStub).to.have.been.calledOnceWith("https://iam.googleapis.com", "v1", APPSPOT, [
+        "iam.serviceAccounts.actAs",
+      ]);
+    });
+
+    it("should check the default service account when no endpoints are given", async () => {
+      testIamStub.resolves({ allowed: ["iam.serviceAccounts.actAs"], missing: [], passed: true });
+
+      await checkIam.checkServiceAccountIam(projectId);
+
+      expect(testIamStub).to.have.been.calledOnce;
+    });
+
+    it("should fail when the default service account is needed and cannot be acted as", async () => {
+      testIamStub.resolves({ allowed: [], missing: ["iam.serviceAccounts.actAs"], passed: false });
+
+      await expect(
+        checkIam.checkServiceAccountIam(projectId, backend.of(httpsFn("a"))),
+      ).to.be.rejectedWith("Missing permissions required for functions deploy");
+    });
   });
 
   describe("obtainPubSubServiceAgentBindings", () => {

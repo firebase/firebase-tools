@@ -27,10 +27,23 @@ export const GENKIT_MONITORING_ROLES = [
 
 /**
  * Checks to see if the authenticated account has `iam.serviceAccounts.actAs` permissions
- * on a specified project (required for functions deployments).
+ * on the project's App Engine default service account (required for functions deployments
+ * that run as that account).
  * @param projectId The project ID to check.
+ * @param want The endpoints about to be deployed. When every one of them names a service
+ * account of its own, the default account plays no part in the deploy and the check is
+ * skipped; a project that never had an App Engine app has no such account to act as.
  */
-export async function checkServiceAccountIam(projectId: string): Promise<void> {
+export async function checkServiceAccountIam(
+  projectId: string,
+  want?: backend.Backend,
+): Promise<void> {
+  if (want && !backend.someEndpoint(want, (e) => !e.serviceAccount)) {
+    logger.debug(
+      "[functions] every endpoint names its own service account; skipping the App Engine default service account check",
+    );
+    return;
+  }
   const saEmail = `${projectId}@appspot.gserviceaccount.com`;
   let passed = false;
   try {
