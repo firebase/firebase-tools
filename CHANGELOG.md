@@ -16,3 +16,4 @@
 - Added `--location` option to `crashlytics:setup` and `crashlytics:sourcemap:upload` to specify the region for interactions with Crashlytics.
 - Added `crashlytics:issues:get`, `crashlytics:events:list`, `crashlytics:events:get`, `crashlytics:reports:list`, and `crashlytics:reports:get` commands for viewing Crashlytics issues, events, and reports from the CLI.
 - Updated the Firebase SQL Connect local toolkit to v3.4.30.
+- Fixed functions deploys reporting success when the managed service account for declarative security couldn't be deleted. (#11551)
