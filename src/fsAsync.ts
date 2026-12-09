@@ -10,6 +10,7 @@ export interface ReaddirRecursiveOpts {
   path: string;
   // Array of glob patterns representing files and folders to ignore.
   // Note: The matching behavior changes depending on the supportGitIgnore option.
+  // Either way, they match case-sensitively.
   ignoreStrings?: string[];
   // When true, ignoreStrings are matched using the GitIgnore spec rules (supporting negations and scope priorities)
   // and local nested .gitignore files are discovered and stacked automatically.
@@ -181,7 +182,9 @@ export async function readdirRecursive(
   if (options.supportGitIgnore) {
     initialGitIgnoreStack.push({
       dirPath: options.path,
-      ignore: ignorePkg().add(options.ignoreStrings || []),
+      // Case-sensitive, like the minimatch rules, so that "Foo" doesn't also drop a foo folder.
+      // .gitignore files keep the default, which ignores case like git does on macOS and Windows.
+      ignore: ignorePkg({ ignorecase: false }).add(options.ignoreStrings || []),
     });
     // Rules from .gitignore files above `path` rank between ignoreStrings and `path`'s own
     // .gitignore, as they would in a walk that started at gitIgnoreRoot.

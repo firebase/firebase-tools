@@ -1,1 +1,2 @@
 - Fixed emulator crashes from unhandled promise rejections in the Pub/Sub, Eventarc, and Storage rules emulators and in `functions:shell`.
+- `apphosting.ignore` entries in `firebase.json` now match case-sensitively, like `functions.ignore`. Before, an entry such as `Docs` also left `src/app/docs/` out of App Hosting deploys.
