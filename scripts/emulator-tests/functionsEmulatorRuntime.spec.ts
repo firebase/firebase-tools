@@ -16,6 +16,7 @@ import {
   getTemporarySocketPath,
   SignatureType,
 } from "../../src/emulator/functionsEmulatorShared";
+import { EmulatorLog } from "../../src/emulator/types";
 import { streamToString } from "../../src/utils";
 
 const FUNCTIONS_DIR = `./scripts/emulator-tests/functions`;
@@ -179,8 +180,20 @@ async function sendReq(runtime: Runtime, opts: ReqOpts = {}): Promise<string> {
 }
 
 async function sendDebugBundle(runtime: Runtime, debug: FunctionsRuntimeBundle["debug"]) {
-  return new Promise((resolve) => {
-    runtime.proc.send(JSON.stringify(debug), resolve);
+  // Like the emulator, wait until the runtime has handled the bundle.
+  return new Promise<void>((resolve, reject) => {
+    const onMessage = (message: unknown): void => {
+      if (EmulatorLog.fromJSON(String(message)).type === "debug-message-handled") {
+        runtime.proc.off("message", onMessage);
+        resolve();
+      }
+    };
+    runtime.proc.on("message", onMessage);
+    runtime.proc.send(JSON.stringify(debug), (err) => {
+      if (err) {
+        reject(err);
+      }
+    });
   });
 }
 

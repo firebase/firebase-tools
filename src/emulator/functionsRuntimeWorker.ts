@@ -115,15 +115,37 @@ export class RuntimeWorker {
     this.state = RuntimeWorkerState.IDLE;
   }
 
+  /**
+   * Tells the runtime which function the next request is for. Resolves once the
+   * runtime has handled the message. The message and the request travel on
+   * separate channels, so a request sent any earlier could run the previous function.
+   */
   sendDebugMsg(debug: FunctionsRuntimeBundle["debug"]): Promise<void> {
     return new Promise((resolve, reject) => {
-      this.runtime.process.send(JSON.stringify(debug), (err) => {
-        if (err) {
-          reject(err);
-        } else {
+      const onLog = (log: EmulatorLog): void => {
+        if (log.level === "SYSTEM" && log.type === "debug-message-handled") {
+          stopListening();
           resolve();
         }
+      };
+      const onExit = (): void => {
+        stopListening();
+        reject(new FirebaseError("Functions runtime exited before handling the debug message."));
+      };
+      const stopListening = (): void => {
+        this.runtime.events.removeListener("log", onLog);
+        this.runtime.process.removeListener("exit", onExit);
+      };
+      this.runtime.process.send(JSON.stringify(debug), (err) => {
+        if (err) {
+          stopListening();
+          reject(err);
+        }
       });
+      // Listen only after send() returns, so that if it throws, no listeners are left behind.
+      // The runtime's reply comes in a later "message" event, so it can't be missed.
+      this.runtime.events.on("log", onLog);
+      this.runtime.process.once("exit", onExit);
     });
   }
 
