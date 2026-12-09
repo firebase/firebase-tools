@@ -12,7 +12,14 @@ import { Account } from "../types/auth";
 import { logger } from "../logger";
 import { trackEmulator } from "../track";
 import { Constants } from "./constants";
-import { EmulatorInfo, EmulatorInstance, Emulators, FunctionsExecutionMode } from "./types";
+import { IPV4_LOOPBACK, IPV4_UNSPECIFIED, IPV6_LOOPBACK, IPV6_UNSPECIFIED } from "./dns";
+import {
+  EmulatorInfo,
+  EmulatorInstance,
+  Emulators,
+  FunctionsExecutionMode,
+  ListenSpec,
+} from "./types";
 import * as chokidar from "chokidar";
 import * as portfinder from "portfinder";
 
@@ -35,12 +42,13 @@ import {
   prepareEndpoints,
   BlockingTrigger,
   getTemporarySocketPath,
+  getEventTenantId,
 } from "./functionsEmulatorShared";
 import { EmulatorRegistry } from "./registry";
 import { EmulatorLogger, Verbosity } from "./emulatorLogger";
 import { RuntimeWorker, RuntimeWorkerPool } from "./functionsRuntimeWorker";
 import { PubsubEmulator } from "./pubsubEmulator";
-import { FirebaseError } from "../error";
+import { FirebaseError, getErrMsg } from "../error";
 import { WorkQueue, Work } from "./workQueue";
 import { allSettled, connectableHostname, createDestroyer, debounce, randomInt } from "../utils";
 import {
@@ -62,6 +70,7 @@ import { getCredentialsEnvironment, setEnvVarsForEmulators } from "./env";
 import { runWithVirtualEnv } from "../functions/python";
 import { runtimeIsLanguage, Runtime } from "../deploy/functions/runtimes/supported";
 import { DART_ENTRY_POINT } from "../deploy/functions/runtimes/dart";
+import { createIgnoreMatcher } from "../fsAsync";
 import {
   isDartEndpoint,
   classifyNonProductionEndpoints,
@@ -174,12 +183,6 @@ export interface FunctionsRuntimeInstance {
   conn: IPCConn | TCPConn;
 }
 
-export interface InvokeRuntimeOpts {
-  nodeBinary: string;
-  extensionTriggers?: ParsedTriggerDefinition[];
-  ignore_warnings?: boolean;
-}
-
 interface RequestWithRawBody extends express.Request {
   rawBody: Buffer;
 }
@@ -191,6 +194,86 @@ interface EmulatedTriggerRecord {
   ignored: boolean;
 
   url?: string;
+}
+
+export function createIgnoredFilter(functionsDir: string, ignore?: string[]): chokidar.Matcher[] {
+  const ignored: chokidar.Matcher[] = [
+    /(^|[/\\])\../, // Ignore hidden files/dirs (covers .dart_tool, .git, etc.)
+    /.+\.log/, // Ignore log files
+    /.+?[\\/]node_modules[\\/].+?/, // Ignore node_modules
+    /.+?[\\/]venv[\\/].+?/, // Ignore venv
+  ];
+  if (ignore) {
+    ignored.push(createIgnoreMatcher(functionsDir, ignore));
+  }
+  return ignored;
+}
+
+const LOOPBACK_AND_WILDCARD_HOSTS: readonly string[] = [
+  "localhost",
+  IPV4_LOOPBACK.address,
+  IPV6_LOOPBACK.address,
+  IPV4_UNSPECIFIED.address,
+  IPV6_UNSPECIFIED.address,
+];
+
+function addOrigin(
+  origins: Set<string>,
+  options: { protocol: "http" | "https"; host: string; port?: number },
+): void {
+  const { protocol, host, port } = options;
+  const formattedHost = host.includes(":") && !host.startsWith("[") ? `[${host}]` : host;
+  const portSuffix = port !== undefined ? `:${port}` : "";
+  try {
+    origins.add(new URL(`${protocol}://${formattedHost}${portSuffix}`).origin);
+  } catch {
+    // Ignore malformed hostnames from environment configuration.
+  }
+}
+
+/**
+ * Returns the browser origins allowed to make cross-origin requests to
+ * Emulator UI-only endpoints (such as GET /backends).
+ */
+export function getAllowedEmulatorUIOrigins(): string[] {
+  const uiInfo = EmulatorRegistry.getInfo(Emulators.UI);
+  if (!uiInfo) {
+    return [];
+  }
+
+  const origins = new Set<string>();
+  const specs: readonly ListenSpec[] = uiInfo.listen?.length
+    ? uiInfo.listen
+    : [
+        {
+          address: uiInfo.host,
+          port: uiInfo.port,
+          family: uiInfo.host.includes(":") ? "IPv6" : "IPv4",
+        },
+      ];
+
+  for (const spec of specs) {
+    const { address, port } = spec;
+    if (LOOPBACK_AND_WILDCARD_HOSTS.includes(address)) {
+      addOrigin(origins, { protocol: "http", host: "localhost", port });
+      addOrigin(origins, { protocol: "http", host: IPV4_LOOPBACK.address, port });
+      addOrigin(origins, { protocol: "http", host: IPV6_LOOPBACK.address, port });
+    } else {
+      addOrigin(origins, { protocol: "http", host: address, port });
+    }
+
+    if (process.env.WEB_HOST) {
+      addOrigin(origins, { protocol: "https", host: `${port}-${process.env.WEB_HOST}` });
+    }
+    if (process.env.CODESPACE_NAME && process.env.GITHUB_CODESPACES_PORT_FORWARDING_DOMAIN) {
+      addOrigin(origins, {
+        protocol: "https",
+        host: `${process.env.CODESPACE_NAME}-${port}.${process.env.GITHUB_CODESPACES_PORT_FORWARDING_DOMAIN}`,
+      });
+    }
+  }
+
+  return Array.from(origins);
 }
 
 export class FunctionsEmulator implements EmulatorInstance {
@@ -357,13 +440,22 @@ export class FunctionsEmulator implements EmulatorInstance {
       } else {
         triggerKey = `${this.args.projectId}:${event.eventType}`;
       }
-      if (event.data.bucket) {
+      if (event.data?.bucket) {
         triggerKey += `:${event.data.bucket}`;
       }
       const triggers = this.multicastTriggers[triggerKey] || [];
 
       const { host, port } = this.getInfo();
-      triggers.forEach((triggerId) => {
+      const eventTenantId = getEventTenantId(event);
+      for (const triggerId of triggers) {
+        const record = this.getTriggerRecordByKey(triggerId);
+
+        // If the trigger has a tenant filter ({ tenantId: "..." }),
+        // ensure the event matches the expected tenant.
+        const filterTenantId = record?.def?.eventTrigger?.eventFilters?.tenantid;
+        if (filterTenantId && filterTenantId !== eventTenantId) {
+          continue;
+        }
         const work: Work = () => {
           return new Promise<void>((resolve, reject) => {
             const trigReq = http.request({
@@ -381,9 +473,27 @@ export class FunctionsEmulator implements EmulatorInstance {
         };
         work.type = `${triggerId}-${new Date().toISOString()}`;
         this.workQueue.submit(work);
-      });
+      }
       res.json({ status: "multicast_acknowledged" });
     };
+
+    const rejectDisallowedBackendsOrigin: express.RequestHandler = (req, res, next) => {
+      const origin = req.headers.origin;
+      if (origin && !getAllowedEmulatorUIOrigins().includes(origin)) {
+        res.status(403).json({
+          message: `/backends cannot be accessed by external callers.`,
+        });
+        return;
+      }
+      next();
+    };
+
+    const listBackendsCors = cors({
+      origin: (origin, callback) => {
+        // Non-browser callers omit Origin; allowed Origins already passed rejectDisallowedBackendsOrigin.
+        callback(null, Boolean(origin));
+      },
+    });
 
     const listBackendsHandler: express.RequestHandler = (req, res) => {
       res.json({ backends: this.getBackendInfo() });
@@ -392,7 +502,13 @@ export class FunctionsEmulator implements EmulatorInstance {
     // The ordering here is important. The longer routes (background)
     // need to be registered first otherwise the HTTP functions consume
     // all events.
-    hub.get(listBackendsRoute, cors({ origin: true }), listBackendsHandler); // This route needs CORS so the Emulator UI can call it.
+    hub.options(listBackendsRoute, rejectDisallowedBackendsOrigin, listBackendsCors);
+    hub.get(
+      listBackendsRoute,
+      rejectDisallowedBackendsOrigin,
+      listBackendsCors,
+      listBackendsHandler,
+    ); // This route needs CORS so the Emulator UI can call it.
     hub.post(backgroundFunctionRoute, dataMiddleware, httpsHandler);
     hub.post(multicastFunctionRoute, dataMiddleware, multicastHandler);
     hub.all(httpsFunctionRoutes, dataMiddleware, httpsHandler);
@@ -509,7 +625,15 @@ export class FunctionsEmulator implements EmulatorInstance {
           "functions",
           `Starting build_runner watch for Dart functions...`,
         );
-        const debouncedLoadTriggers = debounce(() => this.loadTriggers(backend), 1000);
+        const debouncedLoadTriggers = debounce(() => {
+          this.loadTriggers(backend).catch((err: unknown) =>
+            this.logger.logLabeled(
+              "WARN",
+              "functions",
+              `Failed to reload triggers: ${getErrMsg(err)}`,
+            ),
+          );
+        }, 1000);
         const cleanup = await delegate.watch(() => {
           this.logger.log("DEBUG", "build_runner rebuilt, reloading triggers");
           debouncedLoadTriggers();
@@ -518,22 +642,24 @@ export class FunctionsEmulator implements EmulatorInstance {
         this.logger.logLabeled("SUCCESS", "functions", `build_runner initial build completed`);
       } else {
         const watcher = chokidar.watch(backend.functionsDir, {
-          ignored: [
-            /(^|[\/\\])\../, // Ignore hidden files/dirs (covers .dart_tool, .git, etc.)
-            /.+\.log/, // Ignore log files
-            /.+?[\\\/]node_modules[\\\/].+?/, // Ignore node_modules
-            /.+?[\\\/]venv[\\\/].+?/, // Ignore venv
-            ...(backend.ignore?.map((i) => `**/${i}`) ?? []),
-          ],
+          ignored: createIgnoredFilter(backend.functionsDir, backend.ignore),
           persistent: true,
         });
 
         this.watchers.push(watcher);
 
-        const debouncedLoadTriggers = debounce(() => this.loadTriggers(backend), 1000);
+        const debouncedLoadTriggers = debounce(() => {
+          this.loadTriggers(backend).catch((err: unknown) =>
+            this.logger.logLabeled(
+              "WARN",
+              "functions",
+              `Failed to reload triggers: ${getErrMsg(err)}`,
+            ),
+          );
+        }, 1000);
         watcher.on("change", (filePath) => {
           this.logger.log("DEBUG", `File ${filePath} changed, reloading triggers`);
-          return debouncedLoadTriggers();
+          debouncedLoadTriggers();
         });
       }
     }
@@ -626,7 +752,13 @@ export class FunctionsEmulator implements EmulatorInstance {
         );
         await this.loadDynamicExtensionBackends();
       }
-      build.applyPrefix(discoveredBuild, emulatableBackend.prefix || "");
+      build.applyEndpointPrefix(discoveredBuild, emulatableBackend.prefix || "");
+      if (emulatableBackend.env?.FIREBASE_KIT_INSTANCE_ID) {
+        build.applyKitSecretRefPrefix(
+          discoveredBuild,
+          emulatableBackend.env.FIREBASE_KIT_INSTANCE_ID,
+        );
+      }
       const resolution = await resolveBackend({
         build: discoveredBuild,
         firebaseConfig: JSON.parse(firebaseConfig),
@@ -1923,7 +2055,7 @@ export class FunctionsEmulator implements EmulatorInstance {
     // req.url = /:projectId/:region/:trigger_name/*
     const url = new URL(`${req.protocol}://${req.hostname}${req.url}`);
     let path = `${url.pathname}${url.search}`.replace(
-      new RegExp(`\/${this.args.projectId}\/[^\/]*\/${req.params.trigger_name}\/?`),
+      new RegExp(`/${this.args.projectId}/[^/]*/${req.params.trigger_name}/?`),
       "/",
     );
 

@@ -33,6 +33,7 @@ export function load(client: CLIClient): CLIClient {
   client.appcheck.debugtokens = {};
   client.appcheck.debugtokens.create = loadCommand("appcheck-debugtokens-create");
   client.appcheck.debugtokens.list = loadCommand("appcheck-debugtokens-list");
+  client.appcheck.debugtokens.prune = loadCommand("appcheck-debugtokens-prune");
   client.appcheck.debugtokens.delete = loadCommand("appcheck-debugtokens-delete");
   // Enforcement and attestation providers are gated until the surface is API
   // council approved, since the shape could still change. The debug token
@@ -82,17 +83,26 @@ export function load(client: CLIClient): CLIClient {
   client.auth.export = loadCommand("auth-export");
   client.auth.import = loadCommand("auth-import");
   client.crashlytics = {};
-  client.crashlytics.onboard = {};
-  client.crashlytics.onboard.web = loadCommand("crashlytics-onboard-web");
+  client.crashlytics.setup = loadCommand("crashlytics-setup");
   client.crashlytics.symbols = {};
   client.crashlytics.symbols.upload = loadCommand("crashlytics-symbols-upload");
   client.crashlytics.mappingfile = {};
   client.crashlytics.mappingfile.generateid = loadCommand("crashlytics-mappingfile-generateid");
   client.crashlytics.mappingfile.upload = loadCommand("crashlytics-mappingfile-upload");
-  if (experiments.isEnabled("crashlyticsWeb")) {
-    client.crashlytics.sourcemap = {};
-    client.crashlytics.sourcemap.upload = loadCommand("crashlytics-sourcemap-upload");
-  }
+  client.crashlytics.sourcemap = {};
+  client.crashlytics.sourcemap.upload = loadCommand("crashlytics-sourcemap-upload");
+  client.crashlytics.heapdumps = {};
+  client.crashlytics.heapdumps.enable = loadCommand("crashlytics-heapdumps-enable");
+  client.crashlytics.heapdumps.disable = loadCommand("crashlytics-heapdumps-disable");
+  client.crashlytics.heapdumps.status = loadCommand("crashlytics-heapdumps-status");
+  client.crashlytics.issues = {};
+  client.crashlytics.issues.get = loadCommand("crashlytics-issues-get");
+  client.crashlytics.events = {};
+  client.crashlytics.events.list = loadCommand("crashlytics-events-list");
+  client.crashlytics.events.get = loadCommand("crashlytics-events-get");
+  client.crashlytics.reports = {};
+  client.crashlytics.reports.list = loadCommand("crashlytics-reports-list");
+  client.crashlytics.reports.get = loadCommand("crashlytics-reports-get");
   client.database = {};
   client.database.get = loadCommand("database-get");
   client.database.import = loadCommand("database-import");
@@ -116,6 +126,11 @@ export function load(client: CLIClient): CLIClient {
   client.database.settings.set = loadCommand("database-settings-set");
   client.database.update = loadCommand("database-update");
   client.deploy = loadCommand("deploy");
+  client.developerknowledge = {};
+  client.developerknowledge.answer = loadCommand("developerknowledge-answer");
+  client.developerknowledge.documents = {};
+  client.developerknowledge.documents.get = loadCommand("developerknowledge-documents-get");
+  client.developerknowledge.documents.search = loadCommand("developerknowledge-documents-search");
   client.emulators = {};
   client.emulators.exec = loadCommand("emulators-exec");
   client.emulators.export = loadCommand("emulators-export");
@@ -133,6 +148,9 @@ export function load(client: CLIClient): CLIClient {
   client.ext.list = loadCommand("ext-list");
   client.ext.uninstall = loadCommand("ext-uninstall");
   client.ext.update = loadCommand("ext-update");
+  if (experiments.isEnabled("extMigrationFeatures")) {
+    client.ext.migrate = loadCommand("ext-migrate");
+  }
   client.ext.sdk = {};
   client.ext.sdk.install = loadCommand("ext-sdk-install");
   client.ext.dev = {};
@@ -201,6 +219,8 @@ export function load(client: CLIClient): CLIClient {
   if (experiments.isEnabled("kits")) {
     client.functions.kits = {};
     client.functions.kits.install = loadCommand("functions-kits-install");
+    client.functions.kits.uninstall = loadCommand("functions-kits-uninstall");
+    client.functions.kits.list = loadCommand("functions-kits-list");
   }
   client.help = loadCommand("help");
   client.hosting = {};
@@ -292,6 +312,13 @@ export function load(client: CLIClient): CLIClient {
   client.remoteconfig.experiments.get = loadCommand("remoteconfig-experiments-get");
   client.remoteconfig.experiments.list = loadCommand("remoteconfig-experiments-list");
   client.remoteconfig.experiments.delete = loadCommand("remoteconfig-experiments-delete");
+  if (experiments.isEnabled("directcloudrun")) {
+    client.run = {};
+    client.run.services = {};
+    client.run.services.get = loadCommand("run-services-get");
+    client.run.services.list = loadCommand("run-services-list");
+    client.run.services.update = loadCommand("run-services-update");
+  }
   client.serve = loadCommand("serve");
   client.setup = {};
   client.setup.emulators = {};

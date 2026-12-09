@@ -29,6 +29,8 @@ export const list_services = tool(
   {
     name: "list_services",
     description: "Use this to list existing local and backend Firebase SQL Connect services",
+    humanReadableDescription:
+      "List local and deployed Firebase SQL Connect services, schemas, and connectors.",
     inputSchema: z.object({}),
     annotations: {
       title: "List existing Firebase SQL Connect services",
@@ -52,6 +54,7 @@ export const list_services = tool(
 
     if (projectId) {
       try {
+        // TODO(b/442666798): Pass field masks once CCFE supports field masks on aggregate list requests.
         const [services, schemas, connectors] = await Promise.all([
           client.listAllServices(projectId),
           client.listSchemas(`projects/${projectId}/locations/-/services/-`),
