@@ -19,6 +19,8 @@ import { isFirebaseStudio, detectAIAgent } from "./env";
 import { showDeprecationWarningBefore } from "./extensions/warnings";
 import { setNonInteractive } from "./prompt";
 import { logger } from "./logger";
+import { setDefaultQuotaProject } from "./apiv2";
+import { Constants } from "./emulator/constants";
 
 export interface CommandModule {
   load: () => void;
@@ -60,6 +62,7 @@ export class Command {
   private helpText = "";
   private isDeprecated = false;
   private deprecationMessage = "";
+  private deprecationCondition?: (options: Record<string, unknown>) => boolean;
   private positionalArgs: { name: string; required: boolean }[] = [];
 
   /**
@@ -84,14 +87,16 @@ export class Command {
    *
    * When set, `(deprecated)` is prepended to the command description and a
    * warning stating that the command will be removed in a future major version
-   * is printed before the command runs (silenced when `--json` is set).
+   * is printed after the command runs (silenced when `--json` is set).
    *
    * @param message additional context or migration instructions to display.
+   * @param condition optional predicate; when provided, the warning is only printed if it returns true.
    * @return the command, for chaining.
    */
-  deprecated(message = ""): Command {
+  deprecated(message = "", condition?: (options: Record<string, unknown>) => boolean): Command {
     this.isDeprecated = true;
     this.deprecationMessage = message;
+    this.deprecationCondition = condition;
     return this;
   }
 
@@ -403,6 +408,11 @@ export class Command {
     if (options.project) {
       await this.resolveProjectIdentifiers(options); // Sets options.projectId.
       validateProjectId(options.projectId!);
+      setDefaultQuotaProject(
+        Constants.isDemoProject(options.projectId) ? "" : options.projectId || "",
+      );
+    } else {
+      setDefaultQuotaProject("");
     }
   }
 
@@ -503,18 +513,7 @@ export class Command {
       const options = last(args);
       await this.prepare(options);
 
-      if (this.name === "ext:dev:register") {
-        await showDeprecationWarningBefore(this.name, options, args);
-      }
-
-      if (this.isDeprecated && !options.json && !getInheritedOption(options, "json")) {
-        const baseMessage = `The ${clc.bold(this.name)} command is deprecated and will be removed in a future major version.`;
-        logWarning(
-          this.deprecationMessage ? `${baseMessage} ${this.deprecationMessage}` : baseMessage,
-        );
-      }
-
-      if (this.name.startsWith("ext:") && this.name !== "ext:dev:register") {
+      if (this.name.startsWith("ext:")) {
         await showDeprecationWarningBefore(this.name, options, args);
       }
 
@@ -522,6 +521,18 @@ export class Command {
         await before.fn(options, ...before.args);
       }
       const result = await this.actionFn(...args);
+
+      if (
+        this.isDeprecated &&
+        !options.json &&
+        !getInheritedOption(options, "json") &&
+        (!this.deprecationCondition || this.deprecationCondition(options))
+      ) {
+        const baseMessage = `The ${clc.bold(this.name)} command is deprecated and will be removed in a future major version.`;
+        logWarning(
+          this.deprecationMessage ? `${baseMessage} ${this.deprecationMessage}` : baseMessage,
+        );
+      }
 
       return result;
     };

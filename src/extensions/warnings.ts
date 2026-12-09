@@ -3,7 +3,6 @@ import * as clc from "colorette";
 import { isLocalPath, logPrefix } from "./extensionsHelper";
 import { humanReadable } from "../deploy/extensions/deploymentSummary";
 import { InstanceSpec, getExtensionVersion } from "../deploy/extensions/planner";
-import { FirebaseError } from "../error";
 import { logger } from "../logger";
 import { Options } from "../options";
 import * as utils from "../utils";
@@ -60,18 +59,18 @@ export function outOfBandChangesWarning(instanceIds: string[], isDynamic: boolea
   );
 }
 
-const FAQ_URL = "https://firebase.google.com/docs/extensions/faq-and-troubleshooting";
+export const EXT_FAQ_URL = "https://firebase.google.com/docs/extensions/faq-and-troubleshooting";
 
 /** Deprecation message shown on user-facing `ext` / `ext:*` commands. */
 export const EXT_DEPRECATION_MESSAGE =
   `Firebase Extensions will shut down on March 31, 2027. ` +
   `We recommend migrating active instances to function kits. ` +
-  `Learn more & view migration steps: ${FAQ_URL}`;
+  `Learn more & view migration steps: ${EXT_FAQ_URL}`;
 
 /** Deprecation message shown on publisher `ext:dev:*` commands. */
 export const EXT_PUBLISHER_DEPRECATION_MESSAGE =
   `Notice for Publishers: Firebase Extensions will shut down on March 31, 2027. ` +
-  `Learn more & view migration steps: ${FAQ_URL}`;
+  `Learn more & view migration steps: ${EXT_FAQ_URL}`;
 
 /** Commands that look up a specific replacement Function Kit before execution. */
 const REPLACEMENT_HINT_COMMANDS = new Set([
@@ -82,32 +81,13 @@ const REPLACEMENT_HINT_COMMANDS = new Set([
 ]);
 
 /**
- * Checks if supplemental interactive hints should be silenced (e.g. non-interactive, JSON, non-TTY, quiet mode, or CI).
+ * Checks if supplemental warnings should be silenced (only when `--json` is set,
+ * matching `Command.deprecated()` so warnings still appear in CI and non-interactive logs).
  * @param options Command execution options object.
  */
 export function isSilenced(options: Options | Record<string, unknown>): boolean {
   const opts = options as Record<string, unknown>;
-  if (
-    opts?.json ||
-    utils.getInheritedOption(options, "json") ||
-    opts?.nonInteractive ||
-    utils.getInheritedOption(options, "nonInteractive") ||
-    !process.stdout?.isTTY ||
-    opts?.quiet ||
-    utils.getInheritedOption(options, "quiet")
-  ) {
-    return true;
-  }
-  if (
-    utils.isRunningInGithubAction() ||
-    (!!process.env.CI && process.env.CI !== "false") ||
-    !!process.env.BUILD_ID ||
-    !!process.env.TF_BUILD ||
-    !!process.env.GITHUB_ACTIONS
-  ) {
-    return true;
-  }
-  return false;
+  return Boolean(opts?.json || utils.getInheritedOption(options, "json"));
 }
 
 /**
@@ -135,8 +115,7 @@ function resolveExtensionRef(
 }
 
 /**
- * Throws hard exit errors for disabled `ext:*` commands (e.g. `ext:dev:register`)
- * and logs a specific Function Kit replacement hint when available.
+ * Logs a specific Function Kit replacement hint before eligible `ext:*` commands execute.
  * Generic deprecation warnings are handled by `Command.deprecated(...)`.
  * @param commandName Name of the command being run (e.g. "ext:install").
  * @param options Command execution options object.
@@ -147,15 +126,6 @@ export async function showDeprecationWarningBefore(
   options: Options | Record<string, unknown>,
   args: readonly unknown[] = [],
 ): Promise<void> {
-  if (commandName === "ext:dev:register") {
-    throw new FirebaseError(
-      `ext:dev:register is disabled. Registering new publisher profile IDs is no longer supported.\n` +
-        `The Firebase Extensions service will shut down on March 31, 2027.\n` +
-        `Learn more: ${FAQ_URL}`,
-      { exit: 1 },
-    );
-  }
-
   if (isSilenced(options) || !REPLACEMENT_HINT_COMMANDS.has(commandName)) {
     return;
   }

@@ -34,7 +34,7 @@ import * as experiments from "../experiments";
 import { ensureInstanceUpToDate } from "../extensions/migrate";
 
 export const command = new Command("ext:export")
-  .deprecated(EXT_DEPRECATION_MESSAGE)
+  .deprecated(EXT_DEPRECATION_MESSAGE, (options) => options.mode !== "functions")
   .description("export Extension instances installed on a project to a local Firebase directory")
   .option(
     `--mode <target>`,

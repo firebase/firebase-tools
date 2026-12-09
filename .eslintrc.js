@@ -104,7 +104,7 @@ module.exports = {
       },
     },
     {
-      files: ["src/mcp/tools/**/*.ts", "src/mcp/prompts/**/*.ts", "src/mcp/resources/**/*.ts"],
+      files: ["src/mcp/tools/**/*.ts", "src/mcp/resources/**/*.ts"],
       rules: { camelcase: "off" },
     },
     {

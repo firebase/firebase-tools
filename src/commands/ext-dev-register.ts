@@ -2,7 +2,7 @@ import * as clc from "colorette";
 import { marked } from "marked";
 
 import { Command } from "../command";
-import { EXT_PUBLISHER_DEPRECATION_MESSAGE } from "../extensions/warnings";
+import { EXT_FAQ_URL, EXT_PUBLISHER_DEPRECATION_MESSAGE } from "../extensions/warnings";
 import { registerPublisherProfile } from "../extensions/publisherApi";
 import { needProjectId } from "../projectUtils";
 import {
@@ -23,6 +23,14 @@ import { input } from "../prompt";
 export const command = new Command("ext:dev:register")
   .deprecated(EXT_PUBLISHER_DEPRECATION_MESSAGE)
   .description("register a publisher ID; run this before publishing your first extension")
+  .before(() => {
+    throw new FirebaseError(
+      `ext:dev:register is disabled. Registering new publisher profile IDs is no longer supported.\n` +
+        `The Firebase Extensions service will shut down on March 31, 2027.\n` +
+        `Learn more: ${EXT_FAQ_URL}`,
+      { exit: 1 },
+    );
+  })
   // temporary until registry-specific permissions are available
   .before(requirePermissions, ["firebaseextensions.sources.create"])
   .before(ensureExtensionsPublisherApiEnabled)

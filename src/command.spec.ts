@@ -10,6 +10,7 @@ import { configstore } from "./configstore";
 import { Command, CLIClient, validateProjectId } from "./command";
 import { FirebaseError } from "./error";
 import * as extWarnings from "./extensions/warnings";
+import { getDefaultQuotaProject, setDefaultQuotaProject } from "./apiv2";
 
 describe("Command", () => {
   let command: Command;
@@ -293,7 +294,7 @@ describe("Command", () => {
       nock.cleanAll();
     });
 
-    it("should print deprecation warning with custom message before action runs", async () => {
+    it("should print deprecation warning with custom message after action runs", async () => {
       const order: string[] = [];
       logWarningStub.callsFake(() => order.push("warn"));
       const deprecatedCmd = new Command("old:cmd").deprecated("Use new:cmd instead.").action(() => {
@@ -303,12 +304,24 @@ describe("Command", () => {
 
       await deprecatedCmd.runner()({});
 
-      expect(order).to.deep.equal(["warn", "action"]);
+      expect(order).to.deep.equal(["action", "warn"]);
       expect(logWarningStub).to.have.been.calledOnce;
       const loggedMessage = logWarningStub.firstCall.args[0] as string;
       expect(loggedMessage).to.include("old:cmd");
       expect(loggedMessage).to.include("will be removed in a future major version");
       expect(loggedMessage).to.include("Use new:cmd instead.");
+    });
+
+    it("should skip deprecation warning when condition returns false", async () => {
+      const deprecatedCmd = new Command("old:cmd")
+        .deprecated("Migrate soon.", (opts) => opts.mode !== "functions")
+        .action(() => "ok");
+
+      await deprecatedCmd.runner()({ mode: "functions" });
+      expect(logWarningStub).to.not.have.been.called;
+
+      await deprecatedCmd.runner()({ mode: "extensions" });
+      expect(logWarningStub).to.have.been.calledOnce;
     });
 
     it("should print deprecation warning in non-interactive runs", async () => {
@@ -454,6 +467,50 @@ describe("Command", () => {
 
       expect(exitStub.calledOnce).to.be.true;
       expect(errorOutStub.called).to.be.false;
+    });
+  });
+
+  describe("default quota project", () => {
+    let rcStub: sinon.SinonStub;
+    let configstoreStub: sinon.SinonStub;
+
+    beforeEach(() => {
+      setDefaultQuotaProject("");
+      configstoreStub = sinon.stub(configstore, "get").returns({});
+      rcStub = sinon
+        .stub(rc, "loadRC")
+        .returns(new rc.RC(undefined, { projects: { default: "default-project" } }));
+    });
+
+    afterEach(() => {
+      setDefaultQuotaProject("");
+      rcStub.restore();
+      configstoreStub.restore();
+    });
+
+    it("should set default quota project to resolved projectId in prepare()", async () => {
+      await command.prepare({ project: "my-project" } as any);
+      expect(getDefaultQuotaProject()).to.equal("my-project");
+    });
+
+    it("should resolve default quota project from .firebaserc alias", async () => {
+      await command.prepare({} as any);
+      expect(getDefaultQuotaProject()).to.equal("default-project");
+    });
+
+    it("should clear default quota project when no project is active", async () => {
+      setDefaultQuotaProject("stale-project");
+      rcStub.returns(new rc.RC(undefined, {}));
+
+      await command.prepare({} as any);
+      expect(getDefaultQuotaProject()).to.equal("");
+    });
+
+    it("should clear default quota project for demo- projects", async () => {
+      setDefaultQuotaProject("stale-project");
+
+      await command.prepare({ project: "demo-local-app" } as any);
+      expect(getDefaultQuotaProject()).to.equal("");
     });
   });
 });

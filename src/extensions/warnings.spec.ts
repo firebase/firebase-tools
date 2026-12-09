@@ -12,7 +12,6 @@ import {
 import { DeploymentInstanceSpec } from "../deploy/extensions/planner";
 import * as utils from "../utils";
 import { logger } from "../logger";
-import { FirebaseError } from "../error";
 import { Config } from "../config";
 import * as replacementRegistry from "./replacementRegistry";
 import * as manifest from "./manifest";
@@ -157,13 +156,6 @@ describe("showDeprecationWarningBefore", () => {
     }
   });
 
-  it("should hard-error and exit 1 on ext:dev:register", async () => {
-    await expect(warnings.showDeprecationWarningBefore("ext:dev:register", {})).to.be.rejectedWith(
-      FirebaseError,
-      /ext:dev:register is disabled/,
-    );
-  });
-
   it("should not log a supplemental hint for ext:install without ref", async () => {
     await warnings.showDeprecationWarningBefore("ext:install", {}, []);
     expect(warnStub).to.not.have.been.called;
@@ -209,44 +201,25 @@ describe("showDeprecationWarningBefore", () => {
     expect(warnStub).to.not.have.been.called;
   });
 
-  it("should silence replacement hints when isSilenced returns true", async () => {
+  it("should silence replacement hints only when --json is set", async () => {
     await warnings.showDeprecationWarningBefore("ext:install", { json: true }, [
       "firebase/firestore-bigquery-export",
     ]);
+    expect(warnStub).to.not.have.been.called;
+
     await warnings.showDeprecationWarningBefore("ext:install", { nonInteractive: true }, [
       "firebase/firestore-bigquery-export",
     ]);
-    await warnings.showDeprecationWarningBefore("ext:install", { quiet: true }, [
-      "firebase/firestore-bigquery-export",
-    ]);
-    expect(warnStub).to.not.have.been.called;
+    expect(warnStub).to.have.been.calledOnce;
   });
 
-  it("should hard-error on ext:dev:register even if json flag is true", async () => {
-    await expect(
-      warnings.showDeprecationWarningBefore("ext:dev:register", { json: true }),
-    ).to.be.rejectedWith(FirebaseError, /ext:dev:register is disabled/);
-  });
-
-  it("should silence hints when CI or GITHUB_ACTIONS environment variables are set", () => {
+  it("should not silence hints when CI or non-TTY is set", () => {
     const origCI = process.env.CI;
     process.env.CI = "true";
-    try {
-      expect(warnings.isSilenced({})).to.be.true;
-    } finally {
-      if (origCI !== undefined) {
-        process.env.CI = origCI;
-      } else {
-        delete process.env.CI;
-      }
-    }
-  });
-
-  it("should not silence hints when CI is explicitly set to false", () => {
-    const origCI = process.env.CI;
-    process.env.CI = "false";
+    Object.defineProperty(process.stdout, "isTTY", { value: false, configurable: true });
     try {
       expect(warnings.isSilenced({})).to.be.false;
+      expect(warnings.isSilenced({ json: true })).to.be.true;
     } finally {
       if (origCI !== undefined) {
         process.env.CI = origCI;
