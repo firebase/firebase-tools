@@ -16,3 +16,4 @@
 - Added `--location` option to `crashlytics:setup` and `crashlytics:sourcemap:upload` to specify the region for interactions with Crashlytics.
 - Added `crashlytics:issues:get`, `crashlytics:events:list`, `crashlytics:events:get`, `crashlytics:reports:list`, and `crashlytics:reports:get` commands for viewing Crashlytics issues, events, and reports from the CLI.
 - Updated the Firebase SQL Connect local toolkit to v3.4.30.
+- Fixed declarative security deciding which codebase owns a managed service account from the account's description, so a codebase no longer changes or deletes another codebase's account, and opting out cleans up the account even when the etag label is missing. (#11552, #11553)
