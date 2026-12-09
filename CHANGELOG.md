@@ -14,4 +14,5 @@
 - Fixed the `validate_security_rules` MCP tool for Realtime Database, which failed with `Invalid URL` and ignored `source_file`. (#11674)
 - Fixed Crashlytics MCP tools failing with "requires a quota project" when signed in with user credentials, by sending the app's project as `x-goog-user-project`. (#11545)
 - Added `--location` option to `crashlytics:setup` and `crashlytics:sourcemap:upload` to specify the region for interactions with Crashlytics.
+- Added `crashlytics:issues:get`, `crashlytics:events:list`, `crashlytics:events:get`, `crashlytics:reports:list`, and `crashlytics:reports:get` commands for viewing Crashlytics issues, events, and reports from the CLI.
 - Updated the Firebase SQL Connect local toolkit to v3.4.30.
