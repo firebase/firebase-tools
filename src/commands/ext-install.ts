@@ -5,6 +5,7 @@ import { displayExtensionVersionInfo } from "../extensions/displayExtensionInfo"
 import * as askUserForEventsConfig from "../extensions/askUserForEventsConfig";
 import { checkMinRequiredVersion } from "../checkMinRequiredVersion";
 import { Command } from "../command";
+import { EXT_DEPRECATION_MESSAGE } from "../extensions/warnings";
 import { FirebaseError, getErrMsg, getError } from "../error";
 import { logger } from "../logger";
 import { getProjectId, needProjectId } from "../projectUtils";
@@ -35,6 +36,7 @@ import { displayDeveloperTOSWarning } from "../extensions/tos";
  * Command for installing an extension
  */
 export const command = new Command("ext:install [extensionRefOrLocalPath]")
+  .deprecated(EXT_DEPRECATION_MESSAGE)
   .description("add an extension to firebase.json")
   .option("--local", "deprecated")
   .withForce()

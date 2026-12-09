@@ -242,11 +242,6 @@ export const ALL_EXPERIMENTS = experiments({
     default: true,
     public: true,
   },
-  extdeprecationwarnings: {
-    shortDescription: "Show deprecation warnings for Firebase Extensions CLI commands.",
-    default: true,
-    public: true,
-  },
   extMigrationFeatures: {
     shortDescription:
       "Enable features intended to assist with the migration of Extension instances to Kits.",

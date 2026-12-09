@@ -7,3 +7,4 @@
 - Dropped support for Node.js 20 and upgraded Google Cloud dependencies (`@google-cloud/pubsub` to v6, `@google-cloud/cloud-sql-connector` to `^1.13.1`, `google-auth-library` to v11, and `gaxios` to v8) to eliminate deprecated `uuid@9` and `rimraf@5` / `glob@10` transitive dependencies (#11570).
 - Updated API requests to default to setting the `x-goog-user-project` quota header to the active Firebase project.
 - [BREAKING] Removed the Extensions option from `firebase init`.
+- Deprecated Firebase Extensions (`ext` and `ext:*`) CLI commands and graduated extension deprecation warnings out of experiments.
