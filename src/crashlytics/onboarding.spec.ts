@@ -381,4 +381,18 @@ describe("onboarding", () => {
 
     expect(enableBillingStub).to.have.been.calledOnceWith("test-project", "Crashlytics");
   });
+
+  it("should forward options.location to createOrUpdateTelemetryConfig", async () => {
+    await onboarding.setupCrashlyticsWeb("test-project", "1:123:web:456", {
+      location: "us-central1",
+      nonInteractive: true,
+    });
+
+    expect(configStub).to.have.been.calledOnceWith(
+      "test-project",
+      "1:123:web:456",
+      1,
+      "us-central1",
+    );
+  });
 });
