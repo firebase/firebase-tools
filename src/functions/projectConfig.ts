@@ -75,20 +75,17 @@ export function validateKit(kit: string): void {
   }
 }
 
+// TODO: Remove these explicit checks in a future major version once users have migrated off
+// these previously unannounced firebase.json fields.
+const DISALLOWED_FUNCTION_CONFIG_KEYS = ["remoteSource", "configDir", "prefix"] as const;
+
 function validateSingle(config: FunctionConfig): ValidatedSingle {
-  const raw = config as Record<string, unknown>;
-  if (raw.remoteSource !== undefined) {
-    throw new FirebaseError(
-      "'remoteSource' is not supported in firebase.json functions configuration.",
-    );
-  }
-  if (raw.configDir !== undefined) {
-    throw new FirebaseError(
-      "'configDir' is not supported in firebase.json functions configuration.",
-    );
-  }
-  if (raw.prefix !== undefined) {
-    throw new FirebaseError("'prefix' is not supported in firebase.json functions configuration.");
+  for (const key of DISALLOWED_FUNCTION_CONFIG_KEYS) {
+    if (Object.getOwnPropertyDescriptor(config, key)?.value !== undefined) {
+      throw new FirebaseError(
+        `'${key}' is not supported in firebase.json functions configuration.`,
+      );
+    }
   }
 
   if ("kit" in config) {

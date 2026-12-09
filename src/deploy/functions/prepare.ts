@@ -52,8 +52,7 @@ import {
   isKitConfig,
   addKitPrefix,
   resolveConfigDir,
-  ValidatedLocalSingle,
-  ValidatedKitSingle,
+  ValidatedSingle,
 } from "../../functions/projectConfig";
 import { AUTH_BLOCKING_EVENTS } from "../../functions/events/v1";
 import { generateServiceIdentity } from "../../gcp/serviceusage";
@@ -1181,10 +1180,7 @@ export function partitionUserEnvs(allEnvs: Record<string, string>): {
  * Validates that a function kit codebase does not contain any gen1 functions.
  * Throws a FirebaseError if a gen1 function is found.
  */
-export function checkKitForGen1(
-  localCfg: ValidatedLocalSingle | ValidatedKitSingle,
-  wantBuild: build.Build,
-): void {
+export function checkKitForGen1(localCfg: ValidatedSingle, wantBuild: build.Build): void {
   if (
     isKitConfig(localCfg) &&
     Object.values(wantBuild.endpoints).some((e) => e.platform === "gcfv1")
