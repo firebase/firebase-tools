@@ -635,3 +635,111 @@ describe("promptForSecurityChanges", () => {
     );
   });
 });
+
+describe("promptForCodebaseChange", () => {
+  let confirmStub: sinon.SinonStub;
+  let logWarningSpy: sinon.SinonSpy;
+
+  const existing: backend.Endpoint = { ...SAMPLE_ENDPOINT, codebase: "app" };
+  const wantInHost: backend.Endpoint = { ...SAMPLE_ENDPOINT, codebase: "host" };
+
+  beforeEach(() => {
+    confirmStub = sinon.stub(prompt, "confirm");
+    logWarningSpy = sinon.spy(utils, "logLabeledWarning");
+  });
+
+  afterEach(() => {
+    sinon.restore();
+  });
+
+  it("does not prompt when the existing function belongs to the deploying codebase", async () => {
+    await functionPrompts.promptForCodebaseChange(
+      { ...SAMPLE_OPTIONS, nonInteractive: true },
+      backend.of({ ...SAMPLE_ENDPOINT, codebase: "app" }),
+      backend.of(existing),
+    );
+    expect(confirmStub).not.to.have.been.called;
+    expect(logWarningSpy).not.to.have.been.called;
+  });
+
+  it("does not prompt for a new function", async () => {
+    await functionPrompts.promptForCodebaseChange(
+      { ...SAMPLE_OPTIONS, nonInteractive: true },
+      backend.of(wantInHost),
+      backend.empty(),
+    );
+    expect(confirmStub).not.to.have.been.called;
+  });
+
+  it("does not prompt for a same-named function in another region", async () => {
+    await functionPrompts.promptForCodebaseChange(
+      { ...SAMPLE_OPTIONS, nonInteractive: true },
+      backend.of({ ...wantInHost, region: "europe-west2" }),
+      backend.of(existing),
+    );
+    expect(confirmStub).not.to.have.been.called;
+  });
+
+  it("treats a missing codebase as the default codebase", async () => {
+    await functionPrompts.promptForCodebaseChange(
+      { ...SAMPLE_OPTIONS, nonInteractive: true },
+      backend.of({ ...SAMPLE_ENDPOINT, codebase: "default" }),
+      backend.of({ ...SAMPLE_ENDPOINT, codebase: undefined }),
+    );
+    expect(confirmStub).not.to.have.been.called;
+  });
+
+  it("throws in non-interactive mode when a function would move to another codebase", async () => {
+    await expect(
+      functionPrompts.promptForCodebaseChange(
+        { ...SAMPLE_OPTIONS, nonInteractive: true },
+        backend.of(wantInHost),
+        backend.of(existing),
+      ),
+    ).to.be.rejectedWith(FirebaseError, /--force/);
+    expect(confirmStub).not.to.have.been.called;
+    expect(logWarningSpy.firstCall.args[1]).to.include("from codebase app to host");
+  });
+
+  it("flags moving a default-codebase function into a named codebase", async () => {
+    await expect(
+      functionPrompts.promptForCodebaseChange(
+        { ...SAMPLE_OPTIONS, nonInteractive: true },
+        backend.of(wantInHost),
+        backend.of({ ...SAMPLE_ENDPOINT, codebase: undefined }),
+      ),
+    ).to.be.rejectedWith(FirebaseError, /--force/);
+  });
+
+  it("proceeds without prompting when --force is passed", async () => {
+    await functionPrompts.promptForCodebaseChange(
+      { ...SAMPLE_OPTIONS, nonInteractive: true, force: true },
+      backend.of(wantInHost),
+      backend.of(existing),
+    );
+    expect(confirmStub).not.to.have.been.called;
+    expect(logWarningSpy).to.have.been.calledOnce;
+  });
+
+  it("proceeds when the user confirms", async () => {
+    confirmStub.resolves(true);
+    await functionPrompts.promptForCodebaseChange(
+      SAMPLE_OPTIONS,
+      backend.of(wantInHost),
+      backend.of(existing),
+    );
+    expect(confirmStub).to.have.been.calledOnce;
+    expect(confirmStub.firstCall.args[0]).to.include({ default: false });
+  });
+
+  it("cancels the deployment when the user declines", async () => {
+    confirmStub.resolves(false);
+    await expect(
+      functionPrompts.promptForCodebaseChange(
+        SAMPLE_OPTIONS,
+        backend.of(wantInHost),
+        backend.of(existing),
+      ),
+    ).to.be.rejectedWith(FirebaseError, /canceled/);
+  });
+});
