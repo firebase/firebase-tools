@@ -9,8 +9,13 @@ import { logger } from "../logger";
 import { promiseWithSpinner } from "../utils";
 import { AppPlatform, listFirebaseApps } from "../management/apps";
 import { batchGetProviderConfigs } from "../appcheck/api";
-import { ProviderType } from "../appcheck/types";
-import { ATTESTATION_PROVIDERS, isConfigured, providersForPlatform } from "../appcheck/providers";
+import { ProviderConfig, ProviderType } from "../appcheck/types";
+import {
+  ATTESTATION_PROVIDERS,
+  PROVIDER_META,
+  isConfigured,
+  providersForPlatform,
+} from "../appcheck/providers";
 import { Options } from "../options";
 
 interface AppRow {
@@ -32,7 +37,7 @@ export const command = new Command("appcheck:apps:list")
 
 Use this to see which apps are ready before turning enforcement on with \`appcheck:services:set\`.
 
-App Attest and Play Integrity are left out of the Providers column: they have no key or secret to register, so the API cannot say whether an app really uses them. Use \`appcheck:providers:list --app <appId>\` to see their settings.`,
+The Providers column only lists providers that can be confirmed from the App Check config API alone. App Attest and Play Integrity are left out of this column because confirming whether they are configured also requires Firebase app metadata from Firedata (appleTeamId for iOS; Android SHA-256 certificate fingerprints and Play Integrity enablement). Use \`appcheck:providers:list --app <appId>\` to see their settings.`,
   )
   .before(requireAuth)
   .before(requirePermissions, [
@@ -42,19 +47,29 @@ App Attest and Play Integrity are left out of the Providers column: they have no
     "firebaseappcheck.deviceCheckConfig.get",
     "firebaseappcheck.playIntegrityConfig.get",
     "firebaseappcheck.recaptchaEnterpriseConfig.get",
-    "firebaseappcheck.recaptchaV3Config.get",
   ])
   .action(async (options: Options): Promise<AppRow[]> => {
     const projectId = needProjectId(options);
     const projectNumber = await needProjectNumber(options);
 
     const { apps, configsByProvider } = await promiseWithSpinner(async () => {
-      // One batchGet per provider covers every app, so a project with ten
-      // apps costs five calls instead of fifty.
-      const [appList, ...configLists] = await Promise.all([
-        listFirebaseApps(projectId, AppPlatform.ANY),
-        ...ATTESTATION_PROVIDERS.map((p) => batchGetProviderConfigs(projectNumber, p)),
-      ]);
+      const appList = await listFirebaseApps(projectId, AppPlatform.ANY);
+      if (appList.length === 0) {
+        return {
+          apps: appList,
+          configsByProvider: new Map<ProviderType, ProviderConfig[]>(),
+        };
+      }
+      // One batchGet per provider covers matching apps (chunked at 100 per call),
+      // so a project with ten apps costs up to four calls instead of forty.
+      const configLists = await Promise.all(
+        ATTESTATION_PROVIDERS.map((provider) => {
+          const matchingAppIds = appList
+            .filter((a) => PROVIDER_META[provider].platforms.some((p) => p === a.platform))
+            .map((a) => a.appId);
+          return batchGetProviderConfigs(projectNumber, provider, matchingAppIds);
+        }),
+      );
       return {
         apps: appList,
         configsByProvider: new Map(ATTESTATION_PROVIDERS.map((p, i) => [p, configLists[i]])),
@@ -66,8 +81,10 @@ App Attest and Play Integrity are left out of the Providers column: they have no
         const config = configsByProvider
           .get(provider)
           ?.find((c) => appIdFromConfigName(c.name) === app.appId);
-        // Only the providers we can confirm. isConfigured answers null for the
-        // ones with no secret to look at, and those do not belong in this list.
+        // Only the providers we can confirm from the App Check config API alone.
+        // isConfigured returns null for App Attest and Play Integrity because
+        // confirming them also requires Firedata app metadata (appleTeamId for
+        // iOS; Android SHA-256 fingerprints and Play Integrity enablement).
         return Boolean(config && isConfigured(provider, config));
       });
       return {

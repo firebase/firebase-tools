@@ -10,9 +10,7 @@ import { logWarning, promiseWithSpinner } from "../utils";
 import { listServices } from "../appcheck/api";
 import { Service } from "../appcheck/types";
 import {
-  AI_LOGIC_APP_CHECK_DOCS,
-  AI_LOGIC_ENFORCEMENT_DATE,
-  ServiceRow,
+  aiLogicNotEnforcedWarning,
   buildServiceRows,
   displayNameForServiceId,
   formatEnforcementMode,
@@ -38,7 +36,7 @@ Use \`appcheck:services:set <service> <mode>\` to change one.`,
   )
   .before(requireAuth)
   .before(requirePermissions, ["firebaseappcheck.services.get"])
-  .action(async (options: Options): Promise<ServiceRow[]> => {
+  .action(async (options: Options): Promise<Service[]> => {
     const projectNumber = await needProjectNumber(options);
 
     const services = await promiseWithSpinner<Service[]>(
@@ -62,14 +60,12 @@ Use \`appcheck:services:set <service> <mode>\` to change one.`,
     }
     logger.info(table.toString());
 
-    // AI Logic becomes mandatory on a known date, so an unenforced row there is
-    // a deadline, not just a setting.
+    // Firebase AI Logic becomes mandatory on known dates, so an unenforced row
+    // there is a deadline, not just a setting.
     const aiLogic = rows.find((row) => isMandatoryFrom(row.serviceId));
     if (aiLogic && aiLogic.enforcementMode !== "ENFORCED") {
-      logWarning(
-        `App Check is not enforced for ${aiLogic.alias}. Starting ${AI_LOGIC_ENFORCEMENT_DATE}, Firebase will automatically enforce App Check for all Gemini API requests via Firebase AI Logic. Requests without a valid App Check token will be rejected. Implement App Check before this date to avoid service interruptions: ${AI_LOGIC_APP_CHECK_DOCS}`,
-      );
+      logWarning(aiLogicNotEnforcedWarning());
     }
 
-    return rows;
+    return services;
   });

@@ -1,7 +1,14 @@
+import { URLSearchParams } from "url";
 import { expect } from "chai";
 import * as sinon from "sinon";
 
-import { createDebugToken, listDebugTokens, deleteDebugToken, client } from "./api";
+import {
+  batchGetProviderConfigs,
+  client,
+  createDebugToken,
+  deleteDebugToken,
+  listDebugTokens,
+} from "./api";
 import { DebugToken } from "./types";
 import { FirebaseError } from "../error";
 
@@ -96,6 +103,106 @@ describe("appcheck", () => {
       await expect(deleteDebugToken(debugTokenName)).to.be.eventually.fulfilled;
       expect(deleteStub.calledOnce).to.be.true;
       expect(deleteStub.firstCall.args[0]).to.match(/.*debugTokens.*/);
+    });
+  });
+
+  describe("batchGetProviderConfigs", () => {
+    it("should return an empty array without calling the API when appIds is empty", async () => {
+      const getStub = sandbox.stub(client, "get");
+
+      const result = await batchGetProviderConfigs(projectNumber, "device-check", []);
+
+      expect(result).to.deep.equal([]);
+      expect(getStub.called).to.be.false;
+    });
+
+    it("should send repeated names query params for the requested app IDs", async () => {
+      const iosApp1 = `1:${projectNumber}:ios:aaa`;
+      const iosApp2 = `1:${projectNumber}:ios:bbb`;
+      const expectedConfigs = [
+        {
+          name: `projects/${projectNumber}/apps/${iosApp1}/deviceCheckConfig`,
+          keyId: "ABC1234567",
+          privateKeySet: true,
+        },
+        {
+          name: `projects/${projectNumber}/apps/${iosApp2}/deviceCheckConfig`,
+          privateKeySet: false,
+        },
+      ];
+      const getStub = sandbox.stub(client, "get").resolves({
+        body: { configs: expectedConfigs },
+      } as any);
+
+      const result = await batchGetProviderConfigs(projectNumber, "device-check", [
+        iosApp1,
+        iosApp2,
+      ]);
+
+      expect(result).to.deep.equal(expectedConfigs);
+      expect(getStub.calledOnce).to.be.true;
+      expect(getStub.firstCall.args[0]).to.equal(
+        `projects/${projectNumber}/apps/-/deviceCheckConfig:batchGet`,
+      );
+      const queryParams = getStub.firstCall.args[1]?.queryParams as URLSearchParams;
+      expect(queryParams).to.be.instanceOf(URLSearchParams);
+      expect(queryParams.getAll("names")).to.deep.equal([
+        `projects/${projectNumber}/apps/${iosApp1}/deviceCheckConfig`,
+        `projects/${projectNumber}/apps/${iosApp2}/deviceCheckConfig`,
+      ]);
+    });
+
+    it("should chunk requests in batches of 100 when given more than 100 app IDs", async () => {
+      const appIds = Array.from({ length: 205 }, (_, i) => `1:${projectNumber}:web:app${i}`);
+      const getStub = sandbox.stub(client, "get");
+      getStub.onCall(0).resolves({
+        body: {
+          configs: [
+            {
+              name: `projects/${projectNumber}/apps/${appIds[0]}/recaptchaEnterpriseConfig`,
+              siteKey: "key-0",
+            },
+          ],
+        },
+      } as any);
+      getStub.onCall(1).resolves({ body: {} } as any);
+      getStub.onCall(2).resolves({
+        body: {
+          configs: [
+            {
+              name: `projects/${projectNumber}/apps/${appIds[204]}/recaptchaEnterpriseConfig`,
+              siteKey: "key-204",
+            },
+          ],
+        },
+      } as any);
+
+      const result = await batchGetProviderConfigs(projectNumber, "recaptcha-enterprise", appIds);
+
+      expect(getStub.callCount).to.equal(3);
+      expect(
+        (getStub.getCall(0).args[1]?.queryParams as URLSearchParams).getAll("names"),
+      ).to.have.lengthOf(100);
+      expect(
+        (getStub.getCall(1).args[1]?.queryParams as URLSearchParams).getAll("names"),
+      ).to.have.lengthOf(100);
+      expect(
+        (getStub.getCall(2).args[1]?.queryParams as URLSearchParams).getAll("names"),
+      ).to.deep.equal(
+        appIds
+          .slice(200)
+          .map((id) => `projects/${projectNumber}/apps/${id}/recaptchaEnterpriseConfig`),
+      );
+      expect(result).to.deep.equal([
+        {
+          name: `projects/${projectNumber}/apps/${appIds[0]}/recaptchaEnterpriseConfig`,
+          siteKey: "key-0",
+        },
+        {
+          name: `projects/${projectNumber}/apps/${appIds[204]}/recaptchaEnterpriseConfig`,
+          siteKey: "key-204",
+        },
+      ]);
     });
   });
 });

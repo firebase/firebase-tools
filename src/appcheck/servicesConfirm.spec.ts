@@ -1,6 +1,11 @@
 import { expect } from "chai";
 
-import { AI_LOGIC_ENFORCEMENT_DATE, confirmationForModeChange, isMandatoryFrom } from "./services";
+import {
+  AI_LOGIC_ENFORCEMENT_DATE,
+  AI_LOGIC_MANDATORY_DATE,
+  confirmationForModeChange,
+  isMandatoryFrom,
+} from "./services";
 
 describe("appcheck services confirmation", () => {
   describe("confirmationForModeChange", () => {
@@ -11,6 +16,7 @@ describe("appcheck services confirmation", () => {
         "UNENFORCED",
         "ENFORCED",
       );
+      expect(q).to.match(/Cloud Firestore/);
       expect(q).to.match(/will reject requests/);
     });
 
@@ -34,7 +40,10 @@ describe("appcheck services confirmation", () => {
         "ENFORCED",
         "UNENFORCED",
       );
+      expect(q).to.match(/Firebase AI Logic is enforced by default/);
+      expect(q).to.match(/Setting baseline protection to unenforced/);
       expect(q).to.match(/mitigate Gemini API abuse/);
+      expect(q).to.not.include("ailogic");
     });
 
     it("does not ask when enforcing AI Logic", () => {
@@ -49,9 +58,9 @@ describe("appcheck services confirmation", () => {
       ).to.be.null;
     });
 
-    it("warns that AI Logic enforcement becomes mandatory, with the date", () => {
-      // Firebase enforces App Check for AI Logic from this date and the setting
-      // can no longer be turned off, so relaxing it now only works until then.
+    it("warns that AI Logic enforcement becomes mandatory, with both official dates", () => {
+      // Firebase auto-enforces App Check for Firebase AI Logic from November 2, 2026
+      // and it can no longer be unenforced starting January 21, 2027.
       for (const mode of ["OFF", "UNENFORCED"] as const) {
         const q = confirmationForModeChange(
           "firebaseml.googleapis.com",
@@ -59,8 +68,12 @@ describe("appcheck services confirmation", () => {
           "ENFORCED",
           mode,
         );
-        expect(q).to.include(AI_LOGIC_ENFORCEMENT_DATE);
-        expect(q).to.match(/cannot be un-enforced for AI Logic/);
+        expect(q).to.include(
+          `Starting ${AI_LOGIC_ENFORCEMENT_DATE}, Firebase will automatically enforce App Check for ` +
+            `all Gemini API requests via Firebase AI Logic, and starting ${AI_LOGIC_MANDATORY_DATE}, ` +
+            `App Check cannot be unenforced for Firebase AI Logic.`,
+        );
+        expect(q).to.not.match(/un-enforced/);
       }
     });
 
@@ -72,6 +85,7 @@ describe("appcheck services confirmation", () => {
         "ENFORCED",
       );
       expect(q).to.not.include(AI_LOGIC_ENFORCEMENT_DATE);
+      expect(q).to.not.include(AI_LOGIC_MANDATORY_DATE);
     });
   });
 

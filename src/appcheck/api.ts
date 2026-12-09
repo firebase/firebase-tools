@@ -1,3 +1,5 @@
+import { URLSearchParams } from "url";
+
 import { appCheckOrigin } from "../api";
 import { Client } from "../apiv2";
 import {
@@ -30,6 +32,7 @@ interface BatchGetConfigsResponse {
 }
 
 const API_VERSION = "v1";
+const BATCH_GET_MAX_NAMES = 100;
 
 export const client = new Client({
   urlPrefix: appCheckOrigin(),
@@ -184,20 +187,36 @@ export async function updateProviderConfig(
 }
 
 /**
- * Gets one provider config for every app in the project, in one call.
+ * Gets one provider config for the given apps, chunked in batches of up to 100
+ * (the App Check API limit per batchGet request).
  *
- * Used by apps:list so a project with ten apps costs five calls instead of
- * fifty. The response is empty when no app has that provider configured.
+ * Used by apps:list so a project with ten apps costs up to four calls instead
+ * of forty. Returns an empty array without calling the API when `appIds` is empty.
  */
 export async function batchGetProviderConfigs(
   projectNumber: string,
   provider: ProviderType,
+  appIds: string[],
 ): Promise<ProviderConfig[]> {
+  if (appIds.length === 0) {
+    return [];
+  }
   const { configResource } = PROVIDER_META[provider];
-  const res = await client.get<BatchGetConfigsResponse>(
-    `projects/${projectNumber}/apps/-/${configResource}:batchGet`,
-  );
-  // Every batchGet response uses the same `configs` key, and the body is empty
-  // when no app in the project has that provider configured.
-  return res.body?.configs ?? [];
+  const configs: ProviderConfig[] = [];
+  for (let i = 0; i < appIds.length; i += BATCH_GET_MAX_NAMES) {
+    const queryParams = new URLSearchParams();
+    for (const appId of appIds.slice(i, i + BATCH_GET_MAX_NAMES)) {
+      queryParams.append("names", `projects/${projectNumber}/apps/${appId}/${configResource}`);
+    }
+    const res = await client.get<BatchGetConfigsResponse>(
+      `projects/${projectNumber}/apps/-/${configResource}:batchGet`,
+      { queryParams },
+    );
+    // Every batchGet response uses the same `configs` key, and the body is empty
+    // when no app in the chunk has that provider configured.
+    if (res.body?.configs) {
+      configs.push(...res.body.configs);
+    }
+  }
+  return configs;
 }
