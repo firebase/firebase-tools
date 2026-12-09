@@ -35,18 +35,21 @@ describe("experiments", () => {
       setEnabled("experiments", false);
     });
 
-    it("should silently ignore removed experiments like appcheckadmin", () => {
+    it("should silently ignore removed experiments like ailogic and appcheckadmin", () => {
+      expect(isValidExperiment("ailogic")).to.be.false;
       expect(isValidExperiment("appcheckadmin")).to.be.false;
-      process.env.FIREBASE_CLI_EXPERIMENTS = "appcheckadmin";
+      process.env.FIREBASE_CLI_EXPERIMENTS = "ailogic,appcheckadmin";
 
       expect(() => enableExperimentsFromCliEnvVariable()).to.not.throw();
     });
   });
 
   describe("legacy configstore previews", () => {
-    it("should ignore and prune removed experiment keys like appcheckadmin without crashing", () => {
+    it("should ignore and prune removed experiment keys like ailogic and appcheckadmin without crashing", () => {
       const getStub = sinon.stub(configstore, "get");
-      getStub.withArgs("previews").returns({ appcheckadmin: true, experiments: true });
+      getStub
+        .withArgs("previews")
+        .returns({ ailogic: true, appcheckadmin: true, experiments: true });
       const setStub = sinon.stub(configstore, "set");
 
       const resolvedPath = require.resolve("./experiments");
