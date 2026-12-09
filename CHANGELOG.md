@@ -1,4 +1,5 @@
 - Fixed the Cloud Tasks emulator making one more attempt than `retryConfig.maxAttempts`, and treating `maxAttempts: -1` as a single attempt instead of unlimited.
+- Made `firebase ailogic:*` CLI commands (`providers`, `config`, `templates`) and the `ailogic` deploy target (`firebase deploy --only ailogic`) publicly available by default.
 - Fixed `functions.ignore` patterns containing a `/`, such as `deployment/*`, so they match paths relative to the functions source directory, in both deploys and the Functions emulator. The emulator no longer matches patterns containing a `/` at any depth. (#8131)
 - Added `developerknowledge:documents:search`, `developerknowledge:documents:get`, and `developerknowledge:answer` commands for searching, retrieving, and querying Firebase and Google developer documentation via the Developer Knowledge API.
 - Fixed `firebase_init` MCP tool overwriting existing security rules files when rules content is not explicitly specified.
@@ -15,4 +16,5 @@
 - Fixed the `validate_security_rules` MCP tool for Realtime Database, which failed with `Invalid URL` and ignored `source_file`. (#11674)
 - Fixed Crashlytics MCP tools failing with "requires a quota project" when signed in with user credentials, by sending the app's project as `x-goog-user-project`. (#11545)
 - Added `--location` option to `crashlytics:setup` and `crashlytics:sourcemap:upload` to specify the region for interactions with Crashlytics.
+- Added `crashlytics:issues:get`, `crashlytics:events:list`, `crashlytics:events:get`, `crashlytics:reports:list`, and `crashlytics:reports:get` commands for viewing Crashlytics issues, events, and reports from the CLI.
 - Updated the Firebase SQL Connect local toolkit to v3.4.30.
