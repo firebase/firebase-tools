@@ -136,16 +136,19 @@ export class RuntimeWorker {
         this.runtime.events.removeListener("log", onLog);
         this.runtime.process.removeListener("exit", onExit);
       };
-      this.runtime.process.send(JSON.stringify(debug), (err) => {
-        if (err) {
-          stopListening();
-          reject(err);
-        }
-      });
-      // Listen only after send() returns, so that if it throws, no listeners are left behind.
-      // The runtime's reply comes in a later "message" event, so it can't be missed.
       this.runtime.events.on("log", onLog);
       this.runtime.process.once("exit", onExit);
+      try {
+        this.runtime.process.send(JSON.stringify(debug), (err) => {
+          if (err) {
+            stopListening();
+            reject(err);
+          }
+        });
+      } catch (err) {
+        stopListening();
+        reject(err);
+      }
     });
   }
 

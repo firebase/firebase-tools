@@ -184,13 +184,23 @@ async function sendDebugBundle(runtime: Runtime, debug: FunctionsRuntimeBundle["
   return new Promise<void>((resolve, reject) => {
     const onMessage = (message: unknown): void => {
       if (EmulatorLog.fromJSON(String(message)).type === "debug-message-handled") {
-        runtime.proc.off("message", onMessage);
+        stopListening();
         resolve();
       }
     };
+    const onExit = (): void => {
+      stopListening();
+      reject(new Error("Runtime exited before handling the debug bundle."));
+    };
+    const stopListening = (): void => {
+      runtime.proc.off("message", onMessage);
+      runtime.proc.off("exit", onExit);
+    };
     runtime.proc.on("message", onMessage);
+    runtime.proc.once("exit", onExit);
     runtime.proc.send(JSON.stringify(debug), (err) => {
       if (err) {
+        stopListening();
         reject(err);
       }
     });
