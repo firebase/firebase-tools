@@ -123,6 +123,7 @@ describe("crashlytics get_report MCP tool", () => {
       issueId: "issue-1",
       versionDisplayNames: ["1.0.0"],
     });
+    expect(parsed.filterExpression).to.equal(filterExpression);
     expect(parsed.usage).to.equal("Filtering by custom keys via filterExpression is supported.");
     expect(parsed.totalSize).to.equal(1);
     expect(parsed.groups).to.deep.equal([

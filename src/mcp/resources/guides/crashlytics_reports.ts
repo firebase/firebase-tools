@@ -40,7 +40,6 @@ Report responses are grouped by one of the following dimensions (or cover the en
   - operating system
   - mobile device type (mobile only)
   - browser (web only)
-  - error type (web only)
   - custom key (via \`topCustomKeys\`, web only)
 
 ### Time Granularity

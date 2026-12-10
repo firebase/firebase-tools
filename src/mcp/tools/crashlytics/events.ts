@@ -45,7 +45,7 @@ export const list_events = tool(
       result.isError = true;
       result.content.push({
         type: "text",
-        text: `Must specify 'filter.issueId' parameter.`,
+        text: `Must specify 'filter.issueId' parameter (required even when 'filter.issueVariantId' is set; look up the parent issue ID via 'crashlytics_get_report' with 'topIssues' or from the Firebase console URL).`,
       });
     } else {
       try {

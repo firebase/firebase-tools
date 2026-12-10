@@ -18,5 +18,6 @@ describe("crashlytics_reports guide", () => {
     expect(text).to.include('custom_keys.env = "prod"');
     expect(text).to.include("except `topIssues`");
     expect(text).to.not.include("filter_expression");
+    expect(text).to.not.include("error type (web only)");
   });
 });

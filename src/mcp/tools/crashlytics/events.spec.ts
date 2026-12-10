@@ -69,7 +69,7 @@ describe("crashlytics events MCP tools", () => {
       expect(result.content).to.deep.equal([
         {
           type: "text",
-          text: "Must specify 'filter.issueId' parameter.",
+          text: "Must specify 'filter.issueId' parameter (required even when 'filter.issueVariantId' is set; look up the parent issue ID via 'crashlytics_get_report' with 'topIssues' or from the Firebase console URL).",
         },
       ]);
       expect(listEventsStub.called).to.be.false;
@@ -89,7 +89,7 @@ describe("crashlytics events MCP tools", () => {
       expect(result.content).to.deep.equal([
         {
           type: "text",
-          text: "Must specify 'filter.issueId' parameter.",
+          text: "Must specify 'filter.issueId' parameter (required even when 'filter.issueVariantId' is set; look up the parent issue ID via 'crashlytics_get_report' with 'topIssues' or from the Firebase console URL).",
         },
       ]);
       expect(listEventsStub.called).to.be.false;

@@ -9,10 +9,18 @@ import { RESOURCE_CONTENT as forceAppIdGuide } from "../../resources/guides/app_
 
 const DUMP_OPTIONS: DumpOptions = { lineWidth: 200 };
 
-function toText(response: Report, filters: EventFilter): string {
+function toText(response: Report, filters: EventFilter, filterExpression?: string): string {
   const { name, ...rest } = response;
   // So name and filters are first in the output.
-  return dump({ name: name || "", filters, ...rest }, DUMP_OPTIONS);
+  return dump(
+    {
+      name: name || "",
+      filters,
+      ...(filterExpression ? { filterExpression } : {}),
+      ...rest,
+    },
+    DUMP_OPTIONS,
+  );
 }
 
 // Generates the tool call fn for requesting a Crashlytics report
@@ -68,7 +76,7 @@ export const get_report = tool(
         content: [
           {
             type: "text",
-            text: toText(reportResponse, filter),
+            text: toText(reportResponse, filter, filterExpression),
           },
         ],
       };
