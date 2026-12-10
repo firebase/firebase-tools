@@ -84,6 +84,9 @@ const extensionConfig = {
       // This is used for Github deploy to hosting - will need to restore
       // or find another solution if we add that feature.
       "libsodium-wrappers": path.resolve(__dirname, "src/stubs/empty-class.js"),
+      // Only pulled in transitively via emulator/controller -> hostingEmulator -> serve/hosting;
+      // superstatic v12 reads templates and uses createRequire at module load time.
+      superstatic: path.resolve(__dirname, "src/stubs/empty-class.js"),
     },
     fallback: {
       // Webpack 5 no longer polyfills Node.js core modules automatically.
@@ -147,29 +150,6 @@ const extensionConfig = {
               search: /[^\.]exports\.([a-zA-Z0-9]+)\(/g,
               /** @param match {any} */
               replace: (match) => match.replace("exports.", ""),
-            },
-          ],
-        },
-      },
-      {
-        test: /\.js$/,
-        loader: "string-replace-loader",
-        options: {
-          multiple: [
-            // firebase-tools/node_modules/superstatic/lib/utils/patterns.js
-            // Stub out the optional RE2 dependency
-            // TODO: copy the dependency into dist instead of removing them via search/replace.
-            {
-              search: 'RE2 = require("re2");',
-              replace: "RE2 = null;",
-            },
-            // firebase-tools/node_modules/superstatic/lib/middleware/index.js
-            // Stub out these runtime requirements
-            // TODO: copy the dependencies into dist instead of removing them via search/replace.
-            {
-              search:
-                'const mware = require("./" + _.kebabCase(name))(spec, config);',
-              replace: 'return "";',
             },
           ],
         },

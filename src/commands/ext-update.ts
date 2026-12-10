@@ -2,6 +2,7 @@ import * as clc from "colorette";
 
 import { checkMinRequiredVersion } from "../checkMinRequiredVersion";
 import { Command } from "../command";
+import { EXT_DEPRECATION_MESSAGE } from "../extensions/warnings";
 import { FirebaseError } from "../error";
 import * as extensionsApi from "../extensions/extensionsApi";
 import {
@@ -29,6 +30,7 @@ import { displayDeveloperTOSWarning } from "../extensions/tos";
  * Command for updating an existing extension instance
  */
 export const command = new Command("ext:update <extensionInstanceId> [updateSource]")
+  .deprecated(EXT_DEPRECATION_MESSAGE)
   .description(
     "update an existing extension instance to the latest version, or to a specific version if provided",
   )

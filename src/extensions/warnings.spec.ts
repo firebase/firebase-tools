@@ -12,7 +12,6 @@ import {
 import { DeploymentInstanceSpec } from "../deploy/extensions/planner";
 import * as utils from "../utils";
 import { logger } from "../logger";
-import { FirebaseError } from "../error";
 import { Config } from "../config";
 import * as replacementRegistry from "./replacementRegistry";
 import * as manifest from "./manifest";
@@ -107,7 +106,7 @@ describe("displayWarningsForDeploy", () => {
   });
 });
 
-describe("showDeprecationWarningBefore & showDeprecationWarningAfter", () => {
+describe("showDeprecationWarningBefore", () => {
   let warnStub: sinon.SinonStub;
   let registryStub: sinon.SinonStub;
   let originalIsTTY: boolean;
@@ -157,29 +156,19 @@ describe("showDeprecationWarningBefore & showDeprecationWarningAfter", () => {
     }
   });
 
-  it("should hard-error and exit 1 on ext:dev:register", async () => {
-    await expect(warnings.showDeprecationWarningBefore("ext:dev:register", {})).to.be.rejectedWith(
-      FirebaseError,
-      /ext:dev:register is disabled/,
-    );
-  });
-
-  it("should show prominent banner with fallback for ext:install without ref", async () => {
+  it("should not log a supplemental hint for ext:install without ref", async () => {
     await warnings.showDeprecationWarningBefore("ext:install", {}, []);
-    expect(warnStub).to.have.been.calledWithMatch(
-      /We recommend migrating active instances to function kits\./,
-    );
-    expect(warnStub).to.have.been.calledWithMatch(/Learn more & view migration steps:/);
+    expect(warnStub).to.not.have.been.called;
   });
 
-  it("should show prominent banner with replacement package for ext:install when kit is available", async () => {
+  it("should log replacement package hint for ext:install when kit is available", async () => {
     await warnings.showDeprecationWarningBefore("ext:install", {}, [
       "firebase/firestore-bigquery-export",
     ]);
-    expect(warnStub).to.have.been.calledWithMatch(
-      /Recommended replacement: @firebase-function-kits\/firestore-bigquery-export/,
+    expect(warnStub).to.have.been.calledOnce;
+    expect(warnStub.firstCall.args[1] as string).to.include(
+      "@firebase-function-kits/firestore-bigquery-export",
     );
-    expect(warnStub).to.have.been.calledWithMatch(/Learn more & view migration steps:/);
   });
 
   it("should resolve extension ref from manifest for ext:configure and ext:update", async () => {
@@ -191,105 +180,46 @@ describe("showDeprecationWarningBefore & showDeprecationWarningAfter", () => {
     });
 
     await warnings.showDeprecationWarningBefore("ext:configure", {}, ["my-instance"]);
-    expect(warnStub).to.have.been.calledWithMatch(
-      /Recommended replacement: @firebase-function-kits\/firestore-bigquery-export/,
+    expect(warnStub).to.have.been.calledOnce;
+    expect(warnStub.firstCall.args[1] as string).to.include(
+      "@firebase-function-kits/firestore-bigquery-export",
     );
   });
 
-  it("should show general fallback banner for extension without replacement or unmapped extension", async () => {
+  it("should not log replacement hint for extension without replacement or unmapped extension", async () => {
     await warnings.showDeprecationWarningBefore("ext:install", {}, ["moralis/moralis-streams"]);
-    expect(warnStub).to.have.been.calledWithMatch(
-      /We recommend migrating active instances to function kits\./,
-    );
-    expect(warnStub).to.have.been.calledWithMatch(/Learn more & view migration steps:/);
-
-    warnStub.resetHistory();
     await warnings.showDeprecationWarningBefore("ext:install", {}, [
       "firebase/firestore-bundle-builder",
     ]);
-    expect(warnStub).to.have.been.calledWithMatch(
-      /We recommend migrating active instances to function kits\./,
-    );
-
-    warnStub.resetHistory();
     await warnings.showDeprecationWarningBefore("ext:install", {}, ["custom/unmapped-extension"]);
-    expect(warnStub).to.have.been.calledWithMatch(
-      /We recommend migrating active instances to function kits\./,
-    );
+    expect(warnStub).to.not.have.been.called;
   });
 
-  it("should show general fallback banner for local extension paths without misleading replacement text", async () => {
+  it("should not log replacement hint for local extension paths", async () => {
     await warnings.showDeprecationWarningBefore("ext:install", {}, ["./my-local-extension"]);
-    expect(warnStub).to.have.been.calledWithMatch(
-      /We recommend migrating active instances to function kits\./,
-    );
-    expect(warnStub).to.not.have.been.calledWithMatch(/Recommended replacement:/);
-
-    warnStub.resetHistory();
     await warnings.showDeprecationWarningBefore("ext:install", {}, ["../relative/extension"]);
-    expect(warnStub).to.have.been.calledWithMatch(
-      /We recommend migrating active instances to function kits\./,
-    );
-    expect(warnStub).to.not.have.been.calledWithMatch(/Recommended replacement:/);
-  });
-
-  it("should show prominent banner for ext:dev:upload", async () => {
-    await warnings.showDeprecationWarningBefore("ext:dev:upload", {});
-    expect(warnStub).to.have.been.calledWithMatch(
-      /Notice for Publishers: Firebase Extensions will shut down/,
-    );
-    expect(warnStub).to.have.been.calledWithMatch(/Learn more & view migration steps:/);
-  });
-
-  it("should silence warnings when isSilenced returns true", async () => {
-    await warnings.showDeprecationWarningBefore("ext:install", { json: true });
-    expect(warnStub).to.not.have.been.called;
-
-    await warnings.showDeprecationWarningBefore("ext:install", { nonInteractive: true });
-    expect(warnStub).to.not.have.been.called;
-
-    warnings.showDeprecationWarningAfter("ext:list", { quiet: true });
     expect(warnStub).to.not.have.been.called;
   });
 
-  it("should show footer warning in showDeprecationWarningAfter for ext:list and ext:export", () => {
-    warnings.showDeprecationWarningAfter("ext:list", {});
-    expect(warnStub).to.have.been.calledWithMatch(/Notice: Firebase Extensions will shut down/);
-    expect(warnStub).to.have.been.calledWithMatch(/Learn more & view migration steps:/);
-
-    warnings.showDeprecationWarningAfter("ext:export", {});
-    expect(warnStub).to.have.been.calledTwice;
-
-    warnStub.resetHistory();
-    warnings.showDeprecationWarningAfter("ext:export", { mode: "functions" });
+  it("should silence replacement hints only when --json is set", async () => {
+    await warnings.showDeprecationWarningBefore("ext:install", { json: true }, [
+      "firebase/firestore-bigquery-export",
+    ]);
     expect(warnStub).to.not.have.been.called;
+
+    await warnings.showDeprecationWarningBefore("ext:install", { nonInteractive: true }, [
+      "firebase/firestore-bigquery-export",
+    ]);
+    expect(warnStub).to.have.been.calledOnce;
   });
 
-  it("should hard-error on ext:dev:register even if json flag is true", async () => {
-    await expect(
-      warnings.showDeprecationWarningBefore("ext:dev:register", { json: true }),
-    ).to.be.rejectedWith(FirebaseError, /ext:dev:register is disabled/);
-  });
-
-  it("should silence warnings when CI or GITHUB_ACTIONS environment variables are set", () => {
+  it("should not silence hints when CI or non-TTY is set", () => {
     const origCI = process.env.CI;
     process.env.CI = "true";
-    try {
-      expect(warnings.isSilenced({})).to.be.true;
-    } finally {
-      if (origCI !== undefined) {
-        process.env.CI = origCI;
-      } else {
-        delete process.env.CI;
-      }
-    }
-  });
-
-  it("should not silence warnings when CI is explicitly set to false", () => {
-    const origCI = process.env.CI;
-    process.env.CI = "false";
+    Object.defineProperty(process.stdout, "isTTY", { value: false, configurable: true });
     try {
       expect(warnings.isSilenced({})).to.be.false;
+      expect(warnings.isSilenced({ json: true })).to.be.true;
     } finally {
       if (origCI !== undefined) {
         process.env.CI = origCI;
@@ -299,7 +229,7 @@ describe("showDeprecationWarningBefore & showDeprecationWarningAfter", () => {
     }
   });
 
-  it("should not warn on ext:uninstall and ext:dev:deprecate", async () => {
+  it("should not log supplemental hints on ext:uninstall and ext:dev:deprecate", async () => {
     await warnings.showDeprecationWarningBefore("ext:uninstall", {});
     await warnings.showDeprecationWarningBefore("ext:dev:deprecate", {});
     expect(warnStub).to.not.have.been.called;

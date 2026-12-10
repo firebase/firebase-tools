@@ -1,7 +1,11 @@
 - [BREAKING] Added deploy-time validation for task queue function names against Cloud Tasks queue ID rules, and fixed deletion of existing task queue functions with invalid queue IDs (#7365).
+- Removed canned prompts from the Firebase MCP server. For guided Firebase workflows and best practices, install [Firebase agent skills](https://firebase.google.com/docs/ai-assistance/agent-skills) (`npx skills add firebase/agent-skills`).
+- Updated `superstatic` to `^12.0.0` so explicit Hosting configurations are treated as complete, fixing `--config` inheriting omitted fields from `firebase.json`. (#9773)
 - Updated `ws` to `^8.23.0` to resolve GHSA-37g9-w4hg-h9qr.
 - Updated `tar` to `^8.1.2` to resolve `tar` security advisories.
 - [BREAKING] Removed support for running emulators with Java versions prior to 25.
 - Updated Firestore emulator to v1.23.0, which adds support for Datastore mode merge joins and multiple inequality indexes, Pipelines API window functions, and Enterprise data types for all database editions. The minimum required Java JRE version for the emulator is now 25.
 - Dropped support for Node.js 20 and upgraded Google Cloud dependencies (`@google-cloud/pubsub` to v6, `@google-cloud/cloud-sql-connector` to `^1.13.1`, `google-auth-library` to v11, and `gaxios` to v8) to eliminate deprecated `uuid@9` and `rimraf@5` / `glob@10` transitive dependencies (#11570).
 - Updated API requests to default to setting the `x-goog-user-project` quota header to the active Firebase project.
+- [BREAKING] Removed the Extensions option from `firebase init`.
+- Deprecated Firebase Extensions (`ext` and `ext:*`) CLI commands and graduated extension deprecation warnings out of experiments.
