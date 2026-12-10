@@ -8,6 +8,7 @@ import { FirebaseError } from "../../error";
 import * as utils from "../../utils";
 import * as experiments from "../../experiments";
 import { logger } from "../../logger";
+import { buildFromV1Alpha1 } from "./runtimes/discovery/v1alpha1";
 
 const expect = chai.expect;
 const fakeConfig = {
@@ -499,6 +500,19 @@ describe("resolveParams", () => {
   });
 
   describe("in non-interactive mode", () => {
+    function resolveDefaults(
+      paramsToResolve: params.Param[],
+      userEnvs: Record<string, params.ParamValue> = {},
+    ): ReturnType<typeof params.resolveParams> {
+      return params.resolveParams({
+        params: paramsToResolve,
+        firebaseConfig: fakeConfig,
+        userEnvs,
+        codebase: "default",
+        nonInteractive: true,
+      });
+    }
+
     it("resolves params with defaults without prompting", async () => {
       const paramsToResolve: params.Param[] = [
         { name: "GREETING", default: "hello", type: "string", input: { text: {} } },
@@ -546,6 +560,126 @@ describe("resolveParams", () => {
       expect(paramValues.GREETING).to.deep.equal(
         new params.ParamValue("hi", false, { string: true }),
       );
+    });
+
+    it("preserves an empty string, zero, and false when they are valid defaults", async () => {
+      const { paramValues } = await resolveDefaults([
+        { name: "MESSAGE", default: "", type: "string" },
+        {
+          name: "COUNT",
+          default: 0,
+          type: "int",
+          input: { select: { options: [{ value: 0 }, { value: 1 }] } },
+        },
+        {
+          name: "ENABLED",
+          default: false,
+          type: "boolean",
+          input: { select: { options: [{ value: true }, { value: false }] } },
+        },
+      ]);
+
+      expect(paramValues.MESSAGE.asString()).to.equal("");
+      expect(paramValues.COUNT.toString()).to.equal("0");
+      expect(paramValues.ENABLED.toString()).to.equal("false");
+    });
+
+    for (const [type, label] of [
+      ["int", "an integer"],
+      ["list", "a list"],
+    ] as const) {
+      it(`rejects an empty string as ${label} default`, async () => {
+        await expect(
+          resolveDefaults([{ name: "INVALID_DEFAULT", type, default: "" }]),
+        ).to.be.rejectedWith(
+          FirebaseError,
+          /Parameter INVALID_DEFAULT has default value .* of wrong type/,
+        );
+      });
+    }
+
+    it("reports a null default from the build manifest as missing", async () => {
+      const build = buildFromV1Alpha1(
+        { endpoints: {}, params: [{ name: "REGIONS", type: "list", default: null }] },
+        fakeConfig.projectId,
+        "us-central1",
+        "nodejs22",
+      );
+
+      await expect(resolveDefaults(build.params)).to.be.rejectedWith(
+        FirebaseError,
+        /no value for the following environment variables: REGIONS\n/,
+      );
+    });
+
+    it("rejects an integer default that resolves to NaN", async () => {
+      await expect(
+        resolveDefaults(
+          [
+            { name: "CONFIGURED_COUNT", type: "int" },
+            { name: "RETRIES", type: "int", default: "{{ params.CONFIGURED_COUNT }}" },
+          ],
+          { CONFIGURED_COUNT: new params.ParamValue("many", false, { number: true }) },
+        ),
+      ).to.be.rejectedWith(FirebaseError, /Parameter RETRIES has default value NaN of wrong type/);
+    });
+
+    it("validates and serializes a text list default with its custom delimiter", async () => {
+      const { paramValues } = await resolveDefaults([
+        {
+          name: "REGIONS",
+          type: "list",
+          default: ["us", "eu"],
+          delimiter: "|",
+          input: { text: { validationRegex: "^us\\|eu$", nonEmpty: true } },
+        },
+      ]);
+
+      expect(paramValues.REGIONS.toString()).to.equal("us|eu");
+      expect(paramValues.REGIONS.asList()).to.deep.equal(["us", "eu"]);
+    });
+
+    it("rejects an empty multi-select default when a selection is required", async () => {
+      await expect(
+        resolveDefaults([
+          {
+            name: "REGIONS",
+            type: "list",
+            default: [],
+            input: { multiSelect: { options: [{ value: "us" }], nonEmpty: true } },
+          },
+        ]),
+      ).to.be.rejectedWith(FirebaseError, /REGIONS is empty, but a value is required/);
+    });
+
+    it("rejects a select default outside the available options", async () => {
+      await expect(
+        resolveDefaults(
+          [
+            { name: "CONFIGURED_REGION", type: "string" },
+            {
+              name: "REGION",
+              type: "string",
+              default: "{{ params.CONFIGURED_REGION }}",
+              input: { select: { options: [{ value: "us" }] } },
+            },
+          ],
+          { CONFIGURED_REGION: new params.ParamValue("eu", false, { string: true }) },
+        ),
+      ).to.be.rejectedWith(FirebaseError, /default value for REGION is not among its options/);
+    });
+
+    it("rejects a multi-select default with an unavailable option", async () => {
+      await expect(
+        resolveDefaults([
+          {
+            name: "REGIONS",
+            type: "list",
+            default: ["us", "eu"],
+            input: { multiSelect: { options: [{ value: "us" }] } },
+          },
+        ]),
+      ).to.be.rejectedWith(FirebaseError, /default value for REGIONS contains an invalid option/);
     });
 
     it("reports a missing param before resolving a default that refers to it", async () => {
