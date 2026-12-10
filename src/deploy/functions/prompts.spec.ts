@@ -729,7 +729,10 @@ describe("promptForCodebaseChange", () => {
       backend.of(existing),
     );
     expect(confirmStub).to.have.been.calledOnce;
-    expect(confirmStub.firstCall.args[0]).to.include({ default: false });
+    expect(confirmStub.firstCall.args[0]).to.include({
+      default: false,
+      message: "Would you like to proceed with deployment and move these functions?",
+    });
   });
 
   it("cancels the deployment when the user declines", async () => {

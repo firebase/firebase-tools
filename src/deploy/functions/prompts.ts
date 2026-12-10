@@ -140,7 +140,7 @@ export async function promptForCodebaseChange(
   }
   const proceed = await confirm({
     default: false,
-    message: "Would you like to move these functions to the codebase being deployed?",
+    message: "Would you like to proceed with deployment and move these functions?",
   });
   if (!proceed) {
     throw new FirebaseError("Deployment canceled.", { exit: 1 });
