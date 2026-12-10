@@ -1,3 +1,4 @@
+- Made `firebase ailogic:*` CLI commands (`providers`, `config`, `templates`) and the `ailogic` deploy target (`firebase deploy --only ailogic`) publicly available by default.
 - Fixed `functions.ignore` patterns containing a `/`, such as `deployment/*`, so they match paths relative to the functions source directory, in both deploys and the Functions emulator. The emulator no longer matches patterns containing a `/` at any depth. (#8131)
 - Added `developerknowledge:documents:search`, `developerknowledge:documents:get`, and `developerknowledge:answer` commands for searching, retrieving, and querying Firebase and Google developer documentation via the Developer Knowledge API.
 - Fixed `firebase_init` MCP tool overwriting existing security rules files when rules content is not explicitly specified.
