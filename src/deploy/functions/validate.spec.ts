@@ -184,8 +184,10 @@ describe("validate", () => {
     });
 
     it("rejects task queue function names that are not legal queue ids", () => {
+      // eslint-disable-next-line @typescript-eslint/no-unused-vars
+      const { httpsTrigger: _, ...base } = ENDPOINT_BASE;
       const ep: backend.Endpoint = {
-        ...ENDPOINT_BASE,
+        ...base,
         id: "dummy_function",
         taskQueueTrigger: {},
       };
