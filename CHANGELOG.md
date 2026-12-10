@@ -1,1 +1,2 @@
 - Fixed the first deploy of a codebase using `requiresRole` failing when it contains a Genkit function. The Genkit Monitoring roles are now granted after the managed service account is created, and kept on later deploys. (#11123)
+- Fixed emulator crashes from unhandled promise rejections in the Pub/Sub, Eventarc, and Storage rules emulators and in `functions:shell`.
