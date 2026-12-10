@@ -1,1 +1,2 @@
 - Fixed functions deploys of many codebases with declarative security failing with a misleading permissions error when the IAM service account creation quota is reached. The CLI now retries and shows the real error. (#11576)
+- Fixed emulator crashes from unhandled promise rejections in the Pub/Sub, Eventarc, and Storage rules emulators and in `functions:shell`.
