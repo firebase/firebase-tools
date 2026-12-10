@@ -3,8 +3,9 @@ import { Emulators } from "./types";
 import { EmulatorRegistry } from "./registry";
 import { expect } from "chai";
 import { FakeEmulator } from "./testing/fakeEmulator";
-import { shouldStart, startAll } from "./controller";
+import { getListenConfig, shouldStart, startAll } from "./controller";
 import { Options } from "../options";
+import { FirebaseError } from "../error";
 import * as commandUtils from "./commandUtils";
 
 function createMockOptions(
@@ -119,6 +120,48 @@ describe("EmulatorController", () => {
       sinon.stub(commandUtils, "checkJavaMajorVersion").resolves(25);
       const options = createMockOptions("firestore,doesnotexist", { firestore: {} });
       await expect(startAll(options)).to.be.rejectedWith(/doesnotexist is not a valid emulator/);
+    });
+  });
+
+  describe("getListenConfig", () => {
+    it("should use the port set in the App Hosting start command", () => {
+      const options = createMockOptions("apphosting", {
+        apphosting: { startCommand: "ng serve --port 4000" },
+      });
+      expect(getListenConfig(options, Emulators.APPHOSTING)).to.deep.include({
+        port: 4000,
+        portFixed: true,
+      });
+    });
+
+    it("should use the port set in the deprecated App Hosting start command override", () => {
+      const options = createMockOptions("apphosting", {
+        apphosting: { startCommandOverride: "next dev -p 4000" },
+      });
+      expect(getListenConfig(options, Emulators.APPHOSTING)).to.deep.include({
+        port: 4000,
+        portFixed: true,
+      });
+    });
+
+    it("should reject a start command port that differs from the configured App Hosting port", () => {
+      const options = createMockOptions("apphosting", {
+        apphosting: { port: 5004, startCommand: "ng serve --port 4000" },
+      });
+      expect(() => getListenConfig(options, Emulators.APPHOSTING)).to.throw(
+        FirebaseError,
+        /The start command sets port 4000, but `firebase.json#emulators.apphosting.port` is 5004/,
+      );
+    });
+
+    it("should pick the App Hosting port if the start command uses $PORT", () => {
+      const options = createMockOptions("apphosting", {
+        apphosting: { startCommand: "npm run dev -- --port $PORT" },
+      });
+      expect(getListenConfig(options, Emulators.APPHOSTING)).to.deep.include({
+        port: 5002,
+        portFixed: false,
+      });
     });
   });
 }).timeout(2000);
