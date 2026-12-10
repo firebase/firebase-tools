@@ -1,1 +1,2 @@
 - Fixed the Cloud Tasks emulator making one more attempt than `retryConfig.maxAttempts`, and treating `maxAttempts: -1` as a single attempt instead of unlimited.
+- Fixed emulator crashes from unhandled promise rejections in the Pub/Sub, Eventarc, and Storage rules emulators and in `functions:shell`.
