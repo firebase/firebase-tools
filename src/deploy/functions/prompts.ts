@@ -13,6 +13,7 @@ import { EndpointUpdate } from "./release/planner";
 import * as iam from "../../gcp/iam";
 import { LifecycleEvent } from "./backend";
 import { DEFAULT_CODEBASE } from "../../functions/projectConfig";
+import { isFirebaseManaged } from "../../deploymentTool";
 
 export interface ActiveSecurityPlan {
   managedServiceAccount: string;
@@ -105,7 +106,8 @@ export async function promptForCodebaseChange(
     .allEndpoints(want)
     .map((endpoint) => ({ endpoint, existing: have.endpoints[endpoint.region]?.[endpoint.id] }))
     .filter(({ endpoint, existing }) => {
-      if (!existing) {
+      // A function deployed outside Firebase has no codebase label; adopting it is supported.
+      if (!existing || !isFirebaseManaged(existing.labels || {})) {
         return false;
       }
       const from = existing.codebase || DEFAULT_CODEBASE;

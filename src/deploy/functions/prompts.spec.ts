@@ -9,6 +9,7 @@ import * as utils from "../../utils";
 import { Options } from "../../options";
 import { RC } from "../../rc";
 import * as iam from "../../gcp/iam";
+import * as deploymentTool from "../../deploymentTool";
 
 const SAMPLE_EVENT_TRIGGER: backend.EventTrigger = {
   eventType: "google.pubsub.topic.publish",
@@ -640,7 +641,8 @@ describe("promptForCodebaseChange", () => {
   let confirmStub: sinon.SinonStub;
   let logWarningSpy: sinon.SinonSpy;
 
-  const existing: backend.Endpoint = { ...SAMPLE_ENDPOINT, codebase: "app" };
+  const managed: backend.Endpoint = { ...SAMPLE_ENDPOINT, labels: deploymentTool.labels() };
+  const existing: backend.Endpoint = { ...managed, codebase: "app" };
   const wantInHost: backend.Endpoint = { ...SAMPLE_ENDPOINT, codebase: "host" };
 
   beforeEach(() => {
@@ -689,7 +691,7 @@ describe("promptForCodebaseChange", () => {
     await functionPrompts.promptForCodebaseChange(
       { ...SAMPLE_OPTIONS, nonInteractive: true },
       backend.of({ ...SAMPLE_ENDPOINT, codebase: "default" }),
-      backend.of({ ...SAMPLE_ENDPOINT, codebase: undefined }),
+      backend.of({ ...managed, codebase: undefined }),
       {},
     );
     expect(confirmStub).not.to.have.been.called;
@@ -713,16 +715,27 @@ describe("promptForCodebaseChange", () => {
       functionPrompts.promptForCodebaseChange(
         { ...SAMPLE_OPTIONS, nonInteractive: true },
         backend.of(wantInHost),
-        backend.of({ ...SAMPLE_ENDPOINT, codebase: undefined }),
+        backend.of({ ...managed, codebase: undefined }),
         {},
       ),
     ).to.be.rejectedWith(FirebaseError, /--force/);
     expect(logWarningSpy.firstCall.args[1]).to.include("from codebase default to host");
   });
 
+  it("does not flag adopting a function deployed outside Firebase", async () => {
+    await functionPrompts.promptForCodebaseChange(
+      { ...SAMPLE_OPTIONS, nonInteractive: true },
+      backend.of(wantInHost),
+      backend.of({ ...SAMPLE_ENDPOINT, codebase: undefined, labels: {} }),
+      {},
+    );
+    expect(confirmStub).not.to.have.been.called;
+    expect(logWarningSpy).not.to.have.been.called;
+  });
+
   it("lists every moved function in sorted order", async () => {
-    const bar: backend.Endpoint = { ...SAMPLE_ENDPOINT, id: "bar" };
-    const foo: backend.Endpoint = { ...SAMPLE_ENDPOINT, id: "foo" };
+    const bar: backend.Endpoint = { ...managed, id: "bar" };
+    const foo: backend.Endpoint = { ...managed, id: "foo" };
     await expect(
       functionPrompts.promptForCodebaseChange(
         { ...SAMPLE_OPTIONS, nonInteractive: true },
