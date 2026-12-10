@@ -1,1 +1,2 @@
 - Cloud Run "regions are currently unreachable" warnings during functions deploy now include the underlying error.
+- Fixed emulator crashes from unhandled promise rejections in the Pub/Sub, Eventarc, and Storage rules emulators and in `functions:shell`.
