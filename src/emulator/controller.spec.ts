@@ -248,6 +248,19 @@ describe("EmulatorController", () => {
       process.env.HTTPS_PROXY = proxy;
       expect(emulatorProxyWarning({})).to.be.undefined;
     });
+
+    it("should skip an address that isn't a valid host", () => {
+      process.env.HTTPS_PROXY = proxy;
+      const invalid = { hub: listen("not a host", 4400), auth: listen("127.0.0.1", 9099) };
+      expect(emulatorProxyWarning(invalid)).to.include("add 127.0.0.1 to NO_PROXY");
+      expect(emulatorProxyWarning({ hub: listen("not a host", 4400) })).to.be.undefined;
+    });
+
+    it("should list the hosts in the same order whatever order the emulators are in", () => {
+      process.env.HTTPS_PROXY = proxy;
+      const ipv6First = { firestore: listen("::1", 8080), hub: listen("127.0.0.1", 4400) };
+      expect(emulatorProxyWarning(ipv6First)).to.include("add 127.0.0.1,::1 to NO_PROXY");
+    });
   });
 
   describe("getListenConfig", () => {

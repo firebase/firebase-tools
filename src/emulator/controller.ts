@@ -1124,7 +1124,14 @@ export function emulatorProxyWarning(
     }
     // The address other emulators connect to, as in EmulatorRegistry.url().
     const host = utils.connectableHostname(listen[0].address);
-    const url = new URL(`http://${formatHost({ host, port: listen[0].port })}`);
+    let url: URL;
+    try {
+      url = new URL(`http://${formatHost({ host, port: listen[0].port })}`);
+    } catch (err: unknown) {
+      // The warning is only advice, so an address it can't check must not stop the emulators.
+      logger.debug(`Skipped the proxy check for the ${name} emulator: ${getErrMsg(err)}`);
+      continue;
+    }
     if (proxyURIForURL(url)) {
       proxiedHosts.add(host);
     }
@@ -1136,7 +1143,7 @@ export function emulatorProxyWarning(
   return (
     "HTTPS_PROXY or HTTP_PROXY is set, so requests between the emulators will go through the " +
     "proxy, and features such as Cloud Functions triggers may fail. To connect to the emulators " +
-    `directly, add ${[...proxiedHosts].join(",")} to NO_PROXY and no_proxy.`
+    `directly, add ${[...proxiedHosts].sort().join(",")} to NO_PROXY and no_proxy.`
   );
 }
 
