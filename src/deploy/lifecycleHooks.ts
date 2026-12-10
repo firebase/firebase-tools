@@ -1,7 +1,7 @@
 import * as utils from "../utils";
 import * as clc from "colorette";
 import * as childProcess from "child_process";
-import { FirebaseError } from "../error";
+import { FirebaseError, getErrMsg } from "../error";
 const needProjectId = require("../projectUtils").needProjectId;
 import { logger } from "../logger";
 import * as path from "path";
@@ -37,7 +37,7 @@ function runCommand(command: string, childOptions: childProcess.SpawnOptions) {
       if (signal) {
         reject(new Error("Command terminated with signal " + signal));
       } else if (code !== 0) {
-        reject(new Error("Command terminated with non-zero exit code " + code));
+        reject(new Error(`Command terminated with non-zero exit code ${String(code)}`));
       } else {
         resolve();
       }
@@ -114,7 +114,7 @@ function runTargetCommands(
       );
     })
     .catch((err: any) => {
-      throw new FirebaseError(logIdentifier + " " + hook + " error: " + err.message);
+      throw new FirebaseError(`${logIdentifier} ${hook} error: ${getErrMsg(err)}`);
     });
 }
 
