@@ -93,11 +93,13 @@ export async function promptForFailurePolicies(
  * @param options The deploy options; force and nonInteractive control the prompt.
  * @param want The endpoints being deployed.
  * @param have The existing endpoints, labeled with the codebase they belong to.
+ * @param wantBackends Every codebase in this deploy, keyed by name, with all of its functions.
  */
 export async function promptForCodebaseChange(
   options: Options,
   want: backend.Backend,
   have: backend.Backend,
+  wantBackends: Record<string, backend.Backend>,
 ): Promise<void> {
   const moves = backend
     .allEndpoints(want)
@@ -108,7 +110,13 @@ export async function promptForCodebaseChange(
       }
       const from = existing.codebase || DEFAULT_CODEBASE;
       const to = endpoint.codebase || DEFAULT_CODEBASE;
-      return from !== to;
+      if (from === to) {
+        return false;
+      }
+      // Codebases are always loaded in full, so a function missing from a codebase in this
+      // deploy was removed from its source: a deliberate move rather than a takeover.
+      const fromSource = wantBackends[from];
+      return !fromSource || !!fromSource.endpoints[existing.region]?.[existing.id];
     });
 
   if (moves.length === 0) {

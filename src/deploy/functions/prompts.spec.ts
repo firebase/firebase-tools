@@ -657,6 +657,7 @@ describe("promptForCodebaseChange", () => {
       { ...SAMPLE_OPTIONS, nonInteractive: true },
       backend.of({ ...SAMPLE_ENDPOINT, codebase: "app" }),
       backend.of(existing),
+      {},
     );
     expect(confirmStub).not.to.have.been.called;
     expect(logWarningSpy).not.to.have.been.called;
@@ -667,6 +668,7 @@ describe("promptForCodebaseChange", () => {
       { ...SAMPLE_OPTIONS, nonInteractive: true },
       backend.of(wantInHost),
       backend.empty(),
+      {},
     );
     expect(confirmStub).not.to.have.been.called;
     expect(logWarningSpy).not.to.have.been.called;
@@ -677,6 +679,7 @@ describe("promptForCodebaseChange", () => {
       { ...SAMPLE_OPTIONS, nonInteractive: true },
       backend.of({ ...wantInHost, region: "europe-west2" }),
       backend.of(existing),
+      {},
     );
     expect(confirmStub).not.to.have.been.called;
     expect(logWarningSpy).not.to.have.been.called;
@@ -687,6 +690,7 @@ describe("promptForCodebaseChange", () => {
       { ...SAMPLE_OPTIONS, nonInteractive: true },
       backend.of({ ...SAMPLE_ENDPOINT, codebase: "default" }),
       backend.of({ ...SAMPLE_ENDPOINT, codebase: undefined }),
+      {},
     );
     expect(confirmStub).not.to.have.been.called;
   });
@@ -697,6 +701,7 @@ describe("promptForCodebaseChange", () => {
         { ...SAMPLE_OPTIONS, nonInteractive: true },
         backend.of(wantInHost),
         backend.of(existing),
+        {},
       ),
     ).to.be.rejectedWith(FirebaseError, /--force/);
     expect(confirmStub).not.to.have.been.called;
@@ -709,6 +714,7 @@ describe("promptForCodebaseChange", () => {
         { ...SAMPLE_OPTIONS, nonInteractive: true },
         backend.of(wantInHost),
         backend.of({ ...SAMPLE_ENDPOINT, codebase: undefined }),
+        {},
       ),
     ).to.be.rejectedWith(FirebaseError, /--force/);
     expect(logWarningSpy.firstCall.args[1]).to.include("from codebase default to host");
@@ -722,6 +728,7 @@ describe("promptForCodebaseChange", () => {
         { ...SAMPLE_OPTIONS, nonInteractive: true },
         backend.of({ ...foo, codebase: "host" }, { ...bar, codebase: "host" }),
         backend.of({ ...foo, codebase: "app" }, { ...bar, codebase: undefined }),
+        {},
       ),
     ).to.be.rejectedWith(FirebaseError, /--force/);
     const message = logWarningSpy.firstCall.args[1] as string;
@@ -731,11 +738,45 @@ describe("promptForCodebaseChange", () => {
     expect(fooLine).to.be.greaterThan(barLine);
   });
 
+  it("does not flag a function moved out of a codebase deployed in the same run", async () => {
+    await functionPrompts.promptForCodebaseChange(
+      { ...SAMPLE_OPTIONS, nonInteractive: true },
+      backend.of(wantInHost),
+      backend.of(existing),
+      { app: backend.empty(), host: backend.of(wantInHost) },
+    );
+    expect(confirmStub).not.to.have.been.called;
+    expect(logWarningSpy).not.to.have.been.called;
+  });
+
+  it("flags a takeover when the old codebase is deployed and still defines the function", async () => {
+    await expect(
+      functionPrompts.promptForCodebaseChange(
+        { ...SAMPLE_OPTIONS, nonInteractive: true },
+        backend.of(wantInHost),
+        backend.of(existing),
+        { app: backend.of(existing), host: backend.of(wantInHost) },
+      ),
+    ).to.be.rejectedWith(FirebaseError, /--force/);
+  });
+
+  it("flags a takeover when only the new codebase is deployed", async () => {
+    await expect(
+      functionPrompts.promptForCodebaseChange(
+        { ...SAMPLE_OPTIONS, nonInteractive: true },
+        backend.of(wantInHost),
+        backend.of(existing),
+        { host: backend.of(wantInHost) },
+      ),
+    ).to.be.rejectedWith(FirebaseError, /--force/);
+  });
+
   it("proceeds without prompting when --force is passed", async () => {
     await functionPrompts.promptForCodebaseChange(
       { ...SAMPLE_OPTIONS, nonInteractive: true, force: true },
       backend.of(wantInHost),
       backend.of(existing),
+      {},
     );
     expect(confirmStub).not.to.have.been.called;
     expect(logWarningSpy).to.have.been.calledOnce;
@@ -747,6 +788,7 @@ describe("promptForCodebaseChange", () => {
       SAMPLE_OPTIONS,
       backend.of(wantInHost),
       backend.of(existing),
+      {},
     );
     expect(confirmStub).to.have.been.calledOnce;
     expect(confirmStub.firstCall.args[0]).to.include({
@@ -762,6 +804,7 @@ describe("promptForCodebaseChange", () => {
         SAMPLE_OPTIONS,
         backend.of(wantInHost),
         backend.of(existing),
+        {},
       ),
     ).to.be.rejectedWith(FirebaseError, /canceled/);
   });
