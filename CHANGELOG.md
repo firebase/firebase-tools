@@ -1,1 +1,2 @@
 - Fixed the deploy error for functions with too little CPU for more than 1GiB of memory so it names the affected functions.
+- Fixed emulator crashes from unhandled promise rejections in the Pub/Sub, Eventarc, and Storage rules emulators and in `functions:shell`.
