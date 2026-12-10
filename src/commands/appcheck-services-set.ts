@@ -17,7 +17,6 @@ import {
   aliasForServiceId,
   assertReplayProtectionAllowed,
   confirmationForModeChange,
-  displayNameForServiceId,
   isMandatoryFrom,
   parseEnforcementMode,
   resolveServiceId,
@@ -43,7 +42,7 @@ Rollout guidance:
 
   - Already-published apps that have newly implemented App Check: release your app with App Check first, start in unenforced mode, monitor App Check metrics in the Firebase console, and switch to enforced when ready.
   - New apps: consider starting directly in enforced mode.
-  - Firebase AI Logic: enforced by default starting ${AI_LOGIC_ENFORCEMENT_DATE} (auto-enforced), and cannot be unenforced starting ${AI_LOGIC_MANDATORY_DATE}. Keep it enforced, use a debug token while you develop (\`appcheck:debugtokens:create\`), and register a real attestation provider before you ship (\`appcheck:providers:set\`).
+  - Firebase AI Logic: auto-enforced since ${AI_LOGIC_ENFORCEMENT_DATE}, and cannot be unenforced starting ${AI_LOGIC_MANDATORY_DATE}. Keep it enforced, use a debug token while you develop (\`appcheck:debugtokens:create\`), and register a real attestation provider before you ship (\`appcheck:providers:set\`).
 
 --replay-protection sets the replay protection level, which cannot be stronger than baseline protection (<mode>). Only "off" avoids replay protection latency and cost; both "unenforced" and "enforced" perform replay protection (with "enforced" rejecting already-consumed tokens). Currently supported only for Firebase AI Logic.
 
@@ -75,10 +74,18 @@ For example:
       const projectNumber = await needProjectNumber(options);
 
       const current = await getService(projectNumber, serviceId);
+      // If the user is lowering baseline protection without explicitly updating
+      // replay protection, fail fast if existing replay protection would end up
+      // stronger than the new baseline mode.
+      if (!replayProtection && current.replayProtection && current.replayProtection !== "OFF") {
+        assertReplayProtectionAllowed(enforcementMode, current.replayProtection);
+      }
       const question = confirmationForModeChange(
         serviceId,
         current.enforcementMode,
         enforcementMode,
+        current.replayProtection,
+        replayProtection,
       );
       if (question) {
         // confirm() aborts in non-interactive mode unless --force is set.
@@ -106,18 +113,20 @@ For example:
         });
       } catch (err: unknown) {
         // Not every service supports replay protection (setting it to OFF is
-        // always allowed). Surface the explicit backend HTTP 400 error message
-        // alongside a clear remediation hint.
+        // always allowed). Only append the --replay-protection remediation hint
+        // when the backend 400 actually refers to replay protection, so
+        // unrelated 400 errors (like attempting to unenforce a mandatory
+        // service) are not given misleading guidance.
         if (replayProtection && replayProtection !== "OFF" && getErrStatus(err) === 400) {
           const backendMsg =
             (err as { context?: { body?: { error?: { message?: string } } } })?.context?.body?.error
-              ?.message ||
-            getErrMsg(err) ||
-            `The API rejected replay protection for ${displayNameForServiceId(serviceId)}.`;
-          throw new FirebaseError(
-            `${backendMsg}\nRun the command again without --replay-protection to set baseline protection on its own.`,
-            { original: err instanceof Error ? err : undefined, status: 400 },
-          );
+              ?.message || getErrMsg(err);
+          if (/replay[\s_-]?protection/i.test(backendMsg)) {
+            throw new FirebaseError(
+              `${backendMsg}\nRun the command again without --replay-protection to set baseline protection on its own.`,
+              { original: err instanceof Error ? err : undefined, status: 400 },
+            );
+          }
         }
         throw err;
       }

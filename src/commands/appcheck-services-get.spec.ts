@@ -12,6 +12,7 @@ import { Service } from "../appcheck/types";
 const PROJECT_NUMBER = "1234567890";
 
 describe("appcheck:services:get", () => {
+  const originalBefores = command["befores"];
   let getServiceStub: sinon.SinonStub;
   let logWarningStub: sinon.SinonStub;
 
@@ -23,7 +24,10 @@ describe("appcheck:services:get", () => {
     getServiceStub = sinon.stub(api, "getService");
   });
 
-  afterEach(() => sinon.restore());
+  afterEach(() => {
+    command["befores"] = originalBefores;
+    sinon.restore();
+  });
 
   it("logs the read deadline warning when Firebase AI Logic is not enforced", async () => {
     const raw: Service = {

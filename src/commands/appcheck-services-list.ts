@@ -30,7 +30,7 @@ Enforcement can be:
   Unenforced   requests are allowed, but counted in the App Check metrics
   Off          App Check is not applied
 
-A service that was never configured also reads as off, with "never" in the Updated column.
+A service that was never configured also reads as off, with "never" in the Updated column. The terminal table lists all supported Firebase services; with \`--json\`, the CLI returns only the services explicitly configured on the backend.
 
 Use \`appcheck:services:set <service> <mode>\` to change one.`,
   )
@@ -60,10 +60,11 @@ Use \`appcheck:services:set <service> <mode>\` to change one.`,
     }
     logger.info(table.toString());
 
-    // Firebase AI Logic becomes mandatory on known dates, so an unenforced row
-    // there is a deadline, not just a setting.
-    const aiLogic = rows.find((row) => isMandatoryFrom(row.serviceId));
-    if (aiLogic && aiLogic.enforcementMode !== "ENFORCED") {
+    // Only warn about Firebase AI Logic when it is actually configured on the
+    // project (returned by listServices) and not enforced, so projects that do
+    // not use Firebase AI Logic do not get a false-positive warning.
+    const aiLogicService = services.find((s) => isMandatoryFrom(s.name.split("/").pop() ?? ""));
+    if (aiLogicService && aiLogicService.enforcementMode !== "ENFORCED") {
       logWarning(aiLogicNotEnforcedWarning());
     }
 

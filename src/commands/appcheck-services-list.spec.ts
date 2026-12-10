@@ -12,6 +12,7 @@ import { Service } from "../appcheck/types";
 const PROJECT_NUMBER = "1234567890";
 
 describe("appcheck:services:list", () => {
+  const originalBefores = command["befores"];
   let listServicesStub: sinon.SinonStub;
   let logWarningStub: sinon.SinonStub;
   let loggerInfoStub: sinon.SinonStub;
@@ -25,7 +26,10 @@ describe("appcheck:services:list", () => {
     listServicesStub = sinon.stub(api, "listServices");
   });
 
-  afterEach(() => sinon.restore());
+  afterEach(() => {
+    command["befores"] = originalBefores;
+    sinon.restore();
+  });
 
   it("returns raw Service wire objects preserving name and etag with no synthetic alias", async () => {
     const rawServices: Service[] = [
@@ -70,5 +74,19 @@ describe("appcheck:services:list", () => {
     expect(warning).to.include("Requests without a valid App Check token will be rejected.");
     expect(warning).to.not.match(/un-enforced/);
     expect(warning).to.not.include("ailogic");
+  });
+
+  it("does not warn about Firebase AI Logic when the project has not configured it", async () => {
+    listServicesStub.resolves([
+      {
+        name: `projects/${PROJECT_NUMBER}/services/firestore.googleapis.com`,
+        enforcementMode: "ENFORCED",
+        etag: "etag-firestore",
+      },
+    ]);
+
+    await command.runner()({ project: "p" });
+
+    expect(logWarningStub).to.not.have.been.called;
   });
 });

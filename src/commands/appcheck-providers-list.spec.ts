@@ -12,6 +12,7 @@ const PROJECT_NUMBER = "1234567890";
 const IOS_APP_ID = "1:1234567890:ios:abcdef123456";
 
 describe("appcheck:providers:list", () => {
+  const originalBefores = command["befores"];
   let getProviderConfigStub: sinon.SinonStub;
 
   beforeEach(() => {
@@ -25,7 +26,10 @@ describe("appcheck:providers:list", () => {
     getProviderConfigStub = sinon.stub(api, "getProviderConfig");
   });
 
-  afterEach(() => sinon.restore());
+  afterEach(() => {
+    command["befores"] = originalBefores;
+    sinon.restore();
+  });
 
   it("includes platform in returned rows and requires both privateKeySet and keyId for device-check", async () => {
     getProviderConfigStub.withArgs(PROJECT_NUMBER, IOS_APP_ID, "app-attest").resolves({

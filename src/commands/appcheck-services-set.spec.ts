@@ -12,14 +12,18 @@ import { Service } from "../appcheck/types";
 
 const PROJECT_NUMBER = "1234567890";
 
-function service(serviceId: string, mode?: string): Service {
+function service(serviceId: string, mode?: string, replayProtection?: string): Service {
   return {
     name: `projects/${PROJECT_NUMBER}/services/${serviceId}`,
     ...(mode ? { enforcementMode: mode as Service["enforcementMode"] } : {}),
+    ...(replayProtection
+      ? { replayProtection: replayProtection as Service["replayProtection"] }
+      : {}),
   };
 }
 
 describe("appcheck:services:set", () => {
+  const originalBefores = command["befores"];
   let getServiceStub: sinon.SinonStub;
   let updateServiceStub: sinon.SinonStub;
   let confirmStub: sinon.SinonStub;
@@ -39,7 +43,10 @@ describe("appcheck:services:set", () => {
     confirmStub = sinon.stub(prompt, "confirm").resolves(true);
   });
 
-  afterEach(() => sinon.restore());
+  afterEach(() => {
+    command["befores"] = originalBefores;
+    sinon.restore();
+  });
 
   it("enforces after confirmation with default: false", async () => {
     await command.runner()("firestore", "enforced", { project: "p", interactive: true });
@@ -192,6 +199,46 @@ describe("appcheck:services:set", () => {
         replayProtection: "off",
       }),
     ).to.be.rejectedWith(FirebaseError, /^some other problem$/);
+  });
+
+  it("does not append the replay protection hint to an unrelated 400 error", async () => {
+    updateServiceStub.rejects(
+      new FirebaseError("Cannot unenforce mandatory service.", { status: 400 }),
+    );
+
+    await expect(
+      command.runner()("ailogic", "enforced", {
+        project: "p",
+        force: true,
+        replayProtection: "unenforced",
+      }),
+    ).to.be.rejectedWith(FirebaseError, /^Cannot unenforce mandatory service\.$/);
+  });
+
+  it("prompts for confirmation when enabling enforced replay protection on an already-enforced service", async () => {
+    getServiceStub.resolves(service("firebaseml.googleapis.com", "ENFORCED", "OFF"));
+    updateServiceStub.resolves(service("firebaseml.googleapis.com", "ENFORCED", "ENFORCED"));
+
+    await command.runner()("ailogic", "enforced", {
+      project: "p",
+      interactive: true,
+      replayProtection: "enforced",
+    });
+
+    expect(confirmStub).to.have.been.calledOnce;
+    expect(confirmStub.firstCall.args[0].message).to.match(
+      /Enforcing replay protection for Firebase AI Logic/,
+    );
+  });
+
+  it("fails before prompting when lowering baseline below existing replay protection", async () => {
+    getServiceStub.resolves(service("firebaseml.googleapis.com", "ENFORCED", "ENFORCED"));
+
+    await expect(
+      command.runner()("ailogic", "unenforced", { project: "p", interactive: true }),
+    ).to.be.rejectedWith(FirebaseError, /cannot be stronger than baseline protection/);
+    expect(confirmStub).to.not.have.been.called;
+    expect(updateServiceStub).to.not.have.been.called;
   });
 
   it("rejects an unknown service and an unknown mode before any API call", async () => {

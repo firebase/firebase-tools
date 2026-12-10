@@ -108,10 +108,10 @@ describe("appcheck services helpers", () => {
     it("includes both official deadline dates and exact write warning phrasing", () => {
       const warning = aiLogicEnforcementWarning();
       expect(warning).to.equal(
-        `Starting ${AI_LOGIC_ENFORCEMENT_DATE}, Firebase will automatically enforce App Check for ` +
-          `all Gemini API requests via Firebase AI Logic, and starting ${AI_LOGIC_MANDATORY_DATE}, ` +
-          `App Check cannot be unenforced for Firebase AI Logic. Implement App Check before these ` +
-          `dates to avoid service interruptions: ${AI_LOGIC_APP_CHECK_DOCS}`,
+        `Firebase began automatically enforcing App Check for Gemini API requests via Firebase AI Logic ` +
+          `on ${AI_LOGIC_ENFORCEMENT_DATE}. Starting ${AI_LOGIC_MANDATORY_DATE}, App Check cannot be ` +
+          `unenforced for Firebase AI Logic. Implement App Check to avoid service interruptions: ` +
+          `${AI_LOGIC_APP_CHECK_DOCS}`,
       );
       expect(warning).to.not.match(/un-enforced/);
     });
@@ -121,11 +121,10 @@ describe("appcheck services helpers", () => {
     it("includes both official deadline dates and exact read warning phrasing", () => {
       const warning = aiLogicNotEnforcedWarning();
       expect(warning).to.equal(
-        `App Check is not enforced for Firebase AI Logic. Starting ${AI_LOGIC_ENFORCEMENT_DATE}, ` +
-          `Firebase will automatically enforce App Check for all Gemini API requests via Firebase AI Logic, ` +
-          `and starting ${AI_LOGIC_MANDATORY_DATE}, App Check cannot be unenforced. Requests without a ` +
-          `valid App Check token will be rejected. Implement App Check before these dates to avoid ` +
-          `service interruptions: ${AI_LOGIC_APP_CHECK_DOCS}`,
+        `App Check is not enforced for Firebase AI Logic. Firebase began automatically enforcing App Check ` +
+          `for Gemini API requests via Firebase AI Logic on ${AI_LOGIC_ENFORCEMENT_DATE}, and starting ` +
+          `${AI_LOGIC_MANDATORY_DATE}, App Check cannot be unenforced. Requests without a valid App Check ` +
+          `token will be rejected. Implement App Check to avoid service interruptions: ${AI_LOGIC_APP_CHECK_DOCS}`,
       );
       expect(warning).to.not.match(/un-enforced/);
     });

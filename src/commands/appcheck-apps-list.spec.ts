@@ -3,6 +3,7 @@ import { expect } from "chai";
 import * as sinon from "sinon";
 
 import { command } from "./appcheck-apps-list";
+import { ClientResponse } from "../apiv2";
 import * as api from "../appcheck/api";
 import * as apps from "../management/apps";
 import * as projectUtils from "../projectUtils";
@@ -14,6 +15,10 @@ const PROJECT_NUMBER = "1234567890";
 const IOS_APP_ID = "1:1234567890:ios:aaa111";
 const ANDROID_APP_ID = "1:1234567890:android:bbb222";
 const WEB_APP_ID = "1:1234567890:web:ccc333";
+
+function mockResponse<T>(body: T): ClientResponse<T> {
+  return { status: 200, response: new Response(), body };
+}
 
 function sampleApps(): apps.AppMetadata[] {
   return [
@@ -42,6 +47,7 @@ function sampleApps(): apps.AppMetadata[] {
 }
 
 describe("appcheck:apps:list", () => {
+  const originalBefores = command["befores"];
   let listFirebaseAppsStub: sinon.SinonStub;
   let loggerInfoStub: sinon.SinonStub;
 
@@ -54,7 +60,10 @@ describe("appcheck:apps:list", () => {
     listFirebaseAppsStub = sinon.stub(apps, "listFirebaseApps").resolves(sampleApps());
   });
 
-  afterEach(() => sinon.restore());
+  afterEach(() => {
+    command["befores"] = originalBefores;
+    sinon.restore();
+  });
 
   it("returns an empty array without calling batchGetProviderConfigs when the project has no apps", async () => {
     listFirebaseAppsStub.resolves([]);
@@ -67,29 +76,28 @@ describe("appcheck:apps:list", () => {
     expect(loggerInfoStub).to.have.been.calledOnce;
   });
 
-  it("passes platform-filtered app IDs to batchGetProviderConfigs and sends repeated names query params", async () => {
-    const clientGetStub = sinon.stub(api.client, "get").resolves({ body: { configs: [] } } as any);
+  it("queries only confirmable providers with platform-filtered app IDs and repeated names query params", async () => {
+    const clientGetStub = sinon.stub(api.client, "get").resolves(mockResponse({ configs: [] }));
     const batchGetSpy = sinon.spy(api, "batchGetProviderConfigs");
 
     await command.runner()({ project: PROJECT_ID });
 
-    expect(batchGetSpy).to.have.been.calledWith(PROJECT_NUMBER, "app-attest", [IOS_APP_ID]);
+    expect(batchGetSpy.callCount).to.equal(2);
     expect(batchGetSpy).to.have.been.calledWith(PROJECT_NUMBER, "device-check", [IOS_APP_ID]);
-    expect(batchGetSpy).to.have.been.calledWith(PROJECT_NUMBER, "play-integrity", [ANDROID_APP_ID]);
     expect(batchGetSpy).to.have.been.calledWith(PROJECT_NUMBER, "recaptcha-enterprise", [
       IOS_APP_ID,
       ANDROID_APP_ID,
       WEB_APP_ID,
     ]);
 
-    expect(clientGetStub.callCount).to.equal(4);
+    expect(clientGetStub.callCount).to.equal(2);
     const recaptchaCall = clientGetStub
       .getCalls()
       .find(
         (c) => c.args[0] === `projects/${PROJECT_NUMBER}/apps/-/recaptchaEnterpriseConfig:batchGet`,
       );
     expect(recaptchaCall).to.exist;
-    const queryParams = recaptchaCall!.args[1]?.queryParams as URLSearchParams;
+    const queryParams = recaptchaCall?.args[1]?.queryParams as URLSearchParams;
     expect(queryParams).to.be.instanceOf(URLSearchParams);
     expect(queryParams.getAll("names")).to.deep.equal([
       `projects/${PROJECT_NUMBER}/apps/${IOS_APP_ID}/recaptchaEnterpriseConfig`,
@@ -98,25 +106,13 @@ describe("appcheck:apps:list", () => {
     ]);
   });
 
-  it("renders configured device-check and recaptcha-enterprise providers and omits app-attest and play-integrity", async () => {
+  it("renders configured device-check and recaptcha-enterprise providers and logs a caveat note", async () => {
     const batchGetStub = sinon.stub(api, "batchGetProviderConfigs");
-    batchGetStub.withArgs(PROJECT_NUMBER, "app-attest", [IOS_APP_ID]).resolves([
-      {
-        name: `projects/${PROJECT_NUMBER}/apps/${IOS_APP_ID}/appAttestConfig`,
-        tokenTtl: "3600s",
-      },
-    ]);
     batchGetStub.withArgs(PROJECT_NUMBER, "device-check", [IOS_APP_ID]).resolves([
       {
         name: `projects/${PROJECT_NUMBER}/apps/${IOS_APP_ID}/deviceCheckConfig`,
         keyId: "ABC1234567",
         privateKeySet: true,
-        tokenTtl: "3600s",
-      },
-    ]);
-    batchGetStub.withArgs(PROJECT_NUMBER, "play-integrity", [ANDROID_APP_ID]).resolves([
-      {
-        name: `projects/${PROJECT_NUMBER}/apps/${ANDROID_APP_ID}/playIntegrityConfig`,
         tokenTtl: "3600s",
       },
     ]);
@@ -161,12 +157,16 @@ describe("appcheck:apps:list", () => {
       },
     ]);
 
-    expect(loggerInfoStub).to.have.been.calledOnce;
+    expect(loggerInfoStub.callCount).to.equal(2);
     const renderedTable = loggerInfoStub.firstCall.args[0] as string;
     expect(renderedTable).to.include("device-check");
     expect(renderedTable).to.include("recaptcha-enterprise");
-    expect(renderedTable).to.include("not configured");
+    expect(renderedTable).to.include("none confirmed");
     expect(renderedTable).to.not.include("app-attest");
     expect(renderedTable).to.not.include("play-integrity");
+
+    const note = loggerInfoStub.secondCall.args[0] as string;
+    expect(note).to.include("appcheck:providers:list --app <appId>");
+    expect(note).to.include("App Attest or Play Integrity");
   });
 });

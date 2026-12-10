@@ -2,6 +2,7 @@ import { URLSearchParams } from "url";
 import { expect } from "chai";
 import * as sinon from "sinon";
 
+import { ClientResponse } from "../apiv2";
 import {
   batchGetProviderConfigs,
   client,
@@ -11,6 +12,10 @@ import {
 } from "./api";
 import { DebugToken } from "./types";
 import { FirebaseError } from "../error";
+
+function mockResponse<T>(body: T): ClientResponse<T> {
+  return { status: 200, response: new Response(), body };
+}
 
 describe("appcheck", () => {
   const projectNumber = "123456789";
@@ -116,7 +121,7 @@ describe("appcheck", () => {
       expect(getStub.called).to.be.false;
     });
 
-    it("should send repeated names query params for the requested app IDs", async () => {
+    it("should send repeated deduplicated names query params for the requested app IDs", async () => {
       const iosApp1 = `1:${projectNumber}:ios:aaa`;
       const iosApp2 = `1:${projectNumber}:ios:bbb`;
       const expectedConfigs = [
@@ -130,11 +135,12 @@ describe("appcheck", () => {
           privateKeySet: false,
         },
       ];
-      const getStub = sandbox.stub(client, "get").resolves({
-        body: { configs: expectedConfigs },
-      } as any);
+      const getStub = sandbox
+        .stub(client, "get")
+        .resolves(mockResponse({ configs: expectedConfigs }));
 
       const result = await batchGetProviderConfigs(projectNumber, "device-check", [
+        iosApp1,
         iosApp1,
         iosApp2,
       ]);
@@ -152,45 +158,45 @@ describe("appcheck", () => {
       ]);
     });
 
-    it("should chunk requests in batches of 100 when given more than 100 app IDs", async () => {
-      const appIds = Array.from({ length: 205 }, (_, i) => `1:${projectNumber}:web:app${i}`);
+    it("should chunk requests in batches of 50 when given more than 50 app IDs", async () => {
+      const appIds = Array.from({ length: 105 }, (_, i) => `1:${projectNumber}:web:app${i}`);
       const getStub = sandbox.stub(client, "get");
-      getStub.onCall(0).resolves({
-        body: {
+      getStub.onCall(0).resolves(
+        mockResponse({
           configs: [
             {
               name: `projects/${projectNumber}/apps/${appIds[0]}/recaptchaEnterpriseConfig`,
               siteKey: "key-0",
             },
           ],
-        },
-      } as any);
-      getStub.onCall(1).resolves({ body: {} } as any);
-      getStub.onCall(2).resolves({
-        body: {
+        }),
+      );
+      getStub.onCall(1).resolves(mockResponse({}));
+      getStub.onCall(2).resolves(
+        mockResponse({
           configs: [
             {
-              name: `projects/${projectNumber}/apps/${appIds[204]}/recaptchaEnterpriseConfig`,
-              siteKey: "key-204",
+              name: `projects/${projectNumber}/apps/${appIds[104]}/recaptchaEnterpriseConfig`,
+              siteKey: "key-104",
             },
           ],
-        },
-      } as any);
+        }),
+      );
 
       const result = await batchGetProviderConfigs(projectNumber, "recaptcha-enterprise", appIds);
 
       expect(getStub.callCount).to.equal(3);
       expect(
         (getStub.getCall(0).args[1]?.queryParams as URLSearchParams).getAll("names"),
-      ).to.have.lengthOf(100);
+      ).to.have.lengthOf(50);
       expect(
         (getStub.getCall(1).args[1]?.queryParams as URLSearchParams).getAll("names"),
-      ).to.have.lengthOf(100);
+      ).to.have.lengthOf(50);
       expect(
         (getStub.getCall(2).args[1]?.queryParams as URLSearchParams).getAll("names"),
       ).to.deep.equal(
         appIds
-          .slice(200)
+          .slice(100)
           .map((id) => `projects/${projectNumber}/apps/${id}/recaptchaEnterpriseConfig`),
       );
       expect(result).to.deep.equal([
@@ -199,8 +205,8 @@ describe("appcheck", () => {
           siteKey: "key-0",
         },
         {
-          name: `projects/${projectNumber}/apps/${appIds[204]}/recaptchaEnterpriseConfig`,
-          siteKey: "key-204",
+          name: `projects/${projectNumber}/apps/${appIds[104]}/recaptchaEnterpriseConfig`,
+          siteKey: "key-104",
         },
       ]);
     });

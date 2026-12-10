@@ -32,7 +32,9 @@ interface BatchGetConfigsResponse {
 }
 
 const API_VERSION = "v1";
-const BATCH_GET_MAX_NAMES = 100;
+// Backend accepts up to 100 resource names per batchGet call; chunking at 50
+// keeps GET query strings around ~6 KB so they stay under 8 KB proxy URI limits.
+const BATCH_GET_MAX_NAMES = 50;
 
 export const client = new Client({
   urlPrefix: appCheckOrigin(),
@@ -187,25 +189,27 @@ export async function updateProviderConfig(
 }
 
 /**
- * Gets one provider config for the given apps, chunked in batches of up to 100
- * (the App Check API limit per batchGet request).
+ * Gets one provider config for the given apps, deduplicated and chunked in
+ * batches of up to 50 to stay well under both the 100-name API limit and common
+ * 8 KB proxy GET URI limits.
  *
- * Used by apps:list so a project with ten apps costs up to four calls instead
- * of forty. Returns an empty array without calling the API when `appIds` is empty.
+ * Used by apps:list so a project with ten apps costs up to two calls instead of
+ * twenty. Returns an empty array without calling the API when `appIds` is empty.
  */
 export async function batchGetProviderConfigs(
   projectNumber: string,
   provider: ProviderType,
-  appIds: string[],
+  appIds: readonly string[],
 ): Promise<ProviderConfig[]> {
-  if (appIds.length === 0) {
+  const uniqueAppIds = [...new Set(appIds)];
+  if (uniqueAppIds.length === 0) {
     return [];
   }
   const { configResource } = PROVIDER_META[provider];
   const chunkPromises = [];
-  for (let i = 0; i < appIds.length; i += BATCH_GET_MAX_NAMES) {
+  for (let i = 0; i < uniqueAppIds.length; i += BATCH_GET_MAX_NAMES) {
     const queryParams = new URLSearchParams();
-    for (const appId of appIds.slice(i, i + BATCH_GET_MAX_NAMES)) {
+    for (const appId of uniqueAppIds.slice(i, i + BATCH_GET_MAX_NAMES)) {
       queryParams.append("names", `projects/${projectNumber}/apps/${appId}/${configResource}`);
     }
     chunkPromises.push(
