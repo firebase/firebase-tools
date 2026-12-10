@@ -1,1 +1,2 @@
 - Improved the error shown when deploying to a Google Cloud project that does not have Firebase enabled (#10379)
+- Fixed emulator crashes from unhandled promise rejections in the Pub/Sub, Eventarc, and Storage rules emulators and in `functions:shell`.
