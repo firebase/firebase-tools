@@ -84,11 +84,6 @@ command
   .before(requireConfig)
   .before((options: Options) => {
     options.filteredTargets = filterTargets(options, [...VALID_DEPLOY_TARGETS]);
-    // Gate AI Logic deploys up front, before any target does prepare work or
-    // permissions are checked, so the error is immediate and clearly worded.
-    if (options.filteredTargets.includes("ailogic")) {
-      experiments.assertEnabled("ailogic", "deploy AI Logic resources");
-    }
     if (options.filteredTargets.includes("run")) {
       experiments.assertEnabled("directcloudrun", "deploy Cloud Run services");
     }
