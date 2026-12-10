@@ -1,1 +1,2 @@
 - Fixed 2nd gen event function deploys failing when the default compute service account was deleted, even though every function sets its own service account. (#10507)
+- Fixed emulator crashes from unhandled promise rejections in the Pub/Sub, Eventarc, and Storage rules emulators and in `functions:shell`.
