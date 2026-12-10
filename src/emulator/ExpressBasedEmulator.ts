@@ -21,11 +21,6 @@ export interface ExpressBasedEmulatorOptions {
  * life-cycle methods, make sure to call the super methods for those behaviors.
  */
 export abstract class ExpressBasedEmulator implements EmulatorInstance {
-  static PATH_EXPORT = "/_admin/export";
-  static PATH_DISABLE_FUNCTIONS = "/functions/disableBackgroundTriggers";
-  static PATH_ENABLE_FUNCTIONS = "/functions/enableBackgroundTriggers";
-  static PATH_EMULATORS = "/emulators";
-
   private destroyers = new Set<() => Promise<void>>();
 
   constructor(private options: ExpressBasedEmulatorOptions) {}
