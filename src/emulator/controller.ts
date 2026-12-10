@@ -3,6 +3,7 @@ import * as fs from "fs";
 import * as path from "path";
 import * as fsConfig from "../firestore/fsConfig";
 
+import { proxyURIForURL } from "../apiv2";
 import { logger } from "../logger";
 import { trackEmulator, trackGA4 } from "../track";
 import * as utils from "../utils";
@@ -15,6 +16,7 @@ import {
   Emulators,
   EMULATORS_SUPPORTED_BY_UI,
   isEmulator,
+  ListenSpec,
 } from "./types";
 import { Constants, FIND_AVAILBLE_PORT_BY_DEFAULT } from "./constants";
 import { EmulatableBackend, FunctionsEmulator } from "./functionsEmulator";
@@ -42,7 +44,7 @@ import { getStorageRulesConfig } from "./storage/rules/config";
 import { getDefaultDatabaseInstance } from "../getDefaultDatabaseInstance";
 import { getProjectDefaultAccount } from "../auth";
 import { Options } from "../options";
-import { ParsedTriggerDefinition } from "./functionsEmulatorShared";
+import { formatHost, ParsedTriggerDefinition } from "./functionsEmulatorShared";
 import { ExtensionsEmulator } from "./extensionsEmulator";
 import {
   isKitConfig,
@@ -612,6 +614,16 @@ export async function startAll(
         user: listenForEmulator,
       });
     }
+  }
+
+  // Every emulator has an address now. Warn before starting the rest, since
+  // some send requests to each other, or to themselves, while starting.
+  const proxyWarning = emulatorProxyWarning(listenForEmulator);
+  if (proxyWarning) {
+    hubLogger.logLabeled("WARN", "emulators", proxyWarning);
+  }
+
+  if (emulatableBackends.length) {
     const functionsLogger = EmulatorLogger.forEmulator(Emulators.FUNCTIONS);
     const functionsAddr = legacyGetFirstAddr(Emulators.FUNCTIONS);
 
@@ -1095,6 +1107,37 @@ export async function startAll(
   });
 
   return { deprecationNotices };
+}
+
+/**
+ * Returns a warning if the CLI would send requests to any of these emulators
+ * through a proxy, as apiv2 does while HTTPS_PROXY or HTTP_PROXY is set and
+ * NO_PROXY doesn't list the emulator's host. Exported for unit tests.
+ */
+export function emulatorProxyWarning(
+  listenForEmulator: Partial<Record<PortName, ListenSpec[]>>,
+): string | undefined {
+  const proxiedHosts = new Set<string>();
+  for (const [name, listen] of Object.entries(listenForEmulator)) {
+    if (!isEmulator(name) || !listen?.length) {
+      continue;
+    }
+    // The address other emulators connect to, as in EmulatorRegistry.url().
+    const host = utils.connectableHostname(listen[0].address);
+    const url = new URL(`http://${formatHost({ host, port: listen[0].port })}`);
+    if (proxyURIForURL(url)) {
+      proxiedHosts.add(host);
+    }
+  }
+  if (!proxiedHosts.size) {
+    return undefined;
+  }
+  // grpc-js, which the Admin SDK uses for Firestore, reads only no_proxy.
+  return (
+    "HTTPS_PROXY or HTTP_PROXY is set, so requests between the emulators will go through the " +
+    "proxy, and features such as Cloud Functions triggers may fail. To connect to the emulators " +
+    `directly, add ${[...proxiedHosts].join(",")} to NO_PROXY and no_proxy.`
+  );
 }
 
 /**

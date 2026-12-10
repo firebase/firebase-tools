@@ -227,7 +227,7 @@ export function bypassesProxy(
 }
 
 /** The proxy to send a request for this URL through, if any. */
-function proxyURIForURL(url: URL): string | undefined {
+export function proxyURIForURL(url: URL): string | undefined {
   const proxyURI = proxyURIFromEnv();
   if (!proxyURI || bypassesProxy(url)) {
     return undefined;

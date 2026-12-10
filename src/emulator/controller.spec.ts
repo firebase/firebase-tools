@@ -1,9 +1,9 @@
 import * as sinon from "sinon";
-import { Emulators } from "./types";
+import { Emulators, ListenSpec } from "./types";
 import { EmulatorRegistry } from "./registry";
 import { expect } from "chai";
 import { FakeEmulator } from "./testing/fakeEmulator";
-import { getListenConfig, shouldStart, startAll } from "./controller";
+import { emulatorProxyWarning, getListenConfig, shouldStart, startAll } from "./controller";
 import { Options } from "../options";
 import { FirebaseError } from "../error";
 import * as commandUtils from "./commandUtils";
@@ -132,6 +132,121 @@ describe("EmulatorController", () => {
       const options = createMockOptions("firestore,doesnotexist", { firestore: {} });
       await expect(startAll(options)).to.be.rejectedWith(/doesnotexist is not a valid emulator/);
       expect(logStub.called).to.be.false;
+    });
+  });
+
+  describe("emulatorProxyWarning", () => {
+    const envVars = [
+      "HTTPS_PROXY",
+      "https_proxy",
+      "HTTP_PROXY",
+      "http_proxy",
+      "NO_PROXY",
+      "no_proxy",
+    ];
+    const proxy = "http://127.0.0.1:3128";
+    function listen(address: string, port: number): ListenSpec[] {
+      return [{ address, port, family: address.includes(":") ? "IPv6" : "IPv4" }];
+    }
+    const listenForEmulator = {
+      hub: listen("127.0.0.1", 4400),
+      auth: listen("127.0.0.1", 9099),
+      functions: listen("127.0.0.1", 5001),
+      firestore: listen("::1", 8080),
+      // Not an emulator: the CLI never sends HTTP requests to this port.
+      "firestore.websocket": listen("::1", 9150),
+    };
+    let savedEnv: Record<string, string | undefined>;
+
+    beforeEach(() => {
+      savedEnv = {};
+      for (const name of envVars) {
+        savedEnv[name] = process.env[name];
+        delete process.env[name];
+      }
+    });
+
+    afterEach(() => {
+      for (const name of envVars) {
+        if (savedEnv[name] === undefined) {
+          delete process.env[name];
+        } else {
+          process.env[name] = savedEnv[name];
+        }
+      }
+    });
+
+    it("should not warn when no proxy is set", () => {
+      expect(emulatorProxyWarning(listenForEmulator)).to.be.undefined;
+    });
+
+    for (const name of ["HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy"]) {
+      it(`should warn when ${name} is set and NO_PROXY is not`, () => {
+        process.env[name] = proxy;
+        expect(emulatorProxyWarning(listenForEmulator)).to.include(
+          "add 127.0.0.1,::1 to NO_PROXY and no_proxy",
+        );
+      });
+    }
+
+    for (const name of ["NO_PROXY", "no_proxy"]) {
+      it(`should not warn when ${name} lists the emulator hosts`, () => {
+        process.env.HTTPS_PROXY = proxy;
+        process.env.HTTP_PROXY = proxy;
+        process.env[name] = "localhost,127.0.0.1,::1";
+        expect(emulatorProxyWarning(listenForEmulator)).to.be.undefined;
+      });
+    }
+
+    it("should not warn when NO_PROXY is *", () => {
+      process.env.HTTPS_PROXY = proxy;
+      process.env.NO_PROXY = "*";
+      expect(emulatorProxyWarning(listenForEmulator)).to.be.undefined;
+    });
+
+    it("should warn when NO_PROXY lists only localhost", () => {
+      process.env.HTTPS_PROXY = proxy;
+      process.env.NO_PROXY = "localhost";
+      expect(emulatorProxyWarning(listenForEmulator)).to.include("add 127.0.0.1,::1 to NO_PROXY");
+    });
+
+    it("should list only the hosts that NO_PROXY misses", () => {
+      process.env.HTTPS_PROXY = proxy;
+      process.env.NO_PROXY = "localhost,127.0.0.1";
+      expect(emulatorProxyWarning(listenForEmulator)).to.include("add ::1 to NO_PROXY");
+    });
+
+    it("should warn when NO_PROXY lists only some emulator ports", () => {
+      process.env.HTTPS_PROXY = proxy;
+      process.env.NO_PROXY = "127.0.0.1:9099,[::1]:8080";
+      expect(emulatorProxyWarning(listenForEmulator)).to.include("add 127.0.0.1 to NO_PROXY");
+    });
+
+    it("should not warn when NO_PROXY lists every emulator port", () => {
+      process.env.HTTPS_PROXY = proxy;
+      process.env.NO_PROXY = "127.0.0.1:4400,127.0.0.1:9099,127.0.0.1:5001,[::1]:8080";
+      expect(emulatorProxyWarning(listenForEmulator)).to.be.undefined;
+    });
+
+    it("should check the address other emulators connect to for a wildcard host", () => {
+      process.env.HTTPS_PROXY = proxy;
+      const wildcard = { hub: listen("0.0.0.0", 4400), auth: listen("::", 9099) };
+      expect(emulatorProxyWarning(wildcard)).to.include("add 127.0.0.1,::1 to NO_PROXY");
+      process.env.NO_PROXY = "127.0.0.1,::1";
+      expect(emulatorProxyWarning(wildcard)).to.be.undefined;
+    });
+
+    it("should not print the proxy URL, which may contain credentials", () => {
+      process.env.HTTPS_PROXY = "http://user:secret@proxy.example.com:3128";
+      const warning = emulatorProxyWarning(listenForEmulator);
+      expect(warning).to.be.a("string");
+      expect(warning).not.to.include("secret");
+      expect(warning).not.to.include("proxy.example.com");
+    });
+
+    it("should not warn when there are no emulators", () => {
+      process.env.HTTPS_PROXY = proxy;
+      expect(emulatorProxyWarning({})).to.be.undefined;
     });
   });
 
