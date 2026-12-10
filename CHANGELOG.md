@@ -1,1 +1,2 @@
 - Fixed emulator crashes from unhandled promise rejections in the Pub/Sub, Eventarc, and Storage rules emulators and in `functions:shell`.
+- Crashlytics CLI enum flags (`--error-types`, `--signals`, `--device-form-factors`) now accept values in any case (e.g. `fatal`).
