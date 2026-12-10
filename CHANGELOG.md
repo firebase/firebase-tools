@@ -1,1 +1,2 @@
 - Fixed the Functions emulator failing to load ES module functions that use top-level await. (#8589)
+- Fixed emulator crashes from unhandled promise rejections in the Pub/Sub, Eventarc, and Storage rules emulators and in `functions:shell`.
