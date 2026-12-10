@@ -669,6 +669,7 @@ describe("promptForCodebaseChange", () => {
       backend.empty(),
     );
     expect(confirmStub).not.to.have.been.called;
+    expect(logWarningSpy).not.to.have.been.called;
   });
 
   it("does not prompt for a same-named function in another region", async () => {
@@ -678,6 +679,7 @@ describe("promptForCodebaseChange", () => {
       backend.of(existing),
     );
     expect(confirmStub).not.to.have.been.called;
+    expect(logWarningSpy).not.to.have.been.called;
   });
 
   it("treats a missing codebase as the default codebase", async () => {
@@ -709,6 +711,24 @@ describe("promptForCodebaseChange", () => {
         backend.of({ ...SAMPLE_ENDPOINT, codebase: undefined }),
       ),
     ).to.be.rejectedWith(FirebaseError, /--force/);
+    expect(logWarningSpy.firstCall.args[1]).to.include("from codebase default to host");
+  });
+
+  it("lists every moved function in sorted order", async () => {
+    const bar: backend.Endpoint = { ...SAMPLE_ENDPOINT, id: "bar" };
+    const foo: backend.Endpoint = { ...SAMPLE_ENDPOINT, id: "foo" };
+    await expect(
+      functionPrompts.promptForCodebaseChange(
+        { ...SAMPLE_OPTIONS, nonInteractive: true },
+        backend.of({ ...foo, codebase: "host" }, { ...bar, codebase: "host" }),
+        backend.of({ ...foo, codebase: "app" }, { ...bar, codebase: undefined }),
+      ),
+    ).to.be.rejectedWith(FirebaseError, /--force/);
+    const message = logWarningSpy.firstCall.args[1] as string;
+    const barLine = message.indexOf("bar(us-central1) (from codebase default to host)");
+    const fooLine = message.indexOf("foo(us-central1) (from codebase app to host)");
+    expect(barLine).to.be.greaterThan(-1);
+    expect(fooLine).to.be.greaterThan(barLine);
   });
 
   it("proceeds without prompting when --force is passed", async () => {
