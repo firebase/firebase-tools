@@ -199,6 +199,41 @@ describe("database:get", () => {
     expect(loggerInfoStub.firstCall.args[0]).to.include("Edition");
     expect(loggerInfoStub.firstCall.args[0]).to.include("STANDARD");
   });
+
+  it("should display realtime updates and data access modes when present", () => {
+    const database: API.DatabaseResp = {
+      ...BASE_DATABASE,
+      databaseEdition: API.DatabaseEdition.ENTERPRISE,
+      realtimeUpdatesMode: API.RealtimeUpdatesMode.DISABLED,
+      firestoreDataAccessMode: API.DataAccessMode.ENABLED,
+      mongodbCompatibleDataAccessMode: API.DataAccessMode.ENABLED,
+    };
+
+    printer.prettyPrintDatabase(database);
+
+    const output = loggerInfoStub.firstCall.args[0] as string;
+    expect(output).to.include("Realtime Updates Mode");
+    expect(output).to.include("REALTIME_UPDATES_MODE_DISABLED");
+    expect(output).to.include("Firestore Data Access Mode");
+    expect(output).to.include("MongoDB Compatible Data Access Mode");
+    expect(output).to.include("DATA_ACCESS_MODE_ENABLED");
+  });
+
+  it("should omit realtime updates and data access mode rows when unset or unspecified", () => {
+    const database: API.DatabaseResp = {
+      ...BASE_DATABASE,
+      realtimeUpdatesMode: undefined,
+      firestoreDataAccessMode: undefined,
+      mongodbCompatibleDataAccessMode: API.DataAccessMode.UNSPECIFIED,
+    };
+
+    printer.prettyPrintDatabase(database);
+
+    const output = loggerInfoStub.firstCall.args[0] as string;
+    expect(output).to.not.include("Realtime Updates Mode");
+    expect(output).to.not.include("Firestore Data Access Mode");
+    expect(output).to.not.include("MongoDB Compatible Data Access Mode");
+  });
 });
 
 describe("database:list", () => {
