@@ -1,1 +1,2 @@
 - Changed functions deploys to ask for confirmation before updating an existing function that belongs to a different codebase, and to refuse in non-interactive mode unless `--force` is passed. Previously the function was silently taken over. (#11670)
+- Fixed emulator crashes from unhandled promise rejections in the Pub/Sub, Eventarc, and Storage rules emulators and in `functions:shell`.
