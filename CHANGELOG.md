@@ -1,4 +1,4 @@
-- [BREAKING] Validate task queue function names against Cloud Tasks queue ID rules before deploy, and allow deleting existing task queue functions with invalid queue IDs (#10834).
+- [BREAKING] Added deploy-time validation for task queue function names against Cloud Tasks queue ID rules, and fixed deletion of existing task queue functions with invalid queue IDs (#7365).
 - Updated `ws` to `^8.23.0` to resolve GHSA-37g9-w4hg-h9qr.
 - Updated `tar` to `^8.1.2` to resolve `tar` security advisories.
 - [BREAKING] Removed support for running emulators with Java versions prior to 25.
