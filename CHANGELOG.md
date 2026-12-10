@@ -1,1 +1,2 @@
 - Fixed the Functions emulator with `--inspect-functions` sometimes running the previously called function.
+- Fixed emulator crashes from unhandled promise rejections in the Pub/Sub, Eventarc, and Storage rules emulators and in `functions:shell`.
