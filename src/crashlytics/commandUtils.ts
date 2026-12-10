@@ -42,6 +42,34 @@ export interface CrashlyticsFilterCommandOptions extends CrashlyticsCommandOptio
 }
 
 /**
+ * Shared `--app` option description. Marked "(required)" in `--help` because every Crashlytics
+ * command enforces it at runtime via `requireAppId` (which also prints an `apps:list` hint, so we
+ * intentionally don't use Commander's `requiredOption`).
+ */
+export const APP_OPTION_DESCRIPTION = "the Firebase App ID (required)";
+
+/** Shared `-o, --output` option description, which also points to the global `--json` flag. */
+export const OUTPUT_OPTION_DESCRIPTION =
+  "write raw JSON output to a file (use --json to print JSON to stdout instead)";
+
+/**
+ * Footer appended to every Crashlytics command's `--help`. The global `-j, --json` flag is defined
+ * on the root program, so Commander never lists it in subcommand `--help` output.
+ */
+export const JSON_OUTPUT_HELP = `Machine-readable output:
+  Pass the global --json flag to print the raw API response as JSON to stdout
+  (wrapped as {"status": "success", "result": ...}), or -o, --output <path> to write
+  the raw JSON response to a file.`;
+
+/**
+ * Builds the `--help` text for a Crashlytics command, appending the shared `--json` footer.
+ */
+export function crashlyticsHelp(body?: string): string {
+  const trimmed = body?.trim();
+  return trimmed ? `${trimmed}\n\n${JSON_OUTPUT_HELP}` : JSON_OUTPUT_HELP;
+}
+
+/**
  * Validates that `--app <appId>` was provided and returns the trimmed App ID.
  */
 export function requireAppId(options: CrashlyticsCommandOptions): string {
@@ -227,12 +255,23 @@ function parseTimeOption(raw: string | undefined, flagName: string): string | un
   return date.toISOString();
 }
 
+export interface EventFilterOptionsConfig {
+  /** Marks `--issue-id` as "(required)" in `--help` (enforcement stays in the command's action). */
+  requireIssueId?: boolean;
+}
+
 /**
  * Registers the shared Crashlytics event filter flags on a CLI Command.
  */
-export function withEventFilterOptions(command: Command): Command {
+export function withEventFilterOptions(
+  command: Command,
+  config: EventFilterOptionsConfig = {},
+): Command {
   return command
-    .option("--issue-id <id>", "filter by Crashlytics issue ID")
+    .option(
+      "--issue-id <id>",
+      `filter by Crashlytics issue ID${config.requireIssueId ? " (required)" : ""}`,
+    )
     .option("--variant-id <id>", "filter by issue variant ID (mobile only)")
     .option(
       "--versions <list>",

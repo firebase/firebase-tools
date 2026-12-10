@@ -47,6 +47,15 @@ describe("crashlytics:events:list", () => {
     sinon.restore();
   });
 
+  it("should explain in --help which ID to pass to crashlytics:events:get", () => {
+    const helpText = Reflect.get(command, "helpText") as string;
+    expect(helpText).to.include(
+      `To fetch a listed event with 'crashlytics:events:get', pass the last segment of its "name"`,
+    );
+    expect(helpText).to.include("<sessionId>_<eventId> for Android/Apple apps");
+    expect(helpText).to.include('not the numeric "eventId" field');
+  });
+
   it("should require --issue-id, even when --variant-id is set", async () => {
     for (const app of [appId, "1:1234567890:web:abcdef", "1:1234567890:macos:abcdef"]) {
       await expect(command.runner()({ app })).to.be.rejectedWith(

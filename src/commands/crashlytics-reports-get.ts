@@ -2,6 +2,9 @@ import * as Table from "cli-table3";
 
 import { Command } from "../command";
 import {
+  APP_OPTION_DESCRIPTION,
+  crashlyticsHelp,
+  OUTPUT_OPTION_DESCRIPTION,
   CrashlyticsFilterCommandOptions,
   parseEventFilters,
   parsePositiveIntOption,
@@ -297,7 +300,7 @@ function parseReportFilterOption(
 
 export const command = withEventFilterOptions(new Command("crashlytics:reports:get <report>"))
   .description("get a Crashlytics report, such as top issues or top versions")
-  .option("--app <appId>", "the Firebase App ID")
+  .option("--app <appId>", APP_OPTION_DESCRIPTION)
   .option(
     "--filter <expression>",
     "custom key filter expression for web reports (e.g. 'custom_keys.env = \"prod\"'; not supported for topIssues). " +
@@ -307,10 +310,10 @@ export const command = withEventFilterOptions(new Command("crashlytics:reports:g
     "-n, --limit <number>",
     `maximum number of groups to return (1-${MAX_LIMIT}, default: ${DEFAULT_LIMIT})`,
   )
-  .option("-o, --output <path>", "write raw JSON output to a file")
+  .option("-o, --output <path>", OUTPUT_OPTION_DESCRIPTION)
   .withForce("overwrite output file without prompting")
   .help(
-    `Gets a Crashlytics report: event, user, and session counts grouped by a dimension such as
+    crashlyticsHelp(`Gets a Crashlytics report: event, user, and session counts grouped by a dimension such as
 issue, version, operating system, device, browser, or custom key.
 
 Available reports differ between Android/Apple and web apps. Run
@@ -333,7 +336,7 @@ Examples:
   firebase crashlytics:reports:get --app <appId> --limit 5 --error-types FATAL topIssues
   firebase crashlytics:reports:get --app <appId> --issue-id <issueId> topVariants
   firebase crashlytics:reports:get --app <appId> --start-time 2026-11-01T00:00:00Z appSummary
-  firebase crashlytics:reports:get --app <webAppId> --filter 'custom_keys.env = "prod"' topVersions`,
+  firebase crashlytics:reports:get --app <webAppId> --filter 'custom_keys.env = "prod"' topVersions`),
   )
   .before(requireAuth)
   .action(async (reportName: string, options: ReportsGetOptions): Promise<Report> => {

@@ -22,6 +22,9 @@ export const DEFAULT_MAX_FRAMES = 20;
 const DEFAULT_MAX_LOGS = 100;
 const DEFAULT_MAX_BREADCRUMBS = 10;
 
+/** Maximum number of events per BatchGetEvents call, also enforced by the API. */
+export const MAX_BATCH_GET_EVENTS = 100;
+
 export interface EventFormatOptions {
   /** Maximum number of stack frames per thread/exception/error (default: 20). */
   maxFrames?: number;
@@ -106,7 +109,11 @@ export async function batchGetEvents(
   eventNames: string[],
 ): Promise<BatchGetEventsResponse> {
   const requestProjectNumber = parseProjectNumber(appId);
-  if (eventNames.length > 100) throw new FirebaseError("Too many events in batchGet request");
+  if (eventNames.length > MAX_BATCH_GET_EVENTS) {
+    throw new FirebaseError(
+      `A maximum of ${MAX_BATCH_GET_EVENTS} events can be retrieved in a batch.`,
+    );
+  }
   logger.debug(
     `[crashlytics] batchGetEvents called with appId: ${appId}, eventNames: ${eventNames.join(", ")}`,
   );

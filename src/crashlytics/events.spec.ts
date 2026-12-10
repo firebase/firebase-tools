@@ -8,6 +8,7 @@ import {
   listEvents,
   batchGetEvents,
   normalizeEventResourceName,
+  MAX_BATCH_GET_EVENTS,
   formatFrames,
   toText,
 } from "./events";
@@ -151,6 +152,12 @@ describe("events", () => {
       expect(() =>
         normalizeEventResourceName(webAppId, `projects/my-project-id/apps/${appId}/events/evt_1`),
       ).to.throw(FirebaseError, "Invalid event resource name");
+    });
+  });
+
+  describe("MAX_BATCH_GET_EVENTS", () => {
+    it("should match the API's 100-event BatchGetEvents limit", () => {
+      expect(MAX_BATCH_GET_EVENTS).to.equal(100);
     });
   });
 
@@ -419,7 +426,7 @@ describe("events", () => {
       );
       await expect(batchGetEvents(appId, tooManyEventNames)).to.be.rejectedWith(
         FirebaseError,
-        "Too many events in batchGet request",
+        "A maximum of 100 events can be retrieved in a batch.",
       );
     });
   });
