@@ -1070,7 +1070,7 @@ export function toLowerSnakeCase(s: string): string {
  *
  * @param key - The string or byte array to hash.
  * @param seed - Optional seed value (default is 0).
- * @returns A 32-bit positive integer hash value.
+ * @return A 32-bit positive integer hash value.
  */
 export function murmurHashV3(key: string | Uint8Array, seed = 0): number {
   if (typeof key === "string") {

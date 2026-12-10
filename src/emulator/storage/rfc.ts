@@ -3,7 +3,7 @@
  *  - https://datatracker.ietf.org/doc/html/rfc5987
  *  - https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/encodeURIComponent#examples
  *
- * @returns RFC5987 encoded string
+ * @return RFC5987 encoded string
  */
 export function encodeRFC5987(str: string): string {
   return encodeURIComponent(str)

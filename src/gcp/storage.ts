@@ -596,7 +596,7 @@ export async function listBuckets(projectId: string): Promise<BucketResponse[]> 
 /**
  * Find the service account for the Cloud Storage Resource
  * @param {string} projectId the project identifier
- * @returns:
+ * @return An object of the form:
  * {
  *  "email_address": string,
  *  "kind": "storage#serviceAccount",

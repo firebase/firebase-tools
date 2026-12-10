@@ -60,7 +60,7 @@ const matchesServiceAccounts = (target: ServiceAccounts) => (test: ServiceAccoun
 
 /**
  * Given a list of BackendMetadata, creates the JSON necessary to power a cli table.
- * @returns a tuple where the first element is column names and the second element is rows.
+ * @return a tuple where the first element is column names and the second element is rows.
  */
 export function tableForBackends(
   metadata: BackendMetadata[],
