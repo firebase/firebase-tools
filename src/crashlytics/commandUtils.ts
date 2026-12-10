@@ -98,9 +98,29 @@ export function parsePositiveIntOption(
   return parsed;
 }
 
+async function confirmOverwriteIfExists(
+  outputPath: string,
+  options: CrashlyticsCommandOptions,
+): Promise<boolean> {
+  if (options.force || !fs.existsSync(outputPath)) {
+    return true;
+  }
+  if (options.nonInteractive || prompt.isNonInteractive()) {
+    throw new FirebaseError(`File ${outputPath} already exists. Pass --force to overwrite.`, {
+      exit: 1,
+    });
+  }
+  return prompt.confirm({
+    message: `File ${outputPath} already exists. Overwrite?`,
+    nonInteractive: options.nonInteractive,
+  });
+}
+
 /**
  * Writes raw JSON to `options.output` (`-o, --output <path>`) when requested,
  * prompting for confirmation if the destination file already exists unless `--force` is set.
+ * In non-interactive mode (`--non-interactive`, `--json`, or no TTY), an existing file is only
+ * overwritten with `--force`; otherwise an actionable error pointing at `--force` is thrown.
  * @return true if `-o, --output` was specified (whether written or aborted), false otherwise.
  */
 export async function writeOutputFileIfRequested(
@@ -114,16 +134,9 @@ export async function writeOutputFileIfRequested(
     throw new FirebaseError("Must specify a file path for '-o, --output <path>'.", { exit: 1 });
   }
   const outputPath = options.output.trim();
-  if (fs.existsSync(outputPath)) {
-    const shouldOverwrite = await prompt.confirm({
-      message: `File ${outputPath} already exists. Overwrite?`,
-      force: options.force,
-      nonInteractive: options.nonInteractive,
-    });
-    if (!shouldOverwrite) {
-      logger.info("Aborted writing output file.");
-      return true;
-    }
+  if (!(await confirmOverwriteIfExists(outputPath, options))) {
+    logger.info("Aborted writing output file.");
+    return true;
   }
   try {
     fs.outputFileSync(outputPath, `${JSON.stringify(data, null, 2)}\n`, "utf8");

@@ -95,16 +95,14 @@ export function load(client: CLIClient): CLIClient {
   client.crashlytics.heapdumps.enable = loadCommand("crashlytics-heapdumps-enable");
   client.crashlytics.heapdumps.disable = loadCommand("crashlytics-heapdumps-disable");
   client.crashlytics.heapdumps.status = loadCommand("crashlytics-heapdumps-status");
-  if (experiments.isEnabled("crashlyticscli")) {
-    client.crashlytics.issues = {};
-    client.crashlytics.issues.get = loadCommand("crashlytics-issues-get");
-    client.crashlytics.events = {};
-    client.crashlytics.events.list = loadCommand("crashlytics-events-list");
-    client.crashlytics.events.get = loadCommand("crashlytics-events-get");
-    client.crashlytics.reports = {};
-    client.crashlytics.reports.list = loadCommand("crashlytics-reports-list");
-    client.crashlytics.reports.get = loadCommand("crashlytics-reports-get");
-  }
+  client.crashlytics.issues = {};
+  client.crashlytics.issues.get = loadCommand("crashlytics-issues-get");
+  client.crashlytics.events = {};
+  client.crashlytics.events.list = loadCommand("crashlytics-events-list");
+  client.crashlytics.events.get = loadCommand("crashlytics-events-get");
+  client.crashlytics.reports = {};
+  client.crashlytics.reports.list = loadCommand("crashlytics-reports-list");
+  client.crashlytics.reports.get = loadCommand("crashlytics-reports-get");
   client.database = {};
   client.database.get = loadCommand("database-get");
   client.database.import = loadCommand("database-import");
@@ -128,6 +126,11 @@ export function load(client: CLIClient): CLIClient {
   client.database.settings.set = loadCommand("database-settings-set");
   client.database.update = loadCommand("database-update");
   client.deploy = loadCommand("deploy");
+  client.developerknowledge = {};
+  client.developerknowledge.answer = loadCommand("developerknowledge-answer");
+  client.developerknowledge.documents = {};
+  client.developerknowledge.documents.get = loadCommand("developerknowledge-documents-get");
+  client.developerknowledge.documents.search = loadCommand("developerknowledge-documents-search");
   client.emulators = {};
   client.emulators.exec = loadCommand("emulators-exec");
   client.emulators.export = loadCommand("emulators-export");
@@ -267,24 +270,20 @@ export function load(client: CLIClient): CLIClient {
       client.apphosting.rollouts.list = loadCommand("apphosting-rollouts-list");
     }
   }
-  // Gated behind the `ailogic` experiment until the underlying API is API-council
-  // approved, since the surface may still change.
-  if (experiments.isEnabled("ailogic")) {
-    client.ailogic = {};
-    client.ailogic.providers = {};
-    client.ailogic.providers.enable = loadCommand("ailogic-providers-enable");
-    client.ailogic.providers.disable = loadCommand("ailogic-providers-disable");
-    client.ailogic.providers.list = loadCommand("ailogic-providers-list");
-    client.ailogic.config = {};
-    client.ailogic.config.get = loadCommand("ailogic-config-get");
-    client.ailogic.config.set = loadCommand("ailogic-config-set");
-    client.ailogic.templates = {};
-    client.ailogic.templates.list = loadCommand("ailogic-templates-list");
-    client.ailogic.templates.get = loadCommand("ailogic-templates-get");
-    client.ailogic.templates.delete = loadCommand("ailogic-templates-delete");
-    client.ailogic.templates.lock = loadCommand("ailogic-templates-lock");
-    client.ailogic.templates.unlock = loadCommand("ailogic-templates-unlock");
-  }
+  client.ailogic = {};
+  client.ailogic.providers = {};
+  client.ailogic.providers.enable = loadCommand("ailogic-providers-enable");
+  client.ailogic.providers.disable = loadCommand("ailogic-providers-disable");
+  client.ailogic.providers.list = loadCommand("ailogic-providers-list");
+  client.ailogic.config = {};
+  client.ailogic.config.get = loadCommand("ailogic-config-get");
+  client.ailogic.config.set = loadCommand("ailogic-config-set");
+  client.ailogic.templates = {};
+  client.ailogic.templates.list = loadCommand("ailogic-templates-list");
+  client.ailogic.templates.get = loadCommand("ailogic-templates-get");
+  client.ailogic.templates.delete = loadCommand("ailogic-templates-delete");
+  client.ailogic.templates.lock = loadCommand("ailogic-templates-lock");
+  client.ailogic.templates.unlock = loadCommand("ailogic-templates-unlock");
 
   client.login = loadCommand("login");
   client.login.add = loadCommand("login-add");
