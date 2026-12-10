@@ -29,6 +29,44 @@ describe("commands/index", () => {
     sinon.restore();
   });
 
+  it("registers all ailogic:* commands with no experiments enabled", () => {
+    sinon.stub(experiments, "isEnabled").returns(false);
+
+    const program = new Program();
+    const client = load({
+      cli: program as CLIClient["cli"],
+      errorOut: sinon.stub(),
+    });
+
+    const ailogic = client.ailogic as {
+      providers?: Record<string, unknown>;
+      config?: Record<string, unknown>;
+      templates?: Record<string, unknown>;
+    };
+    const expectedCommands: Array<[string, unknown]> = [
+      ["ailogic:providers:enable", ailogic?.providers?.enable],
+      ["ailogic:providers:disable", ailogic?.providers?.disable],
+      ["ailogic:providers:list", ailogic?.providers?.list],
+      ["ailogic:config:get", ailogic?.config?.get],
+      ["ailogic:config:set", ailogic?.config?.set],
+      ["ailogic:templates:list", ailogic?.templates?.list],
+      ["ailogic:templates:get", ailogic?.templates?.get],
+      ["ailogic:templates:delete", ailogic?.templates?.delete],
+      ["ailogic:templates:lock", ailogic?.templates?.lock],
+      ["ailogic:templates:unlock", ailogic?.templates?.unlock],
+    ];
+
+    for (const [name, mod] of expectedCommands) {
+      expect(isCommandModule(mod), `${name} should be a loaded CommandModule`).to.be.true;
+      if (isCommandModule(mod)) {
+        mod.load();
+      }
+    }
+
+    const registeredNames = program.commands.map((cmd: { name: () => string }) => cmd.name());
+    expect(registeredNames).to.include.members(expectedCommands.map(([name]) => name));
+  });
+
   it("loads all registered commands including experiment-gated commands without error", () => {
     sinon.stub(experiments, "isEnabled").returns(true);
     const program = new Program();
@@ -86,6 +124,58 @@ describe("commands/index", () => {
       "appcheck:debugtokens:list",
       "appcheck:debugtokens:prune",
       "appcheck:debugtokens:delete",
+    ]);
+  });
+  it("registers the read-only crashlytics commands without any experiment enabled", () => {
+    sinon.stub(experiments, "isEnabled").returns(false);
+    const client = load({
+      cli: new Program() as CLIClient["cli"],
+      errorOut: sinon.stub(),
+    });
+
+    const crashlytics = client.crashlytics as Record<string, Record<string, unknown>>;
+    for (const [group, command] of [
+      ["issues", "get"],
+      ["events", "list"],
+      ["events", "get"],
+      ["reports", "list"],
+      ["reports", "get"],
+    ]) {
+      expect(isCommandModule(crashlytics[group]?.[command]), `crashlytics:${group}:${command}`).to
+        .be.true;
+    }
+  });
+
+  it("registers developerknowledge commands", () => {
+    const program = new Program();
+    const client = load({
+      cli: program as CLIClient["cli"],
+      errorOut: sinon.stub(),
+    });
+
+    const dk = client.developerknowledge as {
+      answer?: unknown;
+      documents?: Record<string, unknown>;
+    };
+    expect(isCommandModule(dk.answer)).to.be.true;
+    expect(dk.documents).to.be.an("object");
+    expect(Object.keys(dk.documents ?? {})).to.have.members(["get", "search"]);
+
+    if (isCommandModule(dk.answer)) {
+      dk.answer.load();
+    }
+    for (const cmdModule of Object.values(dk.documents ?? {})) {
+      expect(isCommandModule(cmdModule)).to.be.true;
+      if (isCommandModule(cmdModule)) {
+        cmdModule.load();
+      }
+    }
+
+    const registeredNames = program.commands.map((cmd: { name: () => string }) => cmd.name());
+    expect(registeredNames).to.include.members([
+      "developerknowledge:answer",
+      "developerknowledge:documents:get",
+      "developerknowledge:documents:search",
     ]);
   });
 });
