@@ -142,6 +142,16 @@ describe("validate", () => {
       }).to.throw(FirebaseError, /dummy_function/);
     });
 
+    it("should list each invalid task queue function name once across regions", () => {
+      const endpoints: backend.Endpoint[] = [
+        { ...ENDPOINT_BASE, id: "dummy_function", region: "us-central1", taskQueueTrigger: {} },
+        { ...ENDPOINT_BASE, id: "dummy_function", region: "europe-west1", taskQueueTrigger: {} },
+      ];
+      expect(() => {
+        validate.taskQueueFunctionNamesAreValid(endpoints);
+      }).to.throw(FirebaseError, /name\(s\) dummy_function cannot/);
+    });
+
     it("should ignore underscores in non-task-queue function names", () => {
       const endpoints: backend.Endpoint[] = [
         { ...ENDPOINT_BASE, id: "dummy_function", httpsTrigger: {} },

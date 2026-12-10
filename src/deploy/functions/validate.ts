@@ -368,14 +368,20 @@ export function functionIdsAreValid(functions: { id: string; platform: string }[
  * @throws { FirebaseError } Task queue function names must be valid Cloud Tasks queue IDs.
  */
 export function taskQueueFunctionNamesAreValid(endpoints: backend.Endpoint[]): void {
-  const invalidIds = endpoints
-    .filter(backend.isTaskQueueTriggered)
-    .filter((ep) => !cloudtasks.isValidQueueId(ep.id));
+  const invalidIds = [
+    ...new Set(
+      endpoints
+        .filter(backend.isTaskQueueTriggered)
+        .filter((ep) => !cloudtasks.isValidQueueId(ep.id))
+        .map((ep) => ep.id),
+    ),
+  ];
   if (invalidIds.length !== 0) {
     const msg =
-      `Task queue function name(s) ${invalidIds.map((ep) => ep.id).join(", ")} cannot be used as ` +
+      `Task queue function name(s) ${invalidIds.join(", ")} cannot be used as ` +
       `Cloud Tasks queue IDs. Rename each function to use only letters, numbers, and hyphens. ` +
-      `In Python, use camelCase (for example, myTaskFunction) or a single word.`;
+      `In Python, use camelCase (for example, myTaskFunction) or a single word. ` +
+      `Previously deployed functions with invalid names can be removed via firebase deploy or firebase functions:delete.`;
     throw new FirebaseError(msg);
   }
 }
