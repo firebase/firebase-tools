@@ -113,7 +113,7 @@ describe("Fabricator", () => {
   const storage: gcfNSV2.StorageSource = {
     bucket: "bucket",
     object: "object",
-    generation: 42,
+    generation: "42",
   };
   const ctorArgs: fabricator.FabricatorArgs = {
     executor: new executor.InlineExecutor(),
@@ -865,6 +865,13 @@ describe("Fabricator", () => {
 
       await fab.createV2Function(ep, new scraper.SourceTokenScraper());
       expect(run.setInvokerCreate).to.not.have.been.called;
+      expect(gcfv2.createFunction).to.have.been.calledWithMatch({
+        buildConfig: {
+          source: {
+            storageSource: storage,
+          },
+        },
+      });
     });
   });
 
@@ -987,6 +994,13 @@ describe("Fabricator", () => {
 
       await fab.updateV2Function(ep, new scraper.SourceTokenScraper());
       expect(run.setInvokerUpdate).to.not.have.been.called;
+      expect(gcfv2.updateFunction).to.have.been.calledWithMatch({
+        buildConfig: {
+          source: {
+            storageSource: storage,
+          },
+        },
+      });
     });
 
     it("updates invoker to public on Node updates when explicitly null", async () => {
@@ -1010,6 +1024,13 @@ describe("Fabricator", () => {
 
       await fab.updateV2Function(ep, new scraper.SourceTokenScraper());
       expect(run.setInvokerUpdate).to.not.have.been.called;
+      expect(gcfv2.updateFunction).to.have.been.calledWithMatch({
+        buildConfig: {
+          source: {
+            storageSource: storage,
+          },
+        },
+      });
     });
 
     it("tries to grab new token on abort", async () => {
@@ -2003,6 +2024,13 @@ describe("Fabricator", () => {
             containers: [
               sinon.match({
                 baseImageUri: "gcr.io/base-v2",
+                sourceCode: {
+                  cloudStorageSource: {
+                    bucket: "bucket",
+                    object: "object",
+                    generation: "42",
+                  },
+                },
               }),
             ],
           },

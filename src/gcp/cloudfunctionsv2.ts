@@ -47,6 +47,12 @@ export type RetryPolicy =
   | "RETRY_POLICY_DO_NOT_RETRY"
   | "RETRY_POLICY_RETRY";
 
+export interface SourceProvenance {
+  resolvedStorageSource?: StorageSource;
+  resolvedRepoSource?: RepoSource;
+  gitUri?: string;
+}
+
 /** Settings for building a container out of the customer source. */
 export interface BuildConfig {
   runtime?: supported.Runtime;
@@ -58,12 +64,13 @@ export interface BuildConfig {
   // Output only
   build?: string;
   workerPool?: string;
+  sourceProvenance?: SourceProvenance;
 }
 
 export interface StorageSource {
   bucket: string;
   object: string;
-  generation?: number;
+  generation?: string;
 }
 
 export interface RepoSource {
@@ -399,13 +406,15 @@ export async function updateFunction(cloudFunction: InputCloudFunction): Promise
     LOG_EXECUTION_ID: "true",
   };
   // Keys in labels and environmentVariables and secretEnvironmentVariables are user defined, so we don't recurse
-  // for field masks.
+  // for field masks. Don't recurse into buildConfig.source so that storageSource (including generation) is
+  // replaced atomically rather than leaving a stale generation on the server.
   const fieldMasks = proto.fieldMasks(
     cloudFunction,
     /* doNotRecurseIn...=*/ "labels",
     "serviceConfig.environmentVariables",
     "serviceConfig.secretEnvironmentVariables",
     "buildConfig.environmentVariables",
+    "buildConfig.source",
   );
 
   try {
@@ -458,9 +467,9 @@ export function functionFromEndpoint(endpoint: backend.Endpoint): InputCloudFunc
     buildConfig: {
       runtime: endpoint.runtime || undefined,
       entryPoint: endpoint.entryPoint,
-      source: {
-        storageSource: endpoint.source?.storageSource,
-      },
+      source: endpoint.source?.storageSource
+        ? { storageSource: endpoint.source.storageSource }
+        : endpoint.source || {},
       // We don't use build environment variables,
       environmentVariables: {},
     },
@@ -724,6 +733,26 @@ export function endpointFromFunction(gcfFunction: OutputCloudFunction): backend.
     logger.debug("GCFv2 function has a deprecated runtime:", JSON.stringify(gcfFunction, null, 2));
   }
 
+  let source = gcfFunction.buildConfig?.source;
+  const storageSource = source?.storageSource;
+  const resolvedStorageSource = gcfFunction.buildConfig?.sourceProvenance?.resolvedStorageSource;
+  if (
+    storageSource &&
+    (!storageSource.generation || storageSource.generation === "0") &&
+    resolvedStorageSource?.generation &&
+    resolvedStorageSource.generation !== "0" &&
+    resolvedStorageSource.bucket === storageSource.bucket &&
+    resolvedStorageSource.object === storageSource.object
+  ) {
+    source = {
+      ...source,
+      storageSource: {
+        ...storageSource,
+        generation: resolvedStorageSource.generation,
+      },
+    };
+  }
+
   const endpoint: backend.Endpoint = {
     platform: "gcfv2",
     id,
@@ -732,7 +761,7 @@ export function endpointFromFunction(gcfFunction: OutputCloudFunction): backend.
     ...trigger,
     entryPoint: gcfFunction.buildConfig?.entryPoint || "",
     runtime: gcfFunction.buildConfig?.runtime || undefined,
-    source: gcfFunction.buildConfig?.source,
+    source,
   };
   if (gcfFunction.serviceConfig) {
     proto.copyIfPresent(

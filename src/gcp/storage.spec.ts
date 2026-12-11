@@ -346,4 +346,63 @@ describe("storage", () => {
       ).to.be.rejectedWith(FirebaseError, "Expected a file name ending in .zip");
     });
   });
+
+  describe("upload", () => {
+    let clientRequestStub: sinon.SinonStub;
+
+    afterEach(() => {
+      sinon.restore();
+    });
+
+    it("should return x-goog-generation header from upload response", async () => {
+      clientRequestStub = sinon.stub(Client.prototype, "request").resolves({
+        status: 200,
+        response: new Response(null, {
+          headers: new Headers({
+            "x-goog-generation": "1730285369954566",
+          }),
+        }),
+        body: {},
+      });
+      const source = {
+        file: "/path/to/source.zip",
+        stream: new Readable({
+          read() {
+            this.push(null);
+          },
+        }),
+      };
+
+      const result = await storage.upload(
+        source,
+        "https://storage.googleapis.com/bucket/object.zip?GoogleAccessId=test",
+        undefined,
+        true,
+      );
+
+      expect(result).to.deep.equal({ generation: "1730285369954566" });
+      expect(clientRequestStub).to.be.calledOnce;
+    });
+
+    it("should return null generation when header is absent", async () => {
+      clientRequestStub = sinon.stub(Client.prototype, "request").resolves({
+        status: 200,
+        response: new Response(null),
+        body: {},
+      });
+      const source = {
+        file: "/path/to/source.zip",
+        stream: new Readable({
+          read() {
+            this.push(null);
+          },
+        }),
+      };
+
+      const result = await storage.upload(source, "my-bucket/source.zip", undefined, true);
+
+      expect(result).to.deep.equal({ generation: null });
+      expect(clientRequestStub).to.be.calledOnce;
+    });
+  });
 });

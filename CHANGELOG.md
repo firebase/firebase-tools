@@ -1,2 +1,3 @@
 - Updated the Firebase SQL Connect local toolkit to v3.4.19, which includes the following changes:
   - [fixed] Bug fixes and performance improvements for the PostgreSQL emulator.
+- Fixed Cloud Functions v2 deployments to send the uploaded Cloud Storage object generation and replace `buildConfig.source` atomically on update (#11709).

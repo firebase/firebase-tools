@@ -94,8 +94,16 @@ export async function uploadSourceV2(
       );
     }
     const res = await gcfv2.generateUploadUrl(projectId, region);
-    await gcs.upload(uploadOpts, res.uploadUrl, undefined, true /* ignoreQuotaProject */);
-    return res.storageSource;
+    const { generation } = await gcs.upload(
+      uploadOpts,
+      res.uploadUrl,
+      undefined,
+      true /* ignoreQuotaProject */,
+    );
+    return {
+      ...res.storageSource,
+      ...(generation ? { generation } : {}),
+    };
   }
 
   // Future behavior: BYO bucket if we're using the Cloud Run API directly because it does not provide a source upload API.
@@ -123,7 +131,7 @@ export async function uploadSourceV2(
     },
   });
   const objectPath = `${source.functionsSourceV2Hash}${path.extname(source.functionsSourceV2!)}`;
-  await gcs.upload(
+  const { generation } = await gcs.upload(
     uploadOpts,
     `${bucketName}/${objectPath}`,
     undefined,
@@ -132,6 +140,7 @@ export async function uploadSourceV2(
   return {
     bucket: bucketName,
     object: objectPath,
+    ...(generation ? { generation } : {}),
   };
 }
 

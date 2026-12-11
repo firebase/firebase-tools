@@ -3,6 +3,7 @@ import { expect } from "chai";
 
 import * as secretManager from "../gcp/secretManager";
 import * as gcf from "../gcp/cloudfunctions";
+import * as gcfV2 from "../gcp/cloudfunctionsv2";
 import * as secrets from "./secrets";
 import * as utils from "../utils";
 import * as prompt from "../prompt";
@@ -520,16 +521,20 @@ describe("functions/secret", () => {
     };
 
     let gcfMock: sinon.SinonMock;
+    let gcfV2Mock: sinon.SinonMock;
     let pollerStub: sinon.SinonStub;
 
     beforeEach(() => {
       gcfMock = sinon.mock(gcf);
+      gcfV2Mock = sinon.mock(gcfV2);
       pollerStub = sinon.stub(poller, "pollOperation").rejects("Unexpected call");
     });
 
     afterEach(() => {
       gcfMock.verify();
       gcfMock.restore();
+      gcfV2Mock.verify();
+      gcfV2Mock.restore();
       pollerStub.restore();
     });
 
@@ -563,6 +568,70 @@ describe("functions/secret", () => {
 
       pollerStub.resolves({ ...fn, httpsTrigger: {} });
       gcfMock.expects("updateFunction").once().withArgs(fn).resolves({});
+
+      await updateEndpointSecret({ projectId, projectNumber }, secretVersion, endpoint);
+    });
+
+    it("updates v2 function preserving storageSource generation", async () => {
+      const sev: backend.SecretEnvVar = {
+        projectId: projectNumber,
+        secret: secretVersion.secret.name,
+        key: secretVersion.secret.name,
+        version: "1",
+      };
+      const existingFn: gcfV2.OutputCloudFunction = {
+        name: `projects/${projectId}/locations/region/functions/id`,
+        buildConfig: {
+          runtime: "nodejs20",
+          entryPoint: "id",
+          source: {
+            storageSource: {
+              bucket: "gcf-v2-sources-12345-region",
+              object: "id/function-source.zip",
+            },
+          },
+          sourceProvenance: {
+            resolvedStorageSource: {
+              bucket: "gcf-v2-sources-12345-region",
+              object: "id/function-source.zip",
+              generation: "1730285369954566",
+            },
+          },
+          environmentVariables: {},
+        },
+        serviceConfig: {
+          service: "projects/project/locations/region/services/id",
+          uri: "https://id-region.a.run.app",
+          secretEnvironmentVariables: [sev],
+        },
+        url: "https://region-project.cloudfunctions.net/id",
+        state: "ACTIVE",
+        updateTime: new Date(),
+      };
+      const endpoint = gcfV2.endpointFromFunction(existingFn);
+
+      pollerStub.resolves(existingFn);
+      gcfV2Mock
+        .expects("updateFunction")
+        .once()
+        .withArgs(
+          sinon.match({
+            name: existingFn.name,
+            buildConfig: sinon.match({
+              source: {
+                storageSource: {
+                  bucket: "gcf-v2-sources-12345-region",
+                  object: "id/function-source.zip",
+                  generation: "1730285369954566",
+                },
+              },
+            }),
+            serviceConfig: sinon.match({
+              secretEnvironmentVariables: [{ ...sev, version: "2" }],
+            }),
+          }),
+        )
+        .resolves({ name: "operations/123", done: false });
 
       await updateEndpointSecret({ projectId, projectNumber }, secretVersion, endpoint);
     });

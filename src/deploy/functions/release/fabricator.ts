@@ -885,7 +885,7 @@ export class Fabricator {
       cloudStorageSource: {
         bucket: storageSource.bucket,
         object: storageSource.object,
-        generation: storageSource.generation ? String(storageSource.generation) : undefined,
+        ...(storageSource.generation ? { generation: storageSource.generation } : {}),
       },
     };
 
@@ -936,7 +936,7 @@ export class Fabricator {
       cloudStorageSource: {
         bucket: storageSource.bucket,
         object: storageSource.object,
-        generation: storageSource.generation ? String(storageSource.generation) : undefined,
+        ...(storageSource.generation ? { generation: storageSource.generation } : {}),
       },
     };
 
