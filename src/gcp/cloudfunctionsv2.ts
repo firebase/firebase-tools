@@ -467,9 +467,7 @@ export function functionFromEndpoint(endpoint: backend.Endpoint): InputCloudFunc
     buildConfig: {
       runtime: endpoint.runtime || undefined,
       entryPoint: endpoint.entryPoint,
-      source: endpoint.source?.storageSource
-        ? { storageSource: endpoint.source.storageSource }
-        : endpoint.source || {},
+      source: endpoint.source || {},
       // We don't use build environment variables,
       environmentVariables: {},
     },
