@@ -32,7 +32,6 @@ Flags per provider:
   all                    --token-ttl <30m|1h|1d, between 30m and 7d>
   device-check           --key-id <id> --private-key <value or @file>
   recaptcha-enterprise   --site-key <key> --min-score <0.0-1.0>
-  recaptcha-v3           --site-secret <value or @file> --min-score <0.0-1.0>
   play-integrity         --min-device-integrity <${Object.keys(DEVICE_INTEGRITY_LEVELS).join("|")}>
                          --[no-]require-licensed --[no-]allow-unrecognized-version
   app-attest             only --token-ttl
@@ -52,8 +51,7 @@ For example:
   .option("--key-id <keyId>", "device-check: the Apple key identifier")
   .option("--private-key <value>", "device-check: the .p8 contents, or @path to the file")
   .option("--site-key <siteKey>", "recaptcha-enterprise: the reCAPTCHA Enterprise site key")
-  .option("--site-secret <value>", "recaptcha-v3: the site secret, or @path to a file")
-  .option("--min-score <score>", "recaptcha: minimum score to accept, 0.0 to 1.0")
+  .option("--min-score <score>", "recaptcha-enterprise: minimum score to accept, 0.0 to 1.0")
   .option(
     "--min-device-integrity <level>",
     `play-integrity: minimum device level (${Object.keys(DEVICE_INTEGRITY_LEVELS).join(", ")})`,
@@ -71,7 +69,6 @@ For example:
     "firebaseappcheck.deviceCheckConfig.update",
     "firebaseappcheck.playIntegrityConfig.update",
     "firebaseappcheck.recaptchaEnterpriseConfig.update",
-    "firebaseappcheck.recaptchaV3Config.update",
   ])
   .action(async (provider: string, options: AppCheckProviderOptions): Promise<ProviderConfig> => {
     // Validate the provider and the flags before any network call.
@@ -103,10 +100,7 @@ For example:
     if (result.siteKey) {
       logger.info(`   Site key:    ${result.siteKey}`);
     }
-    if (result.siteSecretSet) {
-      logger.info(`   Site secret: set`);
-    }
-    const minScore = result.riskAnalysis?.minValidScore ?? result.minValidScore;
+    const minScore = result.riskAnalysis?.minValidScore;
     if (minScore !== undefined) {
       logger.info(`   Min score:   ${minScore}`);
     }
