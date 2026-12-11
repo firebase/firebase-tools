@@ -1,3 +1,4 @@
+- Fixed the Functions emulator failing to load ES module functions that use top-level await. (#8589)
 - Changed the Crashlytics MCP `list_events` tool to require `filter.issueId`, and added custom-key guidance to the Crashlytics MCP tools and reports guide.
 - Made `firebase appcheck:services:*`, `firebase appcheck:providers:*`, and `firebase appcheck:apps:list` CLI commands publicly available by default.
 - Fixed emulator crashes from unhandled promise rejections in the Pub/Sub, Eventarc, and Storage rules emulators and in `functions:shell`.
