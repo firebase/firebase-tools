@@ -5,6 +5,7 @@ import { FirebaseMcpServer } from "./index";
 import * as requireAuthModule from "../requireAuth";
 import * as trackModule from "../track";
 import { ServerTool } from "./tool";
+import * as exitOnStdinCloseModule from "./exit-on-stdin-close";
 
 describe("FirebaseMcpServer.getAuthenticatedUser", () => {
   let server: FirebaseMcpServer;
@@ -148,6 +149,17 @@ describe("FirebaseMcpServer lifecycle", () => {
 
     expect(setupStub.calledOnce).to.be.true;
     expect(connectStub.calledOnce).to.be.true;
+  });
+
+  it("exits on stdin close when started over stdio", async () => {
+    const server = new FirebaseMcpServer({});
+    sinon.stub(server, "detectProjectSetup").resolves();
+    sinon.stub(server.server, "connect").resolves();
+    const exitOnStdinCloseStub = sinon.stub(exitOnStdinCloseModule, "exitOnStdinClose");
+
+    await server.start();
+
+    expect(exitOnStdinCloseStub).to.have.been.calledOnceWithExactly(process.stdin, server.server);
   });
 
   it("catches and logs a rejected detectProjectSetup() on start() without an unhandled rejection", async () => {
