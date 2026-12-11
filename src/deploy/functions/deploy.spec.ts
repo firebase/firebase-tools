@@ -274,8 +274,13 @@ describe("deploy", () => {
         const wantBackend = backend.of({ ...ENDPOINT, platform: "gcfv2" });
         gcsUpsertBucketStub.resolves(BUCKET_NAME);
 
-        await deploy.uploadSourceV2("project", PROJECT_NUMBER, SOURCE, wantBackend);
+        const result = await deploy.uploadSourceV2("project", PROJECT_NUMBER, SOURCE, wantBackend);
 
+        expect(result).to.deep.equal({
+          bucket: BUCKET_NAME,
+          object: "source-hash.zip",
+          generation: "1",
+        });
         expect(gcsUpsertBucketStub).to.be.calledOnceWith({
           product: "functions",
           projectId: "project",
@@ -301,8 +306,13 @@ describe("deploy", () => {
         const wantBackend = backend.of({ ...ENDPOINT, platform: "run" });
         gcsUpsertBucketStub.resolves(BUCKET_NAME);
 
-        await deploy.uploadSourceV2("project", PROJECT_NUMBER, SOURCE, wantBackend);
+        const result = await deploy.uploadSourceV2("project", PROJECT_NUMBER, SOURCE, wantBackend);
 
+        expect(result).to.deep.equal({
+          bucket: BUCKET_NAME,
+          object: "source-hash.zip",
+          generation: "1",
+        });
         expect(gcsUpsertBucketStub).to.be.calledOnceWith({
           product: "functions",
           projectId: "project",
@@ -323,16 +333,35 @@ describe("deploy", () => {
         );
         expect(gcfv2GenerateUploadUrlStub).not.to.be.called;
       });
+
+      it("should omit generation when gcs.upload omits generation", async () => {
+        const wantBackend = backend.of({ ...ENDPOINT, platform: "gcfv2" });
+        gcsUpsertBucketStub.resolves(BUCKET_NAME);
+        gcsUploadStub.resolves({});
+
+        const result = await deploy.uploadSourceV2("project", PROJECT_NUMBER, SOURCE, wantBackend);
+
+        expect(result).to.deep.equal({
+          bucket: BUCKET_NAME,
+          object: "source-hash.zip",
+        });
+        expect(result).to.not.have.property("generation");
+      });
     });
 
     context("with functionsrunapionly experiment disabled", () => {
       before(() => experiments.setEnabled("functionsrunapionly", false));
 
-      it("should call gcfv2.generateUploadUrl and gcs.upload", async () => {
+      it("should call gcfv2.generateUploadUrl and gcs.upload and include object generation", async () => {
         const wantBackend = backend.of({ ...ENDPOINT, platform: "gcfv2" });
 
-        await deploy.uploadSourceV2("project", "123456", SOURCE, wantBackend);
+        const result = await deploy.uploadSourceV2("project", "123456", SOURCE, wantBackend);
 
+        expect(result).to.deep.equal({
+          bucket: "gcf-sources-123-us-central1",
+          object: "source-hash.zip",
+          generation: "1",
+        });
         expect(gcfv2GenerateUploadUrlStub).to.be.calledOnceWith("project", "region");
         expect(createReadStreamStub).to.be.calledOnceWith("source.zip");
         expect(gcsUploadStub).to.be.calledOnceWith(
@@ -342,6 +371,40 @@ describe("deploy", () => {
           true,
         );
         expect(gcsUpsertBucketStub).not.to.be.called;
+      });
+
+      it("should override pre-upload generation with generation from gcs.upload", async () => {
+        const wantBackend = backend.of({ ...ENDPOINT, platform: "gcfv2" });
+        gcfv2GenerateUploadUrlStub.resolves({
+          uploadUrl: "https://storage.googleapis.com/upload/url",
+          storageSource: {
+            bucket: "gcf-sources-123-us-central1",
+            object: "source-hash.zip",
+            generation: "0",
+          },
+        });
+        gcsUploadStub.resolves({ generation: "1730285369954566" });
+
+        const result = await deploy.uploadSourceV2("project", "123456", SOURCE, wantBackend);
+
+        expect(result).to.deep.equal({
+          bucket: "gcf-sources-123-us-central1",
+          object: "source-hash.zip",
+          generation: "1730285369954566",
+        });
+      });
+
+      it("should omit generation if neither generateUploadUrl nor gcs.upload provides one", async () => {
+        const wantBackend = backend.of({ ...ENDPOINT, platform: "gcfv2" });
+        gcsUploadStub.resolves({});
+
+        const result = await deploy.uploadSourceV2("project", "123456", SOURCE, wantBackend);
+
+        expect(result).to.deep.equal({
+          bucket: "gcf-sources-123-us-central1",
+          object: "source-hash.zip",
+        });
+        expect(result).to.not.have.property("generation");
       });
     });
 
@@ -358,8 +421,13 @@ describe("deploy", () => {
         const wantBackend = backend.of({ ...ENDPOINT, platform: "gcfv2", runtime: "dart3" as any });
         gcsUpsertBucketStub.resolves(BUCKET_NAME);
 
-        await deploy.uploadSourceV2("project", PROJECT_NUMBER, SOURCE, wantBackend);
+        const result = await deploy.uploadSourceV2("project", PROJECT_NUMBER, SOURCE, wantBackend);
 
+        expect(result).to.deep.equal({
+          bucket: BUCKET_NAME,
+          object: "source-hash.zip",
+          generation: "1",
+        });
         expect(gcsUpsertBucketStub).to.be.calledOnce;
         expect(gcsUploadStub).to.be.calledOnce;
         expect(gcfv2GenerateUploadUrlStub).not.to.be.called;
@@ -368,8 +436,13 @@ describe("deploy", () => {
       it("should call gcfv2.generateUploadUrl and gcs.upload for non-dart functions", async () => {
         const wantBackend = backend.of({ ...ENDPOINT, platform: "gcfv2", runtime: "nodejs16" });
 
-        await deploy.uploadSourceV2("project", PROJECT_NUMBER, SOURCE, wantBackend);
+        const result = await deploy.uploadSourceV2("project", PROJECT_NUMBER, SOURCE, wantBackend);
 
+        expect(result).to.deep.equal({
+          bucket: "gcf-sources-123-us-central1",
+          object: "source-hash.zip",
+          generation: "1",
+        });
         expect(gcfv2GenerateUploadUrlStub).to.be.calledOnce;
         expect(gcsUploadStub).to.be.calledOnce;
         expect(gcsUpsertBucketStub).not.to.be.called;

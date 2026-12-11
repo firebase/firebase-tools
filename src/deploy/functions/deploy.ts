@@ -10,6 +10,7 @@ import * as args from "./args";
 import * as gcs from "../../gcp/storage";
 import * as gcf from "../../gcp/cloudfunctions";
 import * as gcfv2 from "../../gcp/cloudfunctionsv2";
+import * as proto from "../../gcp/proto";
 import * as backend from "./backend";
 import * as experiments from "../../experiments";
 import * as supported from "./runtimes/supported";
@@ -95,8 +96,15 @@ export async function uploadSourceV2(
       );
     }
     const res = await gcfv2.generateUploadUrl(projectId, region);
-    await gcs.upload(uploadOpts, res.uploadUrl, undefined, true /* ignoreQuotaProject */);
-    return res.storageSource;
+    const uploaded = await gcs.upload(
+      uploadOpts,
+      res.uploadUrl,
+      undefined,
+      true /* ignoreQuotaProject */,
+    );
+    const storageSource: gcfv2.StorageSource = { ...res.storageSource };
+    proto.copyIfPresent(storageSource, uploaded, "generation");
+    return storageSource;
   }
 
   // Future behavior: BYO bucket if we're using the Cloud Run API directly because it does not provide a source upload API.
@@ -124,16 +132,18 @@ export async function uploadSourceV2(
     },
   });
   const objectPath = `${source.functionsSourceV2Hash}${path.extname(source.functionsSourceV2!)}`;
-  await gcs.upload(
+  const uploaded = await gcs.upload(
     uploadOpts,
     `${bucketName}/${objectPath}`,
     undefined,
     true /* ignoreQuotaProject */,
   );
-  return {
+  const storageSource: gcfv2.StorageSource = {
     bucket: bucketName,
     object: objectPath,
   };
+  proto.copyIfPresent(storageSource, uploaded, "generation");
+  return storageSource;
 }
 
 async function uploadCodebase(

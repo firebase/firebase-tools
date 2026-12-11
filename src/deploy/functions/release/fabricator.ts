@@ -27,6 +27,7 @@ import * as experiments from "../../../experiments";
 import * as helper from "../functionsDeployHelper";
 import * as planner from "./planner";
 import * as poller from "../../../operation-poller";
+import * as proto from "../../../gcp/proto";
 import * as pubsub from "../../../gcp/pubsub";
 import * as reporter from "./reporter";
 import * as run from "../../../gcp/run";
@@ -970,13 +971,12 @@ export class Fabricator {
     const service = runV2.serviceFromEndpoint(endpoint, "scratch");
     const container = service.template.containers![0];
 
-    container.sourceCode = {
-      cloudStorageSource: {
-        bucket: storageSource.bucket,
-        object: storageSource.object,
-        generation: storageSource.generation ? String(storageSource.generation) : undefined,
-      },
+    const cloudStorageSource: runV2.StorageSource = {
+      bucket: storageSource.bucket,
+      object: storageSource.object,
     };
+    proto.copyIfPresent(cloudStorageSource, storageSource, "generation");
+    container.sourceCode = { cloudStorageSource };
 
     await this.runFunctionExecutor
       .run(
@@ -1021,13 +1021,12 @@ export class Fabricator {
     const service = runV2.serviceFromEndpoint(endpoint, "scratch");
     const container = service.template.containers![0];
 
-    container.sourceCode = {
-      cloudStorageSource: {
-        bucket: storageSource.bucket,
-        object: storageSource.object,
-        generation: storageSource.generation ? String(storageSource.generation) : undefined,
-      },
+    const cloudStorageSource: runV2.StorageSource = {
+      bucket: storageSource.bucket,
+      object: storageSource.object,
     };
+    proto.copyIfPresent(cloudStorageSource, storageSource, "generation");
+    container.sourceCode = { cloudStorageSource };
 
     await this.runFunctionExecutor
       .run(async () => {
