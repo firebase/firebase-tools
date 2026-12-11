@@ -23,6 +23,9 @@ export enum ContentType {
   TAR = "TAR",
 }
 
+/** The largest file that uploadObject uploads when the caller doesn't pass maxSizeBytes. */
+export const DEFAULT_UPLOAD_SIZE_LIMIT_BYTES = 123289600;
+
 /** Bucket Interface */
 export interface BucketResponse {
   kind: string;
@@ -297,7 +300,7 @@ export async function uploadObject(
 
   const localAPIClient = new Client({ urlPrefix: storageOrigin() });
   const location = `/${bucketName}/${path.basename(source.file)}`;
-  const rangeHeader = maxSizeBytes !== undefined ? `0,${maxSizeBytes}` : "0,123289600";
+  const rangeHeader = `0,${maxSizeBytes ?? DEFAULT_UPLOAD_SIZE_LIMIT_BYTES}`;
   const res = await localAPIClient.request({
     method: "PUT",
     path: location,
