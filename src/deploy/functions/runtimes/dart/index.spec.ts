@@ -76,6 +76,75 @@ describe("Dart Runtime Delegate", () => {
       );
     });
 
+    it("should reject a prerelease of Dart SDK 3.13.3", async () => {
+      sinon.stub(childProcess, "spawnSync").returns({
+        stdout: 'Dart SDK version: 3.13.3-0.1.dev (dev) (Thu Jan 1 2026) on "linux_x64"',
+        stderr: "",
+        status: 0,
+        signal: null,
+        pid: 1,
+        output: [],
+      } as unknown as ReturnType<typeof childProcess.spawnSync>);
+
+      const delegate = new Delegate("project", tmpDir, supported.latest("dart"));
+
+      await expect(delegate.validate()).to.be.rejectedWith(
+        FirebaseError,
+        /Dart SDK version 3\.13\.3-0\.1\.dev is not supported.*requires Dart 3\.13\.3 or later/,
+      );
+    });
+
+    it("should reject an edge prerelease of Dart SDK 3.13.3", async () => {
+      sinon.stub(childProcess, "spawnSync").returns({
+        stdout: 'Dart SDK version: 3.13.3-edge.abcdef (be) (Thu Jan 1 2026) on "linux_x64"',
+        stderr: "",
+        status: 0,
+        signal: null,
+        pid: 1,
+        output: [],
+      } as unknown as ReturnType<typeof childProcess.spawnSync>);
+
+      const delegate = new Delegate("project", tmpDir, supported.latest("dart"));
+
+      await expect(delegate.validate()).to.be.rejectedWith(
+        FirebaseError,
+        /Dart SDK version 3\.13\.3-edge\.abcdef is not supported.*requires Dart 3\.13\.3 or later/,
+      );
+    });
+
+    it("should include the prerelease suffix when rejecting an older Dart SDK", async () => {
+      sinon.stub(childProcess, "spawnSync").returns({
+        stdout: 'Dart SDK version: 3.13.0-99.0.dev (dev) (Thu Jan 1 2026) on "linux_x64"',
+        stderr: "",
+        status: 0,
+        signal: null,
+        pid: 1,
+        output: [],
+      } as unknown as ReturnType<typeof childProcess.spawnSync>);
+
+      const delegate = new Delegate("project", tmpDir, supported.latest("dart"));
+
+      await expect(delegate.validate()).to.be.rejectedWith(
+        FirebaseError,
+        /Dart SDK version 3\.13\.0-99\.0\.dev is not supported.*requires Dart 3\.13\.3 or later/,
+      );
+    });
+
+    it("should accept a prerelease of a newer Dart SDK", async () => {
+      sinon.stub(childProcess, "spawnSync").returns({
+        stdout: 'Dart SDK version: 3.14.0-0.1.dev (dev) (Thu Jan 1 2026) on "linux_x64"',
+        stderr: "",
+        status: 0,
+        signal: null,
+        pid: 1,
+        output: [],
+      } as unknown as ReturnType<typeof childProcess.spawnSync>);
+
+      const delegate = new Delegate("project", tmpDir, supported.latest("dart"));
+
+      await expect(delegate.validate()).to.be.fulfilled;
+    });
+
     it("should accept Dart SDK 3.13.3", async () => {
       sinon.stub(childProcess, "spawnSync").returns({
         stdout: 'Dart SDK version: 3.13.3 (stable) (Thu Jan 1 2026) on "linux_x64"',

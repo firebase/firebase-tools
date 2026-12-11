@@ -92,8 +92,8 @@ export class Delegate implements runtimes.RuntimeDelegate {
 
     // `dart --version` outputs e.g. "Dart SDK version: 3.13.3 (stable) ... on "macos_arm64""
     const versionOutput = (result.stdout || result.stderr || "").toString();
-    const match = /Dart SDK version:\s*(\d+\.\d+\.\d+)/.exec(versionOutput);
-    const installedVersion = match ? semver.valid(match[1]) : undefined;
+    const match = /Dart SDK version:\s*(\d+\.\d+\.\d+(?:-[^\s]+)?)/.exec(versionOutput);
+    const installedVersion = (match && semver.valid(match[1])) || undefined;
     if (installedVersion) {
       if (semver.lt(installedVersion, MIN_DART_SDK_VERSION)) {
         throw new FirebaseError(
