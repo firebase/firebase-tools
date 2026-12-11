@@ -1,4 +1,6 @@
 - Fixed the first deploy of a codebase using `requiresRole` failing when it contains a Genkit function. The Genkit Monitoring roles are now granted after the managed service account is created, and kept on later deploys. (#11123)
+- Changed the Crashlytics MCP `list_events` tool to require `filter.issueId`, and added custom-key guidance to the Crashlytics MCP tools and reports guide.
 - Made `firebase appcheck:services:*`, `firebase appcheck:providers:*`, and `firebase appcheck:apps:list` CLI commands publicly available by default.
 - Fixed emulator crashes from unhandled promise rejections in the Pub/Sub, Eventarc, and Storage rules emulators and in `functions:shell`.
+- Crashlytics CLI enum flags (`--error-types`, `--signals`, `--device-form-factors`) now accept values in any case (e.g. `fatal`).
 - Fixed `firebase deploy` failing to find the Cloud Functions SDK when the package manager does not create a `node_modules/.bin/firebase-functions` file, such as Bun on Windows. (#11386)
