@@ -38,11 +38,11 @@ export class CLIProcess {
     this.process = p;
 
     this.process.stdout?.on("data", (data: unknown) => {
-      process.stdout.write(`[${this.name} stdout] ` + data);
+      process.stdout.write(`[${this.name} stdout] ${String(data)}`);
     });
 
     this.process.stderr?.on("data", (data: unknown) => {
-      console.log(`[${this.name} stderr] ` + data);
+      console.log(`[${this.name} stderr] ${String(data)}`);
     });
 
     let started: Promise<void>;

@@ -103,7 +103,7 @@ export function getAppEngineLocation(config: any): string {
   let appEngineLocation = config.locationId;
   if (appEngineLocation && appEngineLocation.match(/[^\d]$/)) {
     // For some regions, such as us-central1, the locationId has the trailing digit cut off
-    appEngineLocation = appEngineLocation + "1";
+    appEngineLocation = String(appEngineLocation) + "1";
   }
   return appEngineLocation || "us-central1";
 }
