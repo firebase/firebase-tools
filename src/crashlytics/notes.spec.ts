@@ -44,6 +44,25 @@ describe("notes", () => {
         "Unable to get the projectId from the AppId.",
       );
     });
+
+    it("should include the API error message and status when the request fails", async () => {
+      nock(crashlyticsApiOrigin())
+        .post(`/v1alpha/projects/${requestProjectNumber}/apps/${appId}/issues/${issueId}/notes`)
+        .reply(400, {
+          error: { code: 400, message: "Body exceeds maximum size", status: "INVALID_ARGUMENT" },
+        });
+
+      const err: unknown = await createNote(appId, issueId, noteBody).then(
+        () => undefined,
+        (e: unknown) => e,
+      );
+
+      expect(err).to.be.instanceOf(FirebaseError);
+      const fbErr = err as FirebaseError;
+      expect(fbErr.message).to.include(`Failed to create note for issue ${issueId}, app ${appId}:`);
+      expect(fbErr.message).to.include("Body exceeds maximum size");
+      expect(fbErr.status).to.equal(400);
+    });
   });
 
   describe("deleteNote", () => {
@@ -70,8 +89,11 @@ describe("notes", () => {
   });
 
   describe("listNotes", () => {
-    it("should resolve with the response body on success", async () => {
-      const mockResponse = { notes: [{ name: "note1", body: "a note" }] };
+    it("should resolve with the full response body, including nextPageToken", async () => {
+      const mockResponse = {
+        notes: [{ name: "note1", body: "a note" }],
+        nextPageToken: "next-page",
+      };
       const pageSize = 10;
 
       nock(crashlyticsApiOrigin())
@@ -83,7 +105,19 @@ describe("notes", () => {
 
       const result = await listNotes(appId, issueId, pageSize);
 
-      expect(result).to.deep.equal(mockResponse.notes);
+      expect(result).to.deep.equal(mockResponse);
+      expect(nock.isDone()).to.be.true;
+    });
+
+    it("should default notes to an empty array when the issue has no notes", async () => {
+      nock(crashlyticsApiOrigin())
+        .get(`/v1alpha/projects/${requestProjectNumber}/apps/${appId}/issues/${issueId}/notes`)
+        .query({ page_size: "20" })
+        .reply(200, {});
+
+      const result = await listNotes(appId, issueId);
+
+      expect(result).to.deep.equal({ notes: [] });
       expect(nock.isDone()).to.be.true;
     });
 

@@ -1,8 +1,8 @@
 import { GOOG_USER_PROJECT_HEADER } from "../apiv2";
 import { logger } from "../logger";
-import { FirebaseError, getError } from "../error";
+import { FirebaseError, getErrMsg, getErrStatus, getError } from "../error";
 import { CRASHLYTICS_API_CLIENT, parseProjectNumber, TIMEOUT } from "./utils";
-import { Note } from "./types";
+import { ListNotesResponse, Note } from "./types";
 
 type NoteRequest = {
   body: string;
@@ -34,9 +34,10 @@ export async function createNote(appId: string, issueId: string, note: string): 
 
     return response.body;
   } catch (err: unknown) {
-    throw new FirebaseError(`Failed to create note for issue ${issueId}, app ${appId}`, {
-      original: getError(err),
-    });
+    throw new FirebaseError(
+      `Failed to create note for issue ${issueId}, app ${appId}: ${getErrMsg(err)}`,
+      { status: getErrStatus(err), original: getError(err) },
+    );
   }
 }
 
@@ -67,16 +68,20 @@ export async function deleteNote(appId: string, issueId: string, noteId: string)
  * @param appId Firebase app id
  * @param issueId Crashlytics issue id
  * @param pageSize The number of notes to return
- * @return A list of notes
+ * @return The notes, newest first, and a `nextPageToken` if more notes exist
  */
-export async function listNotes(appId: string, issueId: string, pageSize = 20): Promise<Note[]> {
+export async function listNotes(
+  appId: string,
+  issueId: string,
+  pageSize = 20,
+): Promise<ListNotesResponse> {
   const requestProjectNumber = parseProjectNumber(appId);
   const queryParams = new URLSearchParams();
   queryParams.set("page_size", `${pageSize}`);
   logger.debug(
     `[crashlytics] listNotes called with appId: ${appId}, issueId: ${issueId}, pageSize: ${pageSize}`,
   );
-  const response = await CRASHLYTICS_API_CLIENT.request<void, { notes: Note[] }>({
+  const response = await CRASHLYTICS_API_CLIENT.request<void, ListNotesResponse>({
     method: "GET",
     headers: {
       "Content-Type": "application/json",
@@ -86,5 +91,6 @@ export async function listNotes(appId: string, issueId: string, pageSize = 20): 
     queryParams: queryParams,
     timeout: TIMEOUT,
   });
-  return response.body.notes || [];
+  response.body.notes ??= [];
+  return response.body;
 }
