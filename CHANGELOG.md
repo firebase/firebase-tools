@@ -1,3 +1,4 @@
+- Fixed function discovery for Node.js reporting a timeout or `fetch failed` when the functions code crashed while loading; it now reports the crash and its error output. (#7775, #8085)
 - Changed the Crashlytics MCP `list_events` tool to require `filter.issueId`, and added custom-key guidance to the Crashlytics MCP tools and reports guide.
 - Made `firebase appcheck:services:*`, `firebase appcheck:providers:*`, and `firebase appcheck:apps:list` CLI commands publicly available by default.
 - Fixed emulator crashes from unhandled promise rejections in the Pub/Sub, Eventarc, and Storage rules emulators and in `functions:shell`.
