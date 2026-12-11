@@ -131,24 +131,6 @@ export const ALL_EXPERIMENTS = experiments({
       "without a notice.",
   },
 
-  appcheckadmin: {
-    shortDescription: "Manage App Check enforcement and attestation providers from the CLI.",
-    fullDescription:
-      "Enables the `firebase appcheck:services`, `firebase appcheck:providers` and " +
-      "`firebase appcheck:apps` commands for reading and changing App Check enforcement per " +
-      "service and the attestation providers of each app. These commands are in preview and " +
-      "may change until the surface is API council approved. The `firebase appcheck:debugtokens` " +
-      "commands are generally available and are not affected by this experiment.",
-  },
-
-  ailogic: {
-    shortDescription: "Manage Firebase AI Logic from the CLI.",
-    fullDescription:
-      "Enables the `firebase ailogic` command surface for managing Firebase AI Logic, " +
-      "starting with the Gemini API providers. These commands are in preview and may " +
-      "change until the underlying API is finalized.",
-  },
-
   apphosting: {
     shortDescription: "Allow CLI option for Frameworks",
     default: true,

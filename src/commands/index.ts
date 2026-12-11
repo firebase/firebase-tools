@@ -35,21 +35,16 @@ export function load(client: CLIClient): CLIClient {
   client.appcheck.debugtokens.list = loadCommand("appcheck-debugtokens-list");
   client.appcheck.debugtokens.prune = loadCommand("appcheck-debugtokens-prune");
   client.appcheck.debugtokens.delete = loadCommand("appcheck-debugtokens-delete");
-  // Enforcement and attestation providers are gated until the surface is API
-  // council approved, since the shape could still change. The debug token
-  // commands above already shipped and stay generally available.
-  if (experiments.isEnabled("appcheckadmin")) {
-    client.appcheck.services = {};
-    client.appcheck.services.list = loadCommand("appcheck-services-list");
-    client.appcheck.services.get = loadCommand("appcheck-services-get");
-    client.appcheck.services.set = loadCommand("appcheck-services-set");
-    client.appcheck.providers = {};
-    client.appcheck.providers.list = loadCommand("appcheck-providers-list");
-    client.appcheck.providers.get = loadCommand("appcheck-providers-get");
-    client.appcheck.providers.set = loadCommand("appcheck-providers-set");
-    client.appcheck.apps = {};
-    client.appcheck.apps.list = loadCommand("appcheck-apps-list");
-  }
+  client.appcheck.services = {};
+  client.appcheck.services.list = loadCommand("appcheck-services-list");
+  client.appcheck.services.get = loadCommand("appcheck-services-get");
+  client.appcheck.services.set = loadCommand("appcheck-services-set");
+  client.appcheck.providers = {};
+  client.appcheck.providers.list = loadCommand("appcheck-providers-list");
+  client.appcheck.providers.get = loadCommand("appcheck-providers-get");
+  client.appcheck.providers.set = loadCommand("appcheck-providers-set");
+  client.appcheck.apps = {};
+  client.appcheck.apps.list = loadCommand("appcheck-apps-list");
   client.appdistribution = {};
   client.appdistribution.distribute = loadCommand("appdistribution-distribute");
   client.appdistribution.testers = {};
@@ -270,24 +265,20 @@ export function load(client: CLIClient): CLIClient {
       client.apphosting.rollouts.list = loadCommand("apphosting-rollouts-list");
     }
   }
-  // Gated behind the `ailogic` experiment until the underlying API is API-council
-  // approved, since the surface may still change.
-  if (experiments.isEnabled("ailogic")) {
-    client.ailogic = {};
-    client.ailogic.providers = {};
-    client.ailogic.providers.enable = loadCommand("ailogic-providers-enable");
-    client.ailogic.providers.disable = loadCommand("ailogic-providers-disable");
-    client.ailogic.providers.list = loadCommand("ailogic-providers-list");
-    client.ailogic.config = {};
-    client.ailogic.config.get = loadCommand("ailogic-config-get");
-    client.ailogic.config.set = loadCommand("ailogic-config-set");
-    client.ailogic.templates = {};
-    client.ailogic.templates.list = loadCommand("ailogic-templates-list");
-    client.ailogic.templates.get = loadCommand("ailogic-templates-get");
-    client.ailogic.templates.delete = loadCommand("ailogic-templates-delete");
-    client.ailogic.templates.lock = loadCommand("ailogic-templates-lock");
-    client.ailogic.templates.unlock = loadCommand("ailogic-templates-unlock");
-  }
+  client.ailogic = {};
+  client.ailogic.providers = {};
+  client.ailogic.providers.enable = loadCommand("ailogic-providers-enable");
+  client.ailogic.providers.disable = loadCommand("ailogic-providers-disable");
+  client.ailogic.providers.list = loadCommand("ailogic-providers-list");
+  client.ailogic.config = {};
+  client.ailogic.config.get = loadCommand("ailogic-config-get");
+  client.ailogic.config.set = loadCommand("ailogic-config-set");
+  client.ailogic.templates = {};
+  client.ailogic.templates.list = loadCommand("ailogic-templates-list");
+  client.ailogic.templates.get = loadCommand("ailogic-templates-get");
+  client.ailogic.templates.delete = loadCommand("ailogic-templates-delete");
+  client.ailogic.templates.lock = loadCommand("ailogic-templates-lock");
+  client.ailogic.templates.unlock = loadCommand("ailogic-templates-unlock");
 
   client.login = loadCommand("login");
   client.login.add = loadCommand("login-add");
