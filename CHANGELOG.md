@@ -1,1 +1,2 @@
 - Fixed emulator crashes from unhandled promise rejections in the Pub/Sub, Eventarc, and Storage rules emulators and in `functions:shell`.
+- The emulators now warn at start-up when `HTTPS_PROXY`/`HTTP_PROXY` would send requests between emulators through the proxy, and name the hosts to add to `NO_PROXY`/`no_proxy`. (#4386)
