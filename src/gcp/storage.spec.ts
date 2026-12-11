@@ -362,6 +362,30 @@ describe("storage", () => {
       });
     });
 
+    it("should omit generation when header is absent", async () => {
+      clientRequestStub.resolves({
+        status: 200,
+        response: new Response(null),
+        body: {},
+      });
+      const source = {
+        file: "/path/to/source.zip",
+        stream: new Readable({
+          read() {
+            this.push(null);
+          },
+        }),
+      };
+
+      const result = await storage.uploadObject(source, "my-bucket", storage.ContentType.ZIP);
+
+      expect(result).to.deep.equal({
+        bucket: "my-bucket",
+        object: "source.zip",
+      });
+      expect(result).to.not.have.property("generation");
+    });
+
     it("should throw FirebaseError if TAR upload does not end with .tar.gz", async () => {
       const source = {
         file: "/path/to/archive.zip",
@@ -746,7 +770,7 @@ describe("storage", () => {
       expect(clientRequestStub).to.be.calledOnce;
     });
 
-    it("should return null generation when header is absent", async () => {
+    it("should omit generation when header is absent", async () => {
       clientRequestStub = sinon.stub(Client.prototype, "request").resolves({
         status: 200,
         response: new Response(null),
@@ -763,7 +787,8 @@ describe("storage", () => {
 
       const result = await storage.upload(source, "my-bucket/source.zip", undefined, true);
 
-      expect(result).to.deep.equal({ generation: null });
+      expect(result).to.deep.equal({});
+      expect(result).to.not.have.property("generation");
       expect(clientRequestStub).to.be.calledOnce;
     });
   });

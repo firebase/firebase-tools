@@ -2297,6 +2297,32 @@ describe("Fabricator", () => {
 
       expect(run.setInvokerCreate).to.not.have.been.called;
     });
+
+    it("omits generation from cloudStorageSource when absent", async () => {
+      runv2.createService.resolves({ uri: "https://service", name: "service" } as any);
+      run.setInvokerCreate.resolves();
+      const fabWithoutGeneration = new fabricator.Fabricator({
+        ...ctorArgs,
+        sources: {
+          default: {
+            sourceUrl: "https://example.com",
+            storage: { bucket: "bucket", object: "object" },
+          },
+        },
+      });
+
+      const ep = endpoint({ httpsTrigger: {} }, { platform: "run" });
+      await fabWithoutGeneration.createRunFunction(ep);
+
+      const serviceArg = runv2.createService.firstCall.args[3];
+      const cloudStorageSource =
+        serviceArg.template.containers?.[0]?.sourceCode?.cloudStorageSource;
+      expect(cloudStorageSource).to.deep.equal({
+        bucket: "bucket",
+        object: "object",
+      });
+      expect(cloudStorageSource).to.not.have.property("generation");
+    });
   });
 
   describe("updateRunFunction", () => {
@@ -2389,6 +2415,32 @@ describe("Fabricator", () => {
       expect(run.setInvokerUpdate).to.have.been.calledWith(ep.project, sinon.match.string, [
         "private",
       ]);
+    });
+
+    it("omits generation from cloudStorageSource when absent", async () => {
+      runv2.updateService.resolves({ uri: "https://service", name: "service" } as any);
+      run.setInvokerUpdate.resolves();
+      const fabWithoutGeneration = new fabricator.Fabricator({
+        ...ctorArgs,
+        sources: {
+          default: {
+            sourceUrl: "https://example.com",
+            storage: { bucket: "bucket", object: "object" },
+          },
+        },
+      });
+
+      const ep = endpoint({ httpsTrigger: {} }, { platform: "run" });
+      await fabWithoutGeneration.updateRunFunction({ endpoint: ep });
+
+      const serviceArg = runv2.updateService.firstCall.args[0];
+      const cloudStorageSource =
+        serviceArg.template.containers?.[0]?.sourceCode?.cloudStorageSource;
+      expect(cloudStorageSource).to.deep.equal({
+        bucket: "bucket",
+        object: "object",
+      });
+      expect(cloudStorageSource).to.not.have.property("generation");
     });
   });
 

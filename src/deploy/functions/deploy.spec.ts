@@ -334,10 +334,10 @@ describe("deploy", () => {
         expect(gcfv2GenerateUploadUrlStub).not.to.be.called;
       });
 
-      it("should omit generation when gcs.upload returns null generation", async () => {
+      it("should omit generation when gcs.upload omits generation", async () => {
         const wantBackend = backend.of({ ...ENDPOINT, platform: "gcfv2" });
         gcsUpsertBucketStub.resolves(BUCKET_NAME);
-        gcsUploadStub.resolves({ generation: null });
+        gcsUploadStub.resolves({});
 
         const result = await deploy.uploadSourceV2("project", PROJECT_NUMBER, SOURCE, wantBackend);
 
@@ -396,7 +396,7 @@ describe("deploy", () => {
 
       it("should omit generation if neither generateUploadUrl nor gcs.upload provides one", async () => {
         const wantBackend = backend.of({ ...ENDPOINT, platform: "gcfv2" });
-        gcsUploadStub.resolves({ generation: null });
+        gcsUploadStub.resolves({});
 
         const result = await deploy.uploadSourceV2("project", "123456", SOURCE, wantBackend);
 

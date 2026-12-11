@@ -1,4 +1,4 @@
 - Made `firebase appcheck:services:*`, `firebase appcheck:providers:*`, and `firebase appcheck:apps:list` CLI commands publicly available by default.
 - Fixed emulator crashes from unhandled promise rejections in the Pub/Sub, Eventarc, and Storage rules emulators and in `functions:shell`.
 - Fixed `firebase deploy` failing to find the Cloud Functions SDK when the package manager does not create a `node_modules/.bin/firebase-functions` file, such as Bun on Windows. (#11386)
-- Fixed Cloud Functions v2 deployments to send the uploaded Cloud Storage object generation and replace `buildConfig.source` atomically on update (#11709).
+- Fixed Cloud Functions v2 deployments failing with 404 object clone errors when updating existing functions by sending the uploaded Cloud Storage object generation (#11709).

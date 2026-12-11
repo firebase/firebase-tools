@@ -57,7 +57,7 @@ export interface SourceProvenance {
 export interface BuildConfig {
   runtime?: supported.Runtime;
   entryPoint: string;
-  source: Source;
+  source?: Source;
   sourceToken?: string;
   environmentVariables: Record<string, string>;
 
@@ -454,12 +454,17 @@ export function functionFromEndpoint(endpoint: backend.Endpoint): InputCloudFunc
     buildConfig: {
       runtime: endpoint.runtime || undefined,
       entryPoint: endpoint.entryPoint,
-      source: endpoint.source || {},
       // We don't use build environment variables,
       environmentVariables: {},
     },
     serviceConfig: {},
   };
+
+  // Avoid proto.copyIfPresent here: endpointFromFunction() can leave { source: undefined } as an own
+  // property, which proto.fieldMasks would treat as an explicit clear of buildConfig.source.
+  if (endpoint.source) {
+    gcfFunction.buildConfig.source = endpoint.source;
+  }
 
   proto.copyIfPresent(gcfFunction, endpoint, "labels");
   proto.copyIfPresent(

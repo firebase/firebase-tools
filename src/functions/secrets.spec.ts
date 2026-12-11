@@ -719,7 +719,7 @@ describe("functions/secret", () => {
       await updateEndpointSecret({ projectId, projectNumber }, secretVersion, endpoint);
     });
 
-    it("updates v2 function preserving storageSource generation", async () => {
+    it("updates v2 function without patching buildConfig.source", async () => {
       const sev: backend.SecretEnvVar = {
         projectId: projectNumber,
         secret: secretVersion.secret.name,
@@ -756,26 +756,20 @@ describe("functions/secret", () => {
         updateTime: new Date(),
       };
       const endpoint = gcfV2.endpointFromFunction(existingFn);
+      expect(endpoint.source?.storageSource?.generation).to.equal("1730285369954566");
 
       pollerStub.resolves(existingFn);
       gcfV2Mock
         .expects("updateFunction")
         .once()
         .withArgs(
-          sinon.match({
-            name: existingFn.name,
-            buildConfig: sinon.match({
-              source: {
-                storageSource: {
-                  bucket: "gcf-v2-sources-12345-region",
-                  object: "id/function-source.zip",
-                  generation: "1730285369954566",
-                },
-              },
-            }),
-            serviceConfig: sinon.match({
-              secretEnvironmentVariables: [{ ...sev, version: "2" }],
-            }),
+          sinon.match((fn: gcfV2.InputCloudFunction) => {
+            expect(fn.name).to.equal(existingFn.name);
+            expect(fn.buildConfig).to.not.have.property("source");
+            expect(fn.serviceConfig.secretEnvironmentVariables).to.deep.equal([
+              { ...sev, version: "2" },
+            ]);
+            return true;
           }),
         )
         .resolves({ name: "operations/123", done: false });

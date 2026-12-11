@@ -530,6 +530,20 @@ describe("cloudfunctionsv2", () => {
       });
       expect(fn.buildConfig.source).to.deep.equal({ repoSource });
     });
+
+    it("should omit buildConfig.source when endpoint.source is absent or undefined", () => {
+      const endpointWithoutSource: backend.Endpoint = { ...ENDPOINT, httpsTrigger: {} };
+      delete endpointWithoutSource.source;
+      const fnWithoutKey = cloudfunctionsv2.functionFromEndpoint(endpointWithoutSource);
+      expect(fnWithoutKey.buildConfig).to.not.have.property("source");
+
+      const fnWithUndefined = cloudfunctionsv2.functionFromEndpoint({
+        ...ENDPOINT,
+        source: undefined,
+        httpsTrigger: {},
+      });
+      expect(fnWithUndefined.buildConfig).to.not.have.property("source");
+    });
   });
 
   describe("endpointFromFunction", () => {
@@ -997,7 +1011,7 @@ describe("cloudfunctionsv2", () => {
       expect(endpoint.source?.storageSource?.generation).to.equal("100");
     });
 
-    it("should not use sourceProvenance generation when bucket or object differs", () => {
+    it("should not use sourceProvenance generation when bucket differs", () => {
       const endpoint = cloudfunctionsv2.endpointFromFunction({
         ...HAVE_CLOUD_FUNCTION_V2,
         buildConfig: {
@@ -1013,6 +1027,58 @@ describe("cloudfunctionsv2", () => {
               bucket: "other-bucket",
               object: "source.zip",
               generation: "999",
+            },
+          },
+        },
+      });
+      expect(endpoint.source?.storageSource).to.deep.equal({
+        bucket: "sample",
+        object: "source.zip",
+      });
+    });
+
+    it("should not use sourceProvenance generation when object differs", () => {
+      const endpoint = cloudfunctionsv2.endpointFromFunction({
+        ...HAVE_CLOUD_FUNCTION_V2,
+        buildConfig: {
+          ...CLOUD_FUNCTION_V2.buildConfig,
+          source: {
+            storageSource: {
+              bucket: "sample",
+              object: "source.zip",
+            },
+          },
+          sourceProvenance: {
+            resolvedStorageSource: {
+              bucket: "sample",
+              object: "other-source.zip",
+              generation: "999",
+            },
+          },
+        },
+      });
+      expect(endpoint.source?.storageSource).to.deep.equal({
+        bucket: "sample",
+        object: "source.zip",
+      });
+    });
+
+    it("should not use sourceProvenance generation when resolved generation is '0'", () => {
+      const endpoint = cloudfunctionsv2.endpointFromFunction({
+        ...HAVE_CLOUD_FUNCTION_V2,
+        buildConfig: {
+          ...CLOUD_FUNCTION_V2.buildConfig,
+          source: {
+            storageSource: {
+              bucket: "sample",
+              object: "source.zip",
+            },
+          },
+          sourceProvenance: {
+            resolvedStorageSource: {
+              bucket: "sample",
+              object: "source.zip",
+              generation: "0",
             },
           },
         },
@@ -1059,7 +1125,7 @@ describe("cloudfunctionsv2", () => {
               "GOOGLE_NODE_RUN_SCRIPTS",
               "",
             );
-            expect(body.buildConfig.source.storageSource).to.deep.equal({
+            expect(body.buildConfig.source?.storageSource).to.deep.equal({
               bucket: "sample",
               object: "source.zip",
               generation: "42",
@@ -1097,7 +1163,7 @@ describe("cloudfunctionsv2", () => {
               "GOOGLE_NODE_RUN_SCRIPTS",
               "",
             );
-            expect(body.buildConfig.source.storageSource).to.deep.equal({
+            expect(body.buildConfig.source?.storageSource).to.deep.equal({
               bucket: "sample",
               object: "source.zip",
               generation: "42",
@@ -1135,7 +1201,7 @@ describe("cloudfunctionsv2", () => {
         .patch(
           "/v2/projects/project/locations/region/functions/id",
           (body: cloudfunctionsv2.InputCloudFunction) => {
-            expect(body.buildConfig.source.storageSource).to.deep.equal({
+            expect(body.buildConfig.source?.storageSource).to.deep.equal({
               bucket: "sample",
               object: "source.zip",
             });
@@ -1151,6 +1217,33 @@ describe("cloudfunctionsv2", () => {
         .reply(200, { name: "operations/123", done: true });
 
       await cloudfunctionsv2.updateFunction(fnWithoutGeneration);
+      expect(scope.isDone()).to.be.true;
+    });
+
+    it("should omit buildConfig.source from updateMask when source is unset", async () => {
+      const fnWithoutSource: cloudfunctionsv2.InputCloudFunction = {
+        ...CLOUD_FUNCTION_V2,
+        buildConfig: { ...CLOUD_FUNCTION_V2.buildConfig },
+      };
+      delete fnWithoutSource.buildConfig.source;
+
+      const scope = nock(functionsV2Origin())
+        .patch(
+          "/v2/projects/project/locations/region/functions/id",
+          (body: cloudfunctionsv2.InputCloudFunction) => {
+            expect(body.buildConfig).to.not.have.property("source");
+            return true;
+          },
+        )
+        .query((q: Record<string, string>) => {
+          const masks = String(q.updateMask).split(",");
+          expect(masks).to.not.include("buildConfig.source");
+          expect(masks.some((m) => m.startsWith("buildConfig.source."))).to.be.false;
+          return true;
+        })
+        .reply(200, { name: "operations/123", done: true });
+
+      await cloudfunctionsv2.updateFunction(fnWithoutSource);
       expect(scope.isDone()).to.be.true;
     });
   });
