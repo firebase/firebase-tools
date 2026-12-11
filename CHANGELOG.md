@@ -1,2 +1,4 @@
 - Fixed function discovery for Node.js reporting a timeout or `fetch failed` when the functions code crashed while loading; it now reports the crash and its error output. (#7775, #8085)
+- Made `firebase appcheck:services:*`, `firebase appcheck:providers:*`, and `firebase appcheck:apps:list` CLI commands publicly available by default.
 - Fixed emulator crashes from unhandled promise rejections in the Pub/Sub, Eventarc, and Storage rules emulators and in `functions:shell`.
+- Fixed `firebase deploy` failing to find the Cloud Functions SDK when the package manager does not create a `node_modules/.bin/firebase-functions` file, such as Bun on Windows. (#11386)
