@@ -57,6 +57,53 @@ describe("planner", () => {
       });
     });
 
+    it("flags a GCFv2 function left FAILED with no service by a failed create", () => {
+      const want: backend.Endpoint = { ...func("a", "b"), platform: "gcfv2" };
+      const have: backend.Endpoint = { ...want, state: "FAILED" };
+      expect(planner.calculateUpdate(want, have).failedCreate).to.be.true;
+    });
+
+    it("does not flag a FAILED GCFv2 function that still has a service", () => {
+      const want: backend.Endpoint = { ...func("a", "b"), platform: "gcfv2" };
+      const have: backend.Endpoint = { ...want, state: "FAILED", runServiceId: "a" };
+      expect(planner.calculateUpdate(want, have).failedCreate).to.be.undefined;
+    });
+
+    it("does not flag an ACTIVE GCFv2 function", () => {
+      const want: backend.Endpoint = { ...func("a", "b"), platform: "gcfv2" };
+      expect(planner.calculateUpdate(want, want).failedCreate).to.be.undefined;
+    });
+
+    it("does not flag a FAILED GCFv1 function", () => {
+      const want = func("a", "b");
+      const have: backend.Endpoint = { ...want, state: "FAILED" };
+      expect(planner.calculateUpdate(want, have).failedCreate).to.be.undefined;
+    });
+
+    it("does not flag a failed create that is being deleted and recreated", () => {
+      const have: backend.Endpoint = {
+        ...func("a", "b", {
+          eventTrigger: {
+            eventType: v2events.PUBSUB_PUBLISH_EVENT,
+            eventFilters: { topic: "topic" },
+            retry: false,
+          },
+        }),
+        platform: "gcfv2",
+        state: "FAILED",
+      };
+      const want = JSON.parse(JSON.stringify(have)) as backend.Endpoint;
+      delete want.state;
+      if (backend.isEventTriggered(want)) {
+        want.eventTrigger.eventFilters = { topic: "anotherTopic" };
+      }
+      expect(planner.calculateUpdate(want, have)).to.deep.equal({
+        endpoint: want,
+        unsafe: false,
+        deleteAndRecreate: have,
+      });
+    });
+
     it("knows to delete & recreate for v2 topic changes", () => {
       const original: backend.Endpoint = {
         ...func("a", "b", {
@@ -168,6 +215,75 @@ describe("planner", () => {
       expect(result.region.endpointsToSkip).to.have.lengthOf(0);
       expect(result.region.endpointsToUpdate).to.have.lengthOf(1);
       expect(result.region.endpointsToUpdate[0].endpoint.id).to.equal("func");
+    });
+
+    it("should not skip functions whose runtime changed in firebase.json", () => {
+      const funcWant = func("func", "region");
+      const funcHave = func("func", "region");
+      funcWant.hash = "same-hash";
+      funcHave.hash = "same-hash";
+      funcWant.runtime = "nodejs24";
+      funcHave.runtime = "nodejs22";
+
+      const want = { func: funcWant };
+      const have = { func: funcHave };
+
+      const result = planner.calculateChangesets(
+        want,
+        have,
+        (e) => e.region,
+        /* deleteAll= */ false,
+        /* compareRuntime= */ true,
+      );
+
+      expect(result.region.endpointsToSkip).to.have.lengthOf(0);
+      expect(result.region.endpointsToUpdate).to.have.lengthOf(1);
+      expect(result.region.endpointsToUpdate[0].endpoint.runtime).to.equal("nodejs24");
+    });
+
+    it("should skip functions whose default runtime changed when firebase.json sets no runtime", () => {
+      // e.g. a CLI release that moves the default Python version
+      const funcWant = func("func", "region");
+      const funcHave = func("func", "region");
+      funcWant.hash = "same-hash";
+      funcHave.hash = "same-hash";
+      funcWant.runtime = "python314";
+      funcHave.runtime = "python313";
+
+      const want = { func: funcWant };
+      const have = { func: funcHave };
+
+      const result = planner.calculateChangesets(
+        want,
+        have,
+        (e) => e.region,
+        /* deleteAll= */ false,
+        /* compareRuntime= */ false,
+      );
+
+      expect(result.region.endpointsToSkip).to.have.lengthOf(1);
+      expect(result.region.endpointsToUpdate).to.have.lengthOf(0);
+    });
+
+    it("should still skip functions when the deployed runtime is unknown", () => {
+      const funcWant = func("func", "region");
+      const funcHave = func("func", "region");
+      funcWant.hash = "same-hash";
+      funcHave.hash = "same-hash";
+      delete funcHave.runtime;
+
+      const want = { func: funcWant };
+      const have = { func: funcHave };
+
+      const result = planner.calculateChangesets(
+        want,
+        have,
+        (e) => e.region,
+        /* deleteAll= */ false,
+        /* compareRuntime= */ true,
+      );
+
+      expect(result.region.endpointsToSkip).to.have.lengthOf(1);
     });
 
     it("should not skip functions with missing hash values", () => {
@@ -463,6 +579,29 @@ describe("planner", () => {
       });
     });
 
+    it("compares runtimes only when compareRuntime is set", async () => {
+      const funcWant = func("func", "region");
+      const funcHave = func("func", "region");
+      funcWant.hash = "same-hash";
+      funcHave.hash = "same-hash";
+      funcWant.runtime = "python314";
+      funcHave.runtime = "python313";
+      const args = {
+        wantBackend: backend.of(funcWant),
+        haveBackend: backend.of(funcHave),
+        codebase,
+        projectId: "my-project",
+      };
+
+      const defaulted = await planner.createDeploymentPlan(args);
+      const configured = await planner.createDeploymentPlan({ ...args, compareRuntime: true });
+
+      const key = "default-region-default";
+      expect(defaulted.regionalChangesets[key].endpointsToSkip).to.have.lengthOf(1);
+      expect(configured.regionalChangesets[key].endpointsToSkip).to.have.lengthOf(0);
+      expect(configured.regionalChangesets[key].endpointsToUpdate).to.have.lengthOf(1);
+    });
+
     it("applies filters", async () => {
       const group1Created = func("g1-created", "region");
       const group1Updated = func("g1-updated", "region");
@@ -583,6 +722,24 @@ describe("planner", () => {
         codebase,
         projectId: "my-project",
         filters: [{ codebase }],
+        existingManagedSA: "firebase-fn-123@my-project.iam.gserviceaccount.com",
+      });
+
+      expect(plan.serviceAccountToDelete).to.equal(
+        "firebase-fn-123@my-project.iam.gserviceaccount.com",
+      );
+    });
+
+    it("deletes the service account when opting out with a full codebase deploy alongside a filtered deploy in another codebase", async () => {
+      const wantBackend = backend.empty();
+      const haveBackend = backend.of(func("id", "region"));
+
+      const plan = await planner.createDeploymentPlan({
+        wantBackend,
+        haveBackend,
+        codebase: "codebaseA",
+        projectId: "my-project",
+        filters: [{ codebase: "codebaseA" }, { codebase: "codebaseB", idChunks: ["funcB"] }],
         existingManagedSA: "firebase-fn-123@my-project.iam.gserviceaccount.com",
       });
 
@@ -737,7 +894,9 @@ describe("planner", () => {
       const want: backend.Endpoint = { ...func("id", "region"), platform: "gcfv1" };
       const have: backend.Endpoint = { ...func("id", "region"), platform: "gcfv2" };
 
-      expect(() => planner.checkForIllegalUpdate(want, have)).to.throw();
+      expect(() => planner.checkForIllegalUpdate(want, have)).to.throw(
+        /cannot be downgraded from GCFv2 to GCFv1/,
+      );
     });
   });
 

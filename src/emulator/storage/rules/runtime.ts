@@ -74,10 +74,6 @@ export class StorageRulesetInstance {
 
     return this.runtime.verifyWithRuleset(this.rulesetName, opts, runtimeVariableOverrides);
   }
-
-  unload() {
-    throw new Error("NOT_IMPLEMENTED");
-  }
 }
 
 export class StorageRulesIssues {
@@ -151,6 +147,7 @@ export class StorageRulesRuntime {
     const command = _getCommand(Emulators.STORAGE, {});
     this._childprocess = spawn(command.binary, command.args, {
       stdio: ["pipe", "pipe", "pipe"],
+      windowsHide: true,
     });
 
     this._childprocess.on("exit", () => {
@@ -287,7 +284,7 @@ export class StorageRulesRuntime {
       throw new FirebaseError("Attempted to send Cloud Storage rules request with stale id");
     }
 
-    return new Promise<RuntimeActionResponse>((resolve) => {
+    return new Promise<RuntimeActionResponse>((resolve, reject) => {
       const requestId = runtimeActionRequest.id;
       this._requests[requestId] = {
         request: runtimeActionRequest,
@@ -308,10 +305,15 @@ export class StorageRulesRuntime {
       // framed on newlines (see the handler in start()), the delay is
       // unnecessary and only slows every request, so release the lock as soon
       // as the write is queued.
-      lock.acquire(synchonizationKey, (done) => {
-        this._childprocess?.stdin?.write(serializedRequest + "\n");
-        done();
-      });
+      lock
+        .acquire(synchonizationKey, (done) => {
+          this._childprocess?.stdin?.write(serializedRequest + "\n");
+          done();
+        })
+        .catch((err: unknown) => {
+          delete this._requests[requestId];
+          reject(err);
+        });
     });
   }
 

@@ -1,7 +1,9 @@
 import {
   EndpointFilter,
   endpointMatchesAnyFilter,
+  generationDowngradeMessage,
   getFunctionLabel,
+  isCodebasePartiallyFiltered,
 } from "../functionsDeployHelper";
 import { isFirebaseManaged } from "../../../deploymentTool";
 import { FirebaseError } from "../../../error";
@@ -14,6 +16,8 @@ export interface EndpointUpdate {
   endpoint: backend.Endpoint;
   deleteAndRecreate?: backend.Endpoint;
   unsafe?: boolean;
+  // The existing function is left over from a create that failed before IAM was written.
+  failedCreate?: boolean;
 }
 
 export interface Changeset {
@@ -59,6 +63,7 @@ export interface PlanArgs {
   haveRoles?: string[];
   existingManagedSA?: string;
   managedSA?: string;
+  compareRuntime?: boolean; // true if firebase.json sets the codebase's runtime
 }
 
 /** Calculate the changesets of given endpoints by grouping endpoints with keyFn. */
@@ -67,6 +72,7 @@ export function calculateChangesets(
   have: Record<string, backend.Endpoint>,
   keyFn: (e: backend.Endpoint) => string,
   deleteAll?: boolean,
+  compareRuntime = false,
 ): Record<string, Changeset> {
   const toCreate = utils.groupBy(
     Object.keys(want)
@@ -85,13 +91,8 @@ export function calculateChangesets(
 
   // If the hashes are matching, that means the local function is the same as the server copy.
   const toSkipPredicate = (id: string): boolean =>
-    !!(
-      !want[id].targetedByOnly && // Don't skip the function if its --only targeted.
-      have[id].state === "ACTIVE" && // Only skip the function if its in a known good state
-      have[id].hash &&
-      want[id].hash &&
-      want[id].hash === have[id].hash
-    );
+    !want[id].targetedByOnly && // Don't skip the function if its --only targeted.
+    backend.isUnchanged(want[id], have[id], compareRuntime);
 
   const toSkipEndpointsMap = Object.keys(want)
     .filter((id) => have[id])
@@ -151,6 +152,10 @@ export function calculateUpdate(want: backend.Endpoint, have: backend.Endpoint):
     upgradedScheduleFromV1ToV2(want, have);
   if (needsDelete) {
     update.deleteAndRecreate = have;
+  } else if (have.platform === "gcfv2" && have.state === "FAILED" && !have.runServiceId) {
+    // A failed GCFv2 update stays ACTIVE with its service, so FAILED with no service means
+    // the function was never created successfully.
+    update.failedCreate = true;
   }
   return update;
 }
@@ -177,11 +182,7 @@ export async function createDeploymentPlan(args: PlanArgs): Promise<CodebasePlan
   let serviceAccountToCreate: string | undefined;
   let serviceAccountToDelete: string | undefined;
 
-  const isFiltered = !!(
-    filters &&
-    filters.some((f) => f.idChunks && f.idChunks.length > 0) &&
-    !deleteAll
-  );
+  const isPartiallyFiltered = isCodebasePartiallyFiltered(codebase, filters);
 
   const hasWantEndpoints = backend.someEndpoint(wantBackend, () => true);
 
@@ -191,7 +192,7 @@ export async function createDeploymentPlan(args: PlanArgs): Promise<CodebasePlan
     if (!existingManagedSA && managedSA) {
       serviceAccountToCreate = managedSA;
     }
-  } else if (existingManagedSA && !isFiltered) {
+  } else if (existingManagedSA && (!isPartiallyFiltered || deleteAll)) {
     serviceAccountToDelete = existingManagedSA;
   }
 
@@ -214,6 +215,7 @@ export async function createDeploymentPlan(args: PlanArgs): Promise<CodebasePlan
       haveBackend.endpoints[region] || {},
       (e) => `${codebase}-${e.region}-${e.availableMemoryMb || "default"}`,
       deleteAll,
+      args.compareRuntime,
     );
     Object.assign(regionalChangesets, changesets);
   }
@@ -392,10 +394,9 @@ export function checkForIllegalUpdate(want: backend.Endpoint, have: backend.Endp
       )}] Changing from ${haveType} function to ${wantType} function is not allowed. Please delete your function and create a new one instead.`,
     );
   }
-  if (want.platform === "gcfv1" && have.platform === "gcfv2") {
-    throw new FirebaseError(
-      `[${getFunctionLabel(want)}] Functions cannot be downgraded from GCFv2 to GCFv1`,
-    );
+  const downgrade = generationDowngradeMessage(want, have);
+  if (downgrade) {
+    throw new FirebaseError(downgrade);
   }
 
   // We need to call from module exports so tests can stub this behavior, but that

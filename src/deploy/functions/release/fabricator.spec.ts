@@ -93,7 +93,7 @@ describe("Fabricator", () => {
     tasks.upsertQueue.rejects(new Error("unexpected tasks.upsertQueue"));
     tasks.createQueue.rejects(new Error("unexpected tasks.createQueue"));
     tasks.updateQueue.rejects(new Error("unexpected tasks.updateQueue"));
-    tasks.deleteQueue.rejects(new Error("unexpected tasks.deleteQueue"));
+    tasks.disableQueue.rejects(new Error("unexpected tasks.disableQueue"));
     tasks.setEnqueuer.rejects(new Error("unexpected tasks.setEnqueuer"));
     tasks.setIamPolicy.rejects(new Error("unexpected tasks.setIamPolicy"));
     tasks.getIamPolicy.rejects(new Error("unexpected tasks.getIamPolicy"));
@@ -654,7 +654,7 @@ describe("Fabricator", () => {
       } catch (err) {
         // do nothing, error is expected
       }
-      await expect(sc.getToken()).to.eventually.equal("magic token");
+      await expect(sc.withToken(async (t) => t)).to.eventually.equal("magic token");
     });
 
     it("deletes broken function and retries on cloud run quota exhaustion", async () => {
@@ -669,6 +669,90 @@ describe("Fabricator", () => {
 
       expect(gcfv2.createFunction).to.have.been.calledTwice;
       expect(gcfv2.deleteFunction).to.have.been.called;
+    });
+
+    it("retries createV2Function and succeeds when service account 404 occurs", async () => {
+      const queueExec = new executor.QueueExecutor({
+        retries: 5,
+        backoff: 1,
+        maxBackoff: 1,
+      });
+      const fabWithQueue = new fabricator.Fabricator({
+        ...ctorArgs,
+        functionExecutor: queueExec,
+      });
+
+      const saError = new FirebaseError(
+        "Service account firebase-fn-123@proj.iam.gserviceaccount.com was not found",
+        { status: 404 },
+      );
+
+      gcfv2.createFunction.onFirstCall().rejects(saError);
+      gcfv2.createFunction.onSecondCall().resolves({ name: "op", done: false });
+      poller.pollOperation.resolves({ serviceConfig: { service: "service" } });
+      run.setInvokerCreate.resolves();
+
+      const ep = endpoint({ httpsTrigger: {} }, { platform: "gcfv2" });
+      const sc = new scraper.SourceTokenScraper();
+      await fabWithQueue.createV2Function(ep, sc);
+
+      expect(gcfv2.createFunction).to.have.been.calledTwice;
+    });
+
+    it("retries createV2Function and succeeds when service account 400 propagation error occurs", async () => {
+      const queueExec = new executor.QueueExecutor({
+        retries: 5,
+        backoff: 1,
+        maxBackoff: 1,
+      });
+      const fabWithQueue = new fabricator.Fabricator({
+        ...ctorArgs,
+        functionExecutor: queueExec,
+      });
+
+      const saError = new FirebaseError(
+        "Validation failed for trigger: The request was invalid: invalid service account firebase-fn-123@proj.iam.gserviceaccount.com provided",
+        { status: 400 },
+      );
+
+      gcfv2.createFunction.onFirstCall().rejects(saError);
+      gcfv2.createFunction.onSecondCall().resolves({ name: "op", done: false });
+      poller.pollOperation.resolves({ serviceConfig: { service: "service" } });
+      run.setInvokerCreate.resolves();
+
+      const ep = endpoint({ httpsTrigger: {} }, { platform: "gcfv2" });
+      const sc = new scraper.SourceTokenScraper();
+      await fabWithQueue.createV2Function(ep, sc);
+
+      expect(gcfv2.createFunction).to.have.been.calledTwice;
+    });
+
+    it("retries createV2Function and succeeds when service account 403 propagation error occurs", async () => {
+      const queueExec = new executor.QueueExecutor({
+        retries: 5,
+        backoff: 1,
+        maxBackoff: 1,
+      });
+      const fabWithQueue = new fabricator.Fabricator({
+        ...ctorArgs,
+        functionExecutor: queueExec,
+      });
+
+      const saError = new FirebaseError(
+        "Could not create Cloud Run service projects/p/locations/l/services/s. Permission 'iam.serviceaccounts.actAs' denied on service account firebase-fn-456@proj.iam.gserviceaccount.com (or it may not exist).",
+        { status: 403 },
+      );
+
+      gcfv2.createFunction.onFirstCall().rejects(saError);
+      gcfv2.createFunction.onSecondCall().resolves({ name: "op", done: false });
+      poller.pollOperation.resolves({ serviceConfig: { service: "service" } });
+      run.setInvokerCreate.resolves();
+
+      const ep = endpoint({ httpsTrigger: {} }, { platform: "gcfv2" });
+      const sc = new scraper.SourceTokenScraper();
+      await fabWithQueue.createV2Function(ep, sc);
+
+      expect(gcfv2.createFunction).to.have.been.calledTwice;
     });
 
     it("throws on set invoker failure", async () => {
@@ -1003,6 +1087,41 @@ describe("Fabricator", () => {
       });
     });
 
+    it("sets the create-time public invoker when finishing a failed create", async () => {
+      gcfv2.updateFunction.resolves({ name: "op", done: false });
+      poller.pollOperation.resolves({ serviceConfig: { service: "service" } });
+      run.setInvokerCreate.resolves();
+      const ep = endpoint({ httpsTrigger: {} }, { platform: "gcfv2" });
+
+      await fab.updateV2Function(ep, new scraper.SourceTokenScraper(), true);
+      expect(run.setInvokerCreate).to.have.been.calledOnceWithExactly(ep.project, "service", [
+        "public",
+      ]);
+      expect(run.setInvokerUpdate).to.not.have.been.called;
+    });
+
+    it("leaves a private function private when finishing a failed create", async () => {
+      gcfv2.updateFunction.resolves({ name: "op", done: false });
+      poller.pollOperation.resolves({ serviceConfig: { service: "service" } });
+      const ep = endpoint({ httpsTrigger: { invoker: ["private"] } }, { platform: "gcfv2" });
+
+      await fab.updateV2Function(ep, new scraper.SourceTokenScraper(), true);
+      expect(run.setInvokerCreate).to.not.have.been.called;
+      expect(run.setInvokerUpdate).to.not.have.been.called;
+    });
+
+    it("makes a callable public when finishing a failed create", async () => {
+      gcfv2.updateFunction.resolves({ name: "op", done: false });
+      poller.pollOperation.resolves({ serviceConfig: { service: "service" } });
+      run.setInvokerCreate.resolves();
+      const ep = endpoint({ callableTrigger: {} }, { platform: "gcfv2" });
+
+      await fab.updateV2Function(ep, new scraper.SourceTokenScraper(), true);
+      expect(run.setInvokerCreate).to.have.been.calledOnceWithExactly(ep.project, "service", [
+        "public",
+      ]);
+    });
+
     it("updates invoker to public on Node updates when explicitly null", async () => {
       gcfv2.updateFunction.resolves({ name: "op", done: false });
       poller.pollOperation.resolves({ serviceConfig: { service: "service" } });
@@ -1054,7 +1173,7 @@ describe("Fabricator", () => {
       } catch (err) {
         // do nothing, error is expected
       }
-      await expect(sc.getToken()).to.eventually.equal("magic token");
+      await expect(sc.withToken(async (t) => t)).to.eventually.equal("magic token");
     });
   });
 
@@ -1221,6 +1340,59 @@ describe("Fabricator", () => {
         "delete schedule",
       );
     });
+
+    describe("when Cloud Scheduler rejects the region", () => {
+      const northEp = { ...ep, project: "project", region: "europe-north1" };
+      const invalidLocation = new FirebaseError(
+        "Location 'europe-north1' is not a valid location. Use ListLocations to list valid locations.",
+        { status: 400 },
+      );
+
+      it("ignores the 400 when Cloud Scheduler does not support the region", async () => {
+        scheduler.deleteJob.rejects(invalidLocation);
+        scheduler.listLocations.resolves(["us-central1", "europe-west9"]);
+
+        await expect(fab.deleteScheduleV2(northEp)).to.eventually.be.fulfilled;
+        expect(scheduler.listLocations).to.have.been.calledOnceWithExactly("project");
+      });
+
+      it("wraps the 400 when Cloud Scheduler supports the region", async () => {
+        scheduler.deleteJob.rejects(invalidLocation);
+        scheduler.listLocations.resolves(["us-central1", "europe-north1"]);
+
+        await expect(fab.deleteScheduleV2(northEp)).to.eventually.be.rejectedWith(
+          reporter.DeploymentError,
+          "delete schedule",
+        );
+      });
+
+      it("wraps the 400 when the regions can't be listed", async () => {
+        scheduler.deleteJob.rejects(invalidLocation);
+        scheduler.listLocations.rejects(new FirebaseError("Permission denied.", { status: 403 }));
+
+        await expect(fab.deleteScheduleV2(northEp)).to.eventually.be.rejectedWith(
+          reporter.DeploymentError,
+          "delete schedule",
+        );
+      });
+
+      it("wraps the 400 when no regions are listed", async () => {
+        scheduler.deleteJob.rejects(invalidLocation);
+        scheduler.listLocations.resolves([]);
+
+        await expect(fab.deleteScheduleV2(northEp)).to.eventually.be.rejectedWith(
+          reporter.DeploymentError,
+          "delete schedule",
+        );
+      });
+
+      it("does not list regions for errors other than 400", async () => {
+        scheduler.deleteJob.rejects(new FirebaseError("Permission denied.", { status: 403 }));
+
+        await expect(fab.deleteScheduleV2(northEp)).to.eventually.be.rejected;
+        expect(scheduler.listLocations).to.not.have.been.called;
+      });
+    });
   });
 
   describe("upsertTaskQueue", () => {
@@ -1275,19 +1447,16 @@ describe("Fabricator", () => {
       const ep = endpoint({
         taskQueueTrigger: {},
       }) as backend.Endpoint & backend.TaskQueueTriggered;
-      tasks.updateQueue.resolves();
+      tasks.disableQueue.resolves();
       await fab.disableTaskQueue(ep);
-      expect(tasks.updateQueue).to.have.been.calledWith({
-        name: tasks.queueNameForEndpoint(ep),
-        state: "DISABLED",
-      });
+      expect(tasks.disableQueue).to.have.been.calledWith(tasks.queueNameForEndpoint(ep));
     });
 
     it("wraps errors", async () => {
       const ep = endpoint({
         taskQueueTrigger: {},
       }) as backend.Endpoint & backend.TaskQueueTriggered;
-      tasks.updateQueue.rejects(new Error("Not today"));
+      tasks.disableQueue.rejects(new Error("Not today"));
       await expect(fab.disableTaskQueue(ep)).to.eventually.be.rejectedWith(
         reporter.DeploymentError,
         "disable task queue",
@@ -1540,6 +1709,21 @@ describe("Fabricator", () => {
       expect(updateV2Function).is.calledOnce;
       expect(setTrigger).is.calledOnce;
       expect(setTrigger).is.calledAfter(updateV2Function);
+    });
+
+    it("tells updateV2Function when it is finishing a failed create", async () => {
+      const ep = endpoint({ httpsTrigger: {} }, { platform: "gcfv2" });
+      sinon.stub(fab, "setTrigger").resolves();
+      const updateV2Function = sinon.stub(fab, "updateV2Function");
+      updateV2Function.resolves();
+      const scraperV2 = new scraper.SourceTokenScraper();
+
+      await fab.updateEndpoint(
+        { endpoint: ep, failedCreate: true },
+        new scraper.SourceTokenScraper(),
+        scraperV2,
+      );
+      expect(updateV2Function).to.have.been.calledOnceWithExactly(ep, scraperV2, true);
     });
 
     it("aborts for failures midway", async () => {
@@ -1914,6 +2098,123 @@ describe("Fabricator", () => {
       await fab.applyPlan(plan);
       expect(scrapers).to.have.lengthOf(2);
       expect(scrapers[0]).to.not.equal(scrapers[1]);
+    });
+
+    it("throws FirebaseError and skips deletes when applyUpserts rejects unexpectedly", async () => {
+      const ep1 = endpoint({ httpsTrigger: {} }, { id: "createFn", region: "us-central1" });
+      const ep2 = endpoint({ httpsTrigger: {} }, { id: "deleteFn", region: "us-west1" });
+      const plan: planner.DeploymentPlan = {
+        default: {
+          plannedBackend: backend.of(ep1),
+          regionalChangesets: {
+            "us-central1": {
+              endpointsToCreate: [ep1],
+              endpointsToUpdate: [],
+              endpointsToDelete: [],
+              endpointsToSkip: [],
+            },
+            "us-west1": {
+              endpointsToCreate: [],
+              endpointsToUpdate: [],
+              endpointsToDelete: [ep2],
+              endpointsToSkip: [],
+            },
+          },
+        },
+      };
+
+      const upsertCause = new Error("Unexpected upsert crash");
+      const applyUpsertsStub = sinon.stub(fab, "applyUpserts");
+      applyUpsertsStub.onFirstCall().rejects(upsertCause);
+      applyUpsertsStub.onSecondCall().resolves([]);
+      const applyDeletesSpy = sinon.spy(fab, "applyDeletes");
+
+      const err = (await expect(fab.applyPlan(plan)).to.be.rejectedWith(
+        FirebaseError,
+        "Fabricator.applyUpserts encountered an unhandled exception: Unexpected upsert crash",
+      )) as FirebaseError;
+      expect(err.original).to.equal(upsertCause);
+      expect(applyDeletesSpy).to.not.have.been.called;
+    });
+
+    it("throws FirebaseError with children and skips role removals when applyDeletes rejects across regions", async () => {
+      const ep1 = endpoint({ httpsTrigger: {} }, { id: "deleteFnCentral", region: "us-central1" });
+      const ep2 = endpoint({ httpsTrigger: {} }, { id: "deleteFnWest", region: "us-west1" });
+      const plan: planner.DeploymentPlan = {
+        default: {
+          plannedBackend: backend.empty(),
+          regionalChangesets: {
+            "us-central1": {
+              endpointsToCreate: [],
+              endpointsToUpdate: [],
+              endpointsToDelete: [ep1],
+              endpointsToSkip: [],
+            },
+            "us-west1": {
+              endpointsToCreate: [],
+              endpointsToUpdate: [],
+              endpointsToDelete: [ep2],
+              endpointsToSkip: [],
+            },
+          },
+        },
+      };
+
+      const applyDeletesStub = sinon.stub(fab, "applyDeletes");
+      applyDeletesStub.onFirstCall().rejects(new Error("Unexpected delete crash central"));
+      applyDeletesStub.onSecondCall().rejects(new Error("Unexpected delete crash west"));
+      const removeOldRolesSpy = sinon.spy(fab, "removeOldRoles");
+
+      const err = (await expect(fab.applyPlan(plan)).to.be.rejectedWith(
+        FirebaseError,
+        "Fabricator.applyDeletes encountered unhandled exceptions",
+      )) as FirebaseError;
+      expect(err.children).to.have.lengthOf(2);
+      expect((err.children[0] as Error).message).to.equal("Unexpected delete crash central");
+      expect((err.children[1] as Error).message).to.equal("Unexpected delete crash west");
+      expect(removeOldRolesSpy).to.not.have.been.called;
+    });
+
+    it("isolates logOpStart errors to the failing endpoint and handles unknown runtimes", async () => {
+      const epUnknownRuntime = endpoint(
+        { httpsTrigger: {} },
+        {
+          id: "unknownRuntimeFn",
+          region: "us-central1",
+          runtime: "custom-future-runtime" as backend.Endpoint["runtime"],
+        },
+      );
+      const epFailingLog = endpoint(
+        { httpsTrigger: {} },
+        { id: "failingLogFn", region: "us-central1" },
+      );
+      const changes: planner.Changeset = {
+        endpointsToCreate: [epUnknownRuntime, epFailingLog],
+        endpointsToUpdate: [],
+        endpointsToDelete: [],
+        endpointsToSkip: [],
+      };
+
+      sinon.stub(fab, "createEndpoint").resolves();
+      const origLogOpStart = fab.logOpStart.bind(fab);
+      sinon.stub(fab, "logOpStart").callsFake((op: string, ep: backend.Endpoint) => {
+        if (ep.id === "failingLogFn") {
+          throw new Error("logOpStart failure");
+        }
+        origLogOpStart(op, ep);
+      });
+
+      const results = await fab.applyUpserts(
+        changes,
+        new scraper.SourceTokenScraper(),
+        new scraper.SourceTokenScraper(),
+      );
+
+      expect(results).to.have.lengthOf(2);
+      expect(results[0].endpoint.id).to.equal("unknownRuntimeFn");
+      expect(results[0].error).to.be.undefined;
+      expect(results[1].endpoint.id).to.equal("failingLogFn");
+      expect(results[1].error?.message).to.equal("logOpStart failure");
     });
   });
 

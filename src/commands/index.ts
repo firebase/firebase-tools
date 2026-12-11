@@ -33,22 +33,18 @@ export function load(client: CLIClient): CLIClient {
   client.appcheck.debugtokens = {};
   client.appcheck.debugtokens.create = loadCommand("appcheck-debugtokens-create");
   client.appcheck.debugtokens.list = loadCommand("appcheck-debugtokens-list");
+  client.appcheck.debugtokens.prune = loadCommand("appcheck-debugtokens-prune");
   client.appcheck.debugtokens.delete = loadCommand("appcheck-debugtokens-delete");
-  // Enforcement and attestation providers are gated until the surface is API
-  // council approved, since the shape could still change. The debug token
-  // commands above already shipped and stay generally available.
-  if (experiments.isEnabled("appcheckadmin")) {
-    client.appcheck.services = {};
-    client.appcheck.services.list = loadCommand("appcheck-services-list");
-    client.appcheck.services.get = loadCommand("appcheck-services-get");
-    client.appcheck.services.set = loadCommand("appcheck-services-set");
-    client.appcheck.providers = {};
-    client.appcheck.providers.list = loadCommand("appcheck-providers-list");
-    client.appcheck.providers.get = loadCommand("appcheck-providers-get");
-    client.appcheck.providers.set = loadCommand("appcheck-providers-set");
-    client.appcheck.apps = {};
-    client.appcheck.apps.list = loadCommand("appcheck-apps-list");
-  }
+  client.appcheck.services = {};
+  client.appcheck.services.list = loadCommand("appcheck-services-list");
+  client.appcheck.services.get = loadCommand("appcheck-services-get");
+  client.appcheck.services.set = loadCommand("appcheck-services-set");
+  client.appcheck.providers = {};
+  client.appcheck.providers.list = loadCommand("appcheck-providers-list");
+  client.appcheck.providers.get = loadCommand("appcheck-providers-get");
+  client.appcheck.providers.set = loadCommand("appcheck-providers-set");
+  client.appcheck.apps = {};
+  client.appcheck.apps.list = loadCommand("appcheck-apps-list");
   client.appdistribution = {};
   client.appdistribution.distribute = loadCommand("appdistribution-distribute");
   client.appdistribution.testers = {};
@@ -82,17 +78,26 @@ export function load(client: CLIClient): CLIClient {
   client.auth.export = loadCommand("auth-export");
   client.auth.import = loadCommand("auth-import");
   client.crashlytics = {};
-  client.crashlytics.onboard = {};
-  client.crashlytics.onboard.web = loadCommand("crashlytics-onboard-web");
+  client.crashlytics.setup = loadCommand("crashlytics-setup");
   client.crashlytics.symbols = {};
   client.crashlytics.symbols.upload = loadCommand("crashlytics-symbols-upload");
   client.crashlytics.mappingfile = {};
   client.crashlytics.mappingfile.generateid = loadCommand("crashlytics-mappingfile-generateid");
   client.crashlytics.mappingfile.upload = loadCommand("crashlytics-mappingfile-upload");
-  if (experiments.isEnabled("crashlyticsWeb")) {
-    client.crashlytics.sourcemap = {};
-    client.crashlytics.sourcemap.upload = loadCommand("crashlytics-sourcemap-upload");
-  }
+  client.crashlytics.sourcemap = {};
+  client.crashlytics.sourcemap.upload = loadCommand("crashlytics-sourcemap-upload");
+  client.crashlytics.heapdumps = {};
+  client.crashlytics.heapdumps.enable = loadCommand("crashlytics-heapdumps-enable");
+  client.crashlytics.heapdumps.disable = loadCommand("crashlytics-heapdumps-disable");
+  client.crashlytics.heapdumps.status = loadCommand("crashlytics-heapdumps-status");
+  client.crashlytics.issues = {};
+  client.crashlytics.issues.get = loadCommand("crashlytics-issues-get");
+  client.crashlytics.events = {};
+  client.crashlytics.events.list = loadCommand("crashlytics-events-list");
+  client.crashlytics.events.get = loadCommand("crashlytics-events-get");
+  client.crashlytics.reports = {};
+  client.crashlytics.reports.list = loadCommand("crashlytics-reports-list");
+  client.crashlytics.reports.get = loadCommand("crashlytics-reports-get");
   client.database = {};
   client.database.get = loadCommand("database-get");
   client.database.import = loadCommand("database-import");
@@ -116,6 +121,11 @@ export function load(client: CLIClient): CLIClient {
   client.database.settings.set = loadCommand("database-settings-set");
   client.database.update = loadCommand("database-update");
   client.deploy = loadCommand("deploy");
+  client.developerknowledge = {};
+  client.developerknowledge.answer = loadCommand("developerknowledge-answer");
+  client.developerknowledge.documents = {};
+  client.developerknowledge.documents.get = loadCommand("developerknowledge-documents-get");
+  client.developerknowledge.documents.search = loadCommand("developerknowledge-documents-search");
   client.emulators = {};
   client.emulators.exec = loadCommand("emulators-exec");
   client.emulators.export = loadCommand("emulators-export");
@@ -255,24 +265,20 @@ export function load(client: CLIClient): CLIClient {
       client.apphosting.rollouts.list = loadCommand("apphosting-rollouts-list");
     }
   }
-  // Gated behind the `ailogic` experiment until the underlying API is API-council
-  // approved, since the surface may still change.
-  if (experiments.isEnabled("ailogic")) {
-    client.ailogic = {};
-    client.ailogic.providers = {};
-    client.ailogic.providers.enable = loadCommand("ailogic-providers-enable");
-    client.ailogic.providers.disable = loadCommand("ailogic-providers-disable");
-    client.ailogic.providers.list = loadCommand("ailogic-providers-list");
-    client.ailogic.config = {};
-    client.ailogic.config.get = loadCommand("ailogic-config-get");
-    client.ailogic.config.set = loadCommand("ailogic-config-set");
-    client.ailogic.templates = {};
-    client.ailogic.templates.list = loadCommand("ailogic-templates-list");
-    client.ailogic.templates.get = loadCommand("ailogic-templates-get");
-    client.ailogic.templates.delete = loadCommand("ailogic-templates-delete");
-    client.ailogic.templates.lock = loadCommand("ailogic-templates-lock");
-    client.ailogic.templates.unlock = loadCommand("ailogic-templates-unlock");
-  }
+  client.ailogic = {};
+  client.ailogic.providers = {};
+  client.ailogic.providers.enable = loadCommand("ailogic-providers-enable");
+  client.ailogic.providers.disable = loadCommand("ailogic-providers-disable");
+  client.ailogic.providers.list = loadCommand("ailogic-providers-list");
+  client.ailogic.config = {};
+  client.ailogic.config.get = loadCommand("ailogic-config-get");
+  client.ailogic.config.set = loadCommand("ailogic-config-set");
+  client.ailogic.templates = {};
+  client.ailogic.templates.list = loadCommand("ailogic-templates-list");
+  client.ailogic.templates.get = loadCommand("ailogic-templates-get");
+  client.ailogic.templates.delete = loadCommand("ailogic-templates-delete");
+  client.ailogic.templates.lock = loadCommand("ailogic-templates-lock");
+  client.ailogic.templates.unlock = loadCommand("ailogic-templates-unlock");
 
   client.login = loadCommand("login");
   client.login.add = loadCommand("login-add");
@@ -301,6 +307,13 @@ export function load(client: CLIClient): CLIClient {
   client.remoteconfig.experiments.get = loadCommand("remoteconfig-experiments-get");
   client.remoteconfig.experiments.list = loadCommand("remoteconfig-experiments-list");
   client.remoteconfig.experiments.delete = loadCommand("remoteconfig-experiments-delete");
+  if (experiments.isEnabled("directcloudrun")) {
+    client.run = {};
+    client.run.services = {};
+    client.run.services.get = loadCommand("run-services-get");
+    client.run.services.list = loadCommand("run-services-list");
+    client.run.services.update = loadCommand("run-services-update");
+  }
   client.serve = loadCommand("serve");
   client.setup = {};
   client.setup.emulators = {};
