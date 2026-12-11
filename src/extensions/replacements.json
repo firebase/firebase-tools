@@ -110,7 +110,8 @@
       "extensionRepositoryUrl": "https://github.com/alexmamo/firebase-extensions/tree/main/firestore-document-size/README.md"
     },
     "algolia/firestore-algolia-search": {
-      "status": "PENDING_PUBLISHER",
+      "status": "REPLACEMENT_AVAILABLE",
+      "npmPackage": "@algolia/firestore-search",
       "extensionRepositoryUrl": "https://github.com/algolia/firestore-algolia-search/tree/master/README.md"
     },
     "bkrtools/firemongo-bridge": {
