@@ -264,11 +264,6 @@ export const ALL_EXPERIMENTS = experiments({
     default: false,
     public: false,
   },
-  crashlyticscli: {
-    shortDescription: "Enable read-only Crashlytics commands for issues, events, and reports.",
-    default: false,
-    public: false,
-  },
   fdcsqlconnect: {
     shortDescription: "Enable SQL Connect PostgREST and SQL migrations emulator support.",
     default: false,
