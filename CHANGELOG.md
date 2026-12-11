@@ -1,1 +1,2 @@
+- Fixed emulator crashes from unhandled promise rejections in the Pub/Sub, Eventarc, and Storage rules emulators and in `functions:shell`.
 - Fixed the MCP server staying alive after its client closes stdin. `firebase mcp` now exits when stdin ends, instead of leaving orphaned processes running. (#11652)
