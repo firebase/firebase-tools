@@ -11,6 +11,7 @@ import * as runTags from "../../hosting/runTags";
 import { assertExhaustive } from "../../functional";
 import * as experiments from "../../experiments";
 import { logger } from "../../logger";
+import { ssrFunctionId } from "../../frameworks/constants";
 
 /**
  * extractPattern contains the logic for extracting exactly one glob/regexp
@@ -61,10 +62,7 @@ export function findEndpointForRewrite(
   if (endpoints.length === 0) {
     return { matchingEndpoint: undefined, foundMatchingId: false };
   }
-  if (endpoints.length === 1) {
-    if (region && region !== endpoints[0].region) {
-      return { matchingEndpoint: undefined, foundMatchingId: true };
-    }
+  if (!region && endpoints.length === 1) {
     return { matchingEndpoint: endpoints[0], foundMatchingId: true };
   }
   if (!region) {
@@ -85,6 +83,35 @@ export function findEndpointForRewrite(
     matchingEndpoint: endpoints.find((e) => e.region === region),
     foundMatchingId: true,
   };
+}
+
+function wrongRegionError(
+  deploy: HostingDeploy,
+  id: string,
+  region: string,
+  foundIn: backend.Backend,
+  inSource: boolean,
+): FirebaseError {
+  const regions = backend
+    .allEndpoints(foundIn)
+    .filter((e) => e.id === id)
+    .map((e) => e.region);
+  const regionList = regions.map((r) => `\`${r}\``).join(", ");
+
+  const problem = inSource
+    ? `but your functions source defines \`${id}\` only in ${regionList}.`
+    : `but \`${id}\` was only found in ${regionList}.`;
+
+  const target = regions.length === 1 ? "that region" : "one of these regions";
+  // Web frameworks generate this rewrite from frameworksBackend.region, so it isn't in firebase.json.
+  const fix =
+    deploy.config.source && id === ssrFunctionId(deploy.config.site)
+      ? `Set \`frameworksBackend.region\` for site \`${deploy.config.site}\` in firebase.json to ${target}.`
+      : `Update the rewrite's \`region\` in firebase.json to ${target}.`;
+
+  return new FirebaseError(
+    `Rewrite for function \`${id}\` targets region \`${region}\`, ${problem} ${fix}`,
+  );
 }
 
 /**
@@ -164,16 +191,16 @@ export async function convertConfig(
         ? deployingEndpointSearch.matchingEndpoint
         : existingEndpointSearch?.matchingEndpoint;
 
+      const foundIn = deployingEndpointSearch.foundMatchingId
+        ? wantBackend
+        : existingEndpointSearch?.foundMatchingId
+          ? haveBackend
+          : undefined;
+      if (!endpoint && foundIn && region) {
+        throw wrongRegionError(deploy, id, region, foundIn, foundIn === wantBackend);
+      }
+
       if (!endpoint) {
-        // If we find a function matching the function ID we are looking for in either
-        // existing or currently-deploying backends, we consider it a firebase function.
-        // In this case, we throw an error if the rewrite doesn't point to a valid region.
-        if (deployingEndpointSearch.foundMatchingId || existingEndpointSearch?.foundMatchingId) {
-          throw new FirebaseError(
-            `Unable to find a valid endpoint for function. Functions matching the rewrite
-  are present but in the wrong region.`,
-          );
-        }
         // This could possibly succeed if there has been a function written
         // outside firebase tooling. But it will break in v2. We might need to
         // revisit this.
