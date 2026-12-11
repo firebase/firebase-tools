@@ -9,8 +9,8 @@ import { logger } from "../logger";
 import { promiseWithSpinner } from "../utils";
 import { AppPlatform, listFirebaseApps } from "../management/apps";
 import { batchGetProviderConfigs } from "../appcheck/api";
-import { ProviderType } from "../appcheck/types";
-import { ATTESTATION_PROVIDERS, isConfigured, providersForPlatform } from "../appcheck/providers";
+import { ProviderConfig, ProviderType } from "../appcheck/types";
+import { PROVIDER_META, isConfigured } from "../appcheck/providers";
 import { Options } from "../options";
 
 interface AppRow {
@@ -25,6 +25,14 @@ function appIdFromConfigName(name?: string): string {
   return name?.split("/apps/")[1]?.split("/")[0] ?? "";
 }
 
+/**
+ * Providers whose configured status can be confirmed from the App Check config
+ * API alone. App Attest and Play Integrity always return null from isConfigured
+ * because they also depend on Firebase app settings, so querying them here
+ * would waste batchGet calls and require unused IAM permissions.
+ */
+const CONFIRMABLE_PROVIDERS: readonly ProviderType[] = ["device-check", "recaptcha-enterprise"];
+
 export const command = new Command("appcheck:apps:list")
   .description("list apps with their App Check attestation providers")
   .help(
@@ -32,42 +40,55 @@ export const command = new Command("appcheck:apps:list")
 
 Use this to see which apps are ready before turning enforcement on with \`appcheck:services:set\`.
 
-App Attest and Play Integrity are left out of the Providers column: they have no key or secret to register, so the API cannot say whether an app really uses them. Use \`appcheck:providers:list --app <appId>\` to see their settings.`,
+The Providers column only lists providers that can be confirmed from the App Check config API alone (DeviceCheck and reCAPTCHA Enterprise). App Attest and Play Integrity are left out of this column because confirming whether they are configured also requires Firebase app settings (Apple Team ID for iOS; Android SHA-256 certificate fingerprints and Play Integrity enablement). Use \`appcheck:providers:list --app <appId>\` to see their settings.`,
   )
   .before(requireAuth)
   .before(requirePermissions, [
     // Provider config permissions are per provider; there is no single
-    // appCheckConfig permission. Verified against testIamPermissions.
-    "firebaseappcheck.appAttestConfig.get",
+    // appCheckConfig permission. Only request permissions for providers queried.
     "firebaseappcheck.deviceCheckConfig.get",
-    "firebaseappcheck.playIntegrityConfig.get",
     "firebaseappcheck.recaptchaEnterpriseConfig.get",
-    "firebaseappcheck.recaptchaV3Config.get",
   ])
   .action(async (options: Options): Promise<AppRow[]> => {
     const projectId = needProjectId(options);
     const projectNumber = await needProjectNumber(options);
 
     const { apps, configsByProvider } = await promiseWithSpinner(async () => {
-      // One batchGet per provider covers every app, so a project with ten
-      // apps costs five calls instead of fifty.
-      const [appList, ...configLists] = await Promise.all([
-        listFirebaseApps(projectId, AppPlatform.ANY),
-        ...ATTESTATION_PROVIDERS.map((p) => batchGetProviderConfigs(projectNumber, p)),
-      ]);
+      const appList = await listFirebaseApps(projectId, AppPlatform.ANY);
+      if (appList.length === 0) {
+        return {
+          apps: appList,
+          configsByProvider: new Map<ProviderType, Map<string, ProviderConfig>>(),
+        };
+      }
+      // One batchGet per confirmable provider covers matching apps (chunked at
+      // 50 per call), so a project with ten apps costs up to two calls instead
+      // of twenty.
+      const configLists = await Promise.all(
+        CONFIRMABLE_PROVIDERS.map((provider) => {
+          const matchingAppIds = appList
+            .filter((a) => PROVIDER_META[provider].platforms.some((p) => p === a.platform))
+            .map((a) => a.appId);
+          return batchGetProviderConfigs(projectNumber, provider, matchingAppIds);
+        }),
+      );
       return {
         apps: appList,
-        configsByProvider: new Map(ATTESTATION_PROVIDERS.map((p, i) => [p, configLists[i]])),
+        configsByProvider: new Map(
+          CONFIRMABLE_PROVIDERS.map((p, i) => [
+            p,
+            new Map(configLists[i].map((c) => [appIdFromConfigName(c.name), c])),
+          ]),
+        ),
       };
     }, "Reading apps and App Check providers");
 
     const rows: AppRow[] = apps.map((app) => {
-      const providers = providersForPlatform(app.platform).filter((provider) => {
-        const config = configsByProvider
-          .get(provider)
-          ?.find((c) => appIdFromConfigName(c.name) === app.appId);
-        // Only the providers we can confirm. isConfigured answers null for the
-        // ones with no secret to look at, and those do not belong in this list.
+      const providers = CONFIRMABLE_PROVIDERS.filter((provider) => {
+        if (!PROVIDER_META[provider].platforms.some((p) => p === app.platform)) {
+          return false;
+        }
+        const config = configsByProvider.get(provider)?.get(app.appId);
         return Boolean(config && isConfigured(provider, config));
       });
       return {
@@ -92,10 +113,15 @@ App Attest and Play Integrity are left out of the Providers column: they have no
         clc.bold(row.appId),
         row.platform,
         row.displayName,
-        row.providers.length ? row.providers.join(", ") : "not configured",
+        row.providers.length ? row.providers.join(", ") : "none confirmed",
       ]);
     }
     logger.info(table.toString());
+    logger.info(
+      "Note: Only DeviceCheck and reCAPTCHA Enterprise can be confirmed here. " +
+        "Run `firebase appcheck:providers:list --app <appId>` to check App Attest or Play Integrity settings " +
+        "(legacy reCAPTCHA v3 is managed in the Firebase console).",
+    );
 
     return rows;
   });
