@@ -141,14 +141,6 @@ export const ALL_EXPERIMENTS = experiments({
       "commands are generally available and are not affected by this experiment.",
   },
 
-  ailogic: {
-    shortDescription: "Manage Firebase AI Logic from the CLI.",
-    fullDescription:
-      "Enables the `firebase ailogic` command surface for managing Firebase AI Logic, " +
-      "starting with the Gemini API providers. These commands are in preview and may " +
-      "change until the underlying API is finalized.",
-  },
-
   apphosting: {
     shortDescription: "Allow CLI option for Frameworks",
     default: true,
@@ -264,8 +256,8 @@ export const ALL_EXPERIMENTS = experiments({
     default: false,
     public: false,
   },
-  crashlyticscli: {
-    shortDescription: "Enable read-only Crashlytics commands for issues, events, and reports.",
+  fdcsqlconnect: {
+    shortDescription: "Enable SQL Connect PostgREST and SQL migrations emulator support.",
     default: false,
     public: false,
   },

@@ -2,6 +2,10 @@
 
 - [Fixed] Read the installed Firebase CLI version correctly instead of a year from the CLI's debug log, so the outdated CLI warning can show again (#11363).
 
+## 2.4.7
+
+- Update internal `firebase-tools` dependency to 15.38.1
+
 ## 2.4.6
 
 - Update internal `firebase-tools` dependency to 15.37.0
