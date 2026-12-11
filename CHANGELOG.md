@@ -1,1 +1,2 @@
 - Fixed emulator crashes from unhandled promise rejections in the Pub/Sub, Eventarc, and Storage rules emulators and in `functions:shell`.
+- Fixed the MCP server scanning the whole disk or home directory for apps when started from `/` or `~`, and running feature detection even when `--only` or `--tools` is set. (#11652)
