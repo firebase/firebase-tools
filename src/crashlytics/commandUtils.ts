@@ -7,6 +7,7 @@ import * as prompt from "../prompt";
 import { AppPlatform } from "../management/apps";
 import { parseAppPlatform } from "./utils";
 import { EventFilter, validateEventFilters } from "./filters";
+import { State } from "./types";
 
 export const VALID_ERROR_TYPES = ["FATAL", "NON_FATAL", "ANR"] as const;
 export type IssueErrorType = (typeof VALID_ERROR_TYPES)[number];
@@ -21,6 +22,9 @@ export type IssueSignal = (typeof VALID_SIGNALS)[number];
 
 export const VALID_FORM_FACTORS = ["PHONE", "TABLET", "DESKTOP", "TV", "WATCH"] as const;
 export type DeviceFormFactor = (typeof VALID_FORM_FACTORS)[number];
+
+/** Issue states that can be set with `crashlytics:issues:update` (excludes STATE_UNSPECIFIED). */
+export const VALID_ISSUE_STATES: readonly State[] = [State.OPEN, State.CLOSED, State.MUTED];
 
 export interface CrashlyticsCommandOptions extends Options {
   app?: string;
@@ -98,9 +102,29 @@ export function parsePositiveIntOption(
   return parsed;
 }
 
+async function confirmOverwriteIfExists(
+  outputPath: string,
+  options: CrashlyticsCommandOptions,
+): Promise<boolean> {
+  if (options.force || !fs.existsSync(outputPath)) {
+    return true;
+  }
+  if (options.nonInteractive || prompt.isNonInteractive()) {
+    throw new FirebaseError(`File ${outputPath} already exists. Pass --force to overwrite.`, {
+      exit: 1,
+    });
+  }
+  return prompt.confirm({
+    message: `File ${outputPath} already exists. Overwrite?`,
+    nonInteractive: options.nonInteractive,
+  });
+}
+
 /**
  * Writes raw JSON to `options.output` (`-o, --output <path>`) when requested,
  * prompting for confirmation if the destination file already exists unless `--force` is set.
+ * In non-interactive mode (`--non-interactive`, `--json`, or no TTY), an existing file is only
+ * overwritten with `--force`; otherwise an actionable error pointing at `--force` is thrown.
  * @return true if `-o, --output` was specified (whether written or aborted), false otherwise.
  */
 export async function writeOutputFileIfRequested(
@@ -114,16 +138,9 @@ export async function writeOutputFileIfRequested(
     throw new FirebaseError("Must specify a file path for '-o, --output <path>'.", { exit: 1 });
   }
   const outputPath = options.output.trim();
-  if (fs.existsSync(outputPath)) {
-    const shouldOverwrite = await prompt.confirm({
-      message: `File ${outputPath} already exists. Overwrite?`,
-      force: options.force,
-      nonInteractive: options.nonInteractive,
-    });
-    if (!shouldOverwrite) {
-      logger.info("Aborted writing output file.");
-      return true;
-    }
+  if (!(await confirmOverwriteIfExists(outputPath, options))) {
+    logger.info("Aborted writing output file.");
+    return true;
   }
   try {
     fs.outputFileSync(outputPath, `${JSON.stringify(data, null, 2)}\n`, "utf8");
@@ -171,6 +188,27 @@ function splitCommaSeparatedList(raw?: string): string[] | undefined {
   return items.length > 0 ? items : undefined;
 }
 
+/**
+ * Matches a single enum value case-insensitively (e.g. `closed` -> `CLOSED`) and returns the
+ * canonical uppercase API value, throwing a FirebaseError that lists the valid values otherwise.
+ */
+function normalizeEnumValue<T extends string>(
+  value: string,
+  validValues: readonly T[],
+  flagName: string,
+): T {
+  const trimmed = value.trim();
+  const upper = trimmed.toUpperCase();
+  const match = validValues.find((v) => v === upper);
+  if (!match) {
+    throw new FirebaseError(
+      `Invalid value '${trimmed}' for '${flagName}'. Valid values are: ${validValues.join(", ")}.`,
+      { exit: 1 },
+    );
+  }
+  return match;
+}
+
 function validateEnumList<T extends string>(
   values: string[] | undefined,
   validValues: readonly T[],
@@ -179,15 +217,23 @@ function validateEnumList<T extends string>(
   if (!values) {
     return undefined;
   }
-  for (const val of values) {
-    if (!validValues.includes(val as T)) {
-      throw new FirebaseError(
-        `Invalid value '${val}' for '${flagName}'. Valid values are: ${validValues.join(", ")}.`,
-        { exit: 1 },
-      );
-    }
+  return values.map((val) => normalizeEnumValue(val, validValues, flagName));
+}
+
+/**
+ * Parses an optional single-value enum flag (such as `--state`) case-insensitively.
+ * @return the canonical uppercase API value, or undefined if the flag was not provided.
+ */
+export function parseEnumOption<T extends string>(
+  value: unknown,
+  validValues: readonly T[],
+  flagName: string,
+): T | undefined {
+  const raw = typeof value === "string" ? value.trim() : "";
+  if (!raw) {
+    return undefined;
   }
-  return values as T[];
+  return normalizeEnumValue(raw, validValues, flagName);
 }
 
 const ISO_DATE_ONLY = /^\d{4}-\d{2}-\d{2}$/;
