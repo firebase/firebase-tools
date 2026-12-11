@@ -1,3 +1,4 @@
+- [BREAKING] Added deploy-time validation for task queue function names against Cloud Tasks queue ID rules, and fixed deletion of existing task queue functions with invalid queue IDs (#7365).
 - Removed canned prompts from the Firebase MCP server. For guided Firebase workflows and best practices, install [Firebase agent skills](https://firebase.google.com/docs/ai-assistance/agent-skills) (`npx skills add firebase/agent-skills`).
 - Updated `superstatic` to `^12.0.0` so explicit Hosting configurations are treated as complete, fixing `--config` inheriting omitted fields from `firebase.json`. (#9773)
 - Updated `ws` to `^8.23.0` to resolve GHSA-37g9-w4hg-h9qr.

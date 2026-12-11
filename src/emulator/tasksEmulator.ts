@@ -5,6 +5,7 @@ import { EmulatorInfo, EmulatorInstance, Emulators } from "./types";
 import { createDestroyer } from "../utils";
 import { EmulatorLogger } from "./emulatorLogger";
 import { TaskQueue } from "./taskQueue";
+import * as cloudtasks from "../gcp/cloudtasks";
 import * as cors from "cors";
 
 export interface TasksEmulatorArgs {
@@ -183,16 +184,7 @@ export class TasksEmulator implements EmulatorInstance {
   logger = EmulatorLogger.forEmulator(Emulators.TASKS);
 
   validateQueueId(queueId: string): boolean {
-    if (typeof queueId !== "string") {
-      return false;
-    }
-
-    if (queueId.length > 100) {
-      return false;
-    }
-
-    const regex = /^[A-Za-z0-9-]+$/;
-    return regex.test(queueId);
+    return typeof queueId === "string" && cloudtasks.isValidQueueId(queueId);
   }
   createHubServer(): express.Application {
     const hub = express();

@@ -59,6 +59,7 @@ describe("Fabricator", () => {
     scheduler.jobFromEndpoint.restore();
     tasks.queueFromEndpoint.restore();
     tasks.queueNameForEndpoint.restore();
+    tasks.isValidQueueId.restore();
     runv2.serviceFromEndpoint.restore();
     gcf.createFunction.rejects(new Error("unexpected gcf.createFunction"));
     gcf.updateFunction.rejects(new Error("unexpected gcf.updateFunction"));
@@ -1429,6 +1430,13 @@ describe("Fabricator", () => {
       tasks.disableQueue.resolves();
       await fab.disableTaskQueue(ep);
       expect(tasks.disableQueue).to.have.been.calledWith(tasks.queueNameForEndpoint(ep));
+    });
+
+    it("skips ids that cannot be queue ids", async () => {
+      const ep = endpoint({ taskQueueTrigger: {} }, { id: "dummy_function" }) as backend.Endpoint &
+        backend.TaskQueueTriggered;
+      await fab.disableTaskQueue(ep);
+      expect(tasks.disableQueue).to.not.have.been.called;
     });
 
     it("wraps errors", async () => {

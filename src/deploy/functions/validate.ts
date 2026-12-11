@@ -3,6 +3,7 @@ import * as clc from "colorette";
 
 import { FirebaseError } from "../../error";
 import { getSecretVersion, SecretVersion } from "../../gcp/secretManager";
+import * as cloudtasks from "../../gcp/cloudtasks";
 import { logger } from "../../logger";
 import {
   EndpointFilter,
@@ -96,6 +97,7 @@ export function endpointsAreValid(
   validateLifecycleHooks(wantBackend, existingBackend);
   const endpoints = backend.allEndpoints(wantBackend);
   functionIdsAreValid(endpoints);
+  taskQueueFunctionNamesAreValid(endpoints);
   validateTimeoutConfig(endpoints);
   for (const ep of endpoints) {
     validateScheduledTimeout(ep);
@@ -354,6 +356,32 @@ export function functionIdsAreValid(functions: { id: string; platform: string }[
     const msg =
       `${invalidIds.map((f) => f.id).join(", ")} function name(s) can only contain letters, ` +
       `numbers, underscores, hyphens, and not exceed 63 characters in length`;
+    throw new FirebaseError(msg);
+  }
+}
+
+/**
+ * Validate that task queue function names conform to Cloud Tasks queue ID naming rules.
+ * Unlike Cloud Functions, Cloud Tasks queue IDs (which we derive from the function name)
+ * cannot contain underscores. See
+ * https://cloud.google.com/tasks/docs/reference/rest/v2/projects.locations.queues#Queue
+ * @throws { FirebaseError } Task queue function names must be valid Cloud Tasks queue IDs.
+ */
+export function taskQueueFunctionNamesAreValid(endpoints: backend.Endpoint[]): void {
+  const invalidIds = [
+    ...new Set(
+      endpoints
+        .filter(backend.isTaskQueueTriggered)
+        .filter((ep) => !cloudtasks.isValidQueueId(ep.id))
+        .map((ep) => ep.id),
+    ),
+  ];
+  if (invalidIds.length !== 0) {
+    const msg =
+      `Task queue function name(s) ${invalidIds.join(", ")} cannot be used as ` +
+      `Cloud Tasks queue IDs. Rename each function to use only letters, numbers, and hyphens. ` +
+      `In Python, use camelCase (for example, myTaskFunction) or a single word. ` +
+      `Previously deployed functions with invalid names can be removed via firebase deploy or firebase functions:delete.`;
     throw new FirebaseError(msg);
   }
 }
