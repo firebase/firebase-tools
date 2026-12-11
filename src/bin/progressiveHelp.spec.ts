@@ -1,8 +1,10 @@
 import { expect } from "chai";
-import { setupProgressiveHelp, CommanderCommand } from "./progressiveHelp";
+import * as sinon from "sinon";
+import { setupProgressiveHelp, getNamespaceDescription, CommanderCommand } from "./progressiveHelp";
 import { CLIClient } from "../command";
 import { CommanderStatic } from "commander";
 import { VALID_DEPLOY_TARGETS } from "../deploy";
+import * as experiments from "../experiments";
 
 interface MockCommand extends CommanderCommand {
   _name: string;
@@ -63,6 +65,10 @@ describe("progressiveHelp", function (this: any) {
     };
   });
 
+  afterEach(() => {
+    sinon.restore();
+  });
+
   it("registers missing intermediate namespaces", () => {
     // Register leaf commands directly
     mockProgram.command("firestore:databases:create");
@@ -108,5 +114,83 @@ describe("progressiveHelp", function (this: any) {
     fDatabases.helpInformation();
     const dbNames = fDatabases.capturedCommands.map((c) => c.name());
     expect(dbNames).to.have.members(["firestore:databases:create", "firestore:databases:list"]);
+  });
+
+  describe("crashlytics descriptions", () => {
+    const CRASHLYTICS_COMMANDS = [
+      "crashlytics:setup",
+      "crashlytics:symbols:upload",
+      "crashlytics:mappingfile:generateid",
+      "crashlytics:mappingfile:upload",
+      "crashlytics:sourcemap:upload",
+      "crashlytics:heapdumps:enable",
+      "crashlytics:heapdumps:disable",
+      "crashlytics:heapdumps:status",
+      "crashlytics:issues:get",
+      "crashlytics:events:list",
+      "crashlytics:events:get",
+      "crashlytics:reports:list",
+      "crashlytics:reports:get",
+    ];
+
+    const describedAs = (cmds: MockCommand[]): Record<string, string> =>
+      Object.fromEntries(cmds.map((c) => [c.name(), c._description]));
+
+    beforeEach(() => {
+      mockProgram.command("deploy");
+      for (const name of CRASHLYTICS_COMMANDS) {
+        mockProgram.command(name);
+      }
+    });
+
+    it("describes all crashlytics capabilities in `firebase --help` when crashlyticscli is enabled", () => {
+      sinon.stub(experiments, "isEnabled").withArgs("crashlyticscli").returns(true);
+
+      setupProgressiveHelp(mockClient);
+      mockProgram.helpInformation();
+
+      expect(describedAs(mockProgram.capturedCommands)["crashlytics"]).to.equal(
+        "investigate Crashlytics issues, events, and reports, and manage symbols and mappings",
+      );
+    });
+
+    it("keeps the symbols and mappings description when crashlyticscli is disabled", () => {
+      sinon.stub(experiments, "isEnabled").withArgs("crashlyticscli").returns(false);
+
+      expect(getNamespaceDescription("crashlytics")).to.equal(
+        "manage Crashlytics symbols and mappings",
+      );
+    });
+
+    it("gives each command group in `firebase crashlytics --help` a specific description", () => {
+      sinon.stub(experiments, "isEnabled").withArgs("crashlyticscli").returns(true);
+
+      setupProgressiveHelp(mockClient);
+      const [crashlytics] = mockProgram.commands.filter((c) => c.name() === "crashlytics");
+      crashlytics.helpInformation();
+
+      expect(describedAs(crashlytics.capturedCommands)).to.deep.equal({
+        "crashlytics:setup": "",
+        "crashlytics:symbols": "upload native symbol files",
+        "crashlytics:mappingfile": "generate and upload Android mapping files",
+        "crashlytics:sourcemap": "upload JavaScript source maps",
+        "crashlytics:heapdumps": "manage Crashlytics heap dump collection for Android apps",
+        "crashlytics:issues": "view Crashlytics issue details",
+        "crashlytics:events": "list and view Crashlytics events",
+        "crashlytics:reports": "list and view Crashlytics reports",
+      });
+    });
+
+    it("does not describe read-only crashlytics command groups as managing resources", () => {
+      for (const ns of ["crashlytics:issues", "crashlytics:events", "crashlytics:reports"]) {
+        expect(getNamespaceDescription(ns)).not.to.match(/manage|resources/);
+      }
+    });
+  });
+
+  it("falls back to a generic description for namespaces without one", () => {
+    expect(getNamespaceDescription("firestore:databases")).to.equal(
+      "manage firestore:databases resources",
+    );
   });
 });
