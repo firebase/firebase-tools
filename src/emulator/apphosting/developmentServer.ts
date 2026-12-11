@@ -14,7 +14,7 @@ export type PackageManager = "npm" | "yarn" | "pnpm";
 /**
  * Returns the package manager used by the project
  * @param rootdir project's root directory
- * @returns PackageManager
+ * @return PackageManager
  */
 export async function detectPackageManager(rootdir: string): Promise<PackageManager> {
   if (await pathExists(join(rootdir, "pnpm-lock.yaml"))) {

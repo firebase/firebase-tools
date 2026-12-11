@@ -99,7 +99,7 @@ export function booleanXOR(a: boolean, b: boolean): boolean {
  *
  * For some tasks, eg. database clone, this will be the most recent available snapshot time.
  *
- * @returns A Protobuf-friendly ISO string of the current time in the UTC timezone
+ * @return A Protobuf-friendly ISO string of the current time in the UTC timezone
  */
 export function getCurrentMinuteAsIsoString(): string {
   // Note that JS Dates support millisecond precision at max and that toISOString forces the UTC timezone, which will be represented by the (Protobuf-friendly) "Z"
