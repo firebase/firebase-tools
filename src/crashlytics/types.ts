@@ -376,6 +376,14 @@ export interface Note {
   body?: string;
 }
 
+/** Response message for the ListNotes method. */
+export interface ListNotesResponse {
+  /** Notes for the issue, ordered descending by creation time. */
+  notes?: Note[];
+  /** A pagination token to retrieve the next page of notes. */
+  nextPageToken?: string;
+}
+
 /** Sessions recorded by the Firebase App Quality Sessions SDK */
 export interface FirebaseSessionEvent {
   /** Unique identifier for the Firebase session */

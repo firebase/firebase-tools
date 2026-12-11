@@ -15,7 +15,10 @@ import {
   parseEventFilters,
   parsePositiveIntOption,
   requireAppId,
+  requireIssueId,
+  requireMobileApp,
   shortEventId,
+  shortNoteId,
   VALID_ISSUE_STATES,
   withEventFilterOptions,
   writeOutputFileIfRequested,
@@ -49,6 +52,60 @@ describe("crashlytics commandUtils", () => {
         FirebaseError,
         "Must specify '--app <appId>'",
       );
+    });
+  });
+
+  describe("requireIssueId", () => {
+    it("should return the trimmed issue ID when provided", () => {
+      const options = { issueId: "  issue_123  " } as CrashlyticsFilterCommandOptions;
+      expect(requireIssueId(options, androidAppId)).to.equal("issue_123");
+    });
+
+    it("should throw FirebaseError with a topIssues hint when the issue ID is missing or blank", () => {
+      for (const options of [{}, { issueId: "   " }, { issueId: true }]) {
+        expect(() =>
+          requireIssueId(options as unknown as CrashlyticsFilterCommandOptions, androidAppId),
+        ).to.throw(
+          FirebaseError,
+          `Must specify '--issue-id <id>'. Run 'firebase crashlytics:reports:get --app ${androidAppId} topIssues' to find issue IDs.`,
+        );
+      }
+    });
+  });
+
+  describe("requireMobileApp", () => {
+    it("should allow Android, Apple, and unrecognized App IDs", () => {
+      for (const appId of [androidAppId, iosAppId, "1:1234567890:macos:abc", "not-an-app-id"]) {
+        expect(() => requireMobileApp(appId, "crashlytics:notes:list")).to.not.throw();
+      }
+    });
+
+    it("should throw FirebaseError naming the command for web App IDs", () => {
+      expect(() => requireMobileApp(webAppId, "crashlytics:notes:list")).to.throw(
+        FirebaseError,
+        `'crashlytics:notes:list' is only supported for Android and Apple apps, but ${webAppId} is a web app.`,
+      );
+    });
+  });
+
+  describe("shortNoteId", () => {
+    const noteId = "2c1f7e3a-9b1d-4c5e-8f7a-1234567890ab";
+
+    it("should return the segment after /notes/ in a note resource name", () => {
+      expect(
+        shortNoteId(`projects/1234567890/apps/${androidAppId}/issues/issue_123/notes/${noteId}`),
+      ).to.equal(noteId);
+    });
+
+    it("should pass through an already-short note ID", () => {
+      expect(shortNoteId(`  ${noteId}  `)).to.equal(noteId);
+    });
+
+    it("should return an empty string for missing or malformed names", () => {
+      expect(shortNoteId(undefined)).to.equal("");
+      expect(shortNoteId("   ")).to.equal("");
+      expect(shortNoteId(`projects/1234567890/apps/${androidAppId}/issues/issue_123`)).to.equal("");
+      expect(shortNoteId(`projects/p/apps/a/issues/i/notes/`)).to.equal("");
     });
   });
 
