@@ -10,6 +10,7 @@ import { FirebaseError } from "../../../error";
 import * as utils from "../../../utils";
 import * as backend from "../backend";
 import * as ensure from "../ensure";
+import { GENKIT_MONITORING_ROLES, isGenkitEndpoint } from "../checkIam";
 import * as v2events from "../../../functions/events/v2";
 
 export interface EndpointUpdate {
@@ -187,10 +188,20 @@ export async function createDeploymentPlan(args: PlanArgs): Promise<CodebasePlan
   const hasWantEndpoints = backend.someEndpoint(wantBackend, () => true);
 
   if (requiredRoles && hasWantEndpoints) {
+    // Genkit Monitoring roles are implied by Genkit functions rather than declared, so they stay
+    // out of the etag. They are only added when roles are already changing: when the etag matches,
+    // haveRoles is the declared list rather than the account's real roles.
+    const genkitRoles = backend.someEndpoint(wantBackend, isGenkitEndpoint)
+      ? GENKIT_MONITORING_ROLES
+      : [];
     rolesToAdd = requiredRoles.filter((r) => !roles.includes(r));
-    rolesToRemove = roles.filter((r) => !requiredRoles.includes(r));
+    rolesToRemove = roles.filter((r) => !requiredRoles.includes(r) && !genkitRoles.includes(r));
     if (!existingManagedSA && managedSA) {
       serviceAccountToCreate = managedSA;
+    }
+    if (serviceAccountToCreate || rolesToAdd.length || rolesToRemove.length) {
+      const missingGenkitRoles = genkitRoles.filter((r) => !roles.includes(r));
+      rolesToAdd = [...new Set([...rolesToAdd, ...missingGenkitRoles])];
     }
   } else if (existingManagedSA && (!isPartiallyFiltered || deleteAll)) {
     serviceAccountToDelete = existingManagedSA;

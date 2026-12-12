@@ -799,6 +799,130 @@ describe("planner", () => {
       expect(plan.serviceAccountToCreate).to.be.undefined;
       expect(plan.serviceAccountToDelete).to.be.undefined;
     });
+
+    describe("Genkit Monitoring roles", () => {
+      const managedSA = "firebase-fn-123@my-project.iam.gserviceaccount.com";
+      const genkitFn = (): backend.Endpoint =>
+        func("genkit", "region", { callableTrigger: { genkitAction: "echo" } });
+
+      it("grants them when creating the managed service account for a Genkit codebase", async () => {
+        const wantBackend = backend.of(genkitFn());
+        wantBackend.requiredRoles = ["roles/datastore.user"];
+
+        const plan = await planner.createDeploymentPlan({
+          wantBackend,
+          haveBackend: backend.empty(),
+          codebase,
+          projectId: "my-project",
+          haveRoles: [],
+          managedSA,
+        });
+
+        expect(plan.serviceAccountToCreate).to.equal(managedSA);
+        expect(plan.rolesToAdd).to.have.members([
+          "roles/datastore.user",
+          "roles/monitoring.metricWriter",
+          "roles/cloudtrace.agent",
+          "roles/logging.logWriter",
+        ]);
+      });
+
+      it("does not grant them when creating the managed service account without Genkit functions", async () => {
+        const wantBackend = backend.of(func("id", "region"));
+        wantBackend.requiredRoles = ["roles/datastore.user"];
+
+        const plan = await planner.createDeploymentPlan({
+          wantBackend,
+          haveBackend: backend.empty(),
+          codebase,
+          projectId: "my-project",
+          haveRoles: [],
+          managedSA,
+        });
+
+        expect(plan.rolesToAdd).to.deep.equal(["roles/datastore.user"]);
+      });
+
+      it("does not grant them to an existing managed service account when the declared roles are unchanged", async () => {
+        const wantBackend = backend.of(genkitFn());
+        wantBackend.requiredRoles = ["roles/datastore.user"];
+
+        const plan = await planner.createDeploymentPlan({
+          wantBackend,
+          haveBackend: backend.of(genkitFn()),
+          codebase,
+          projectId: "my-project",
+          haveRoles: ["roles/datastore.user"],
+          existingManagedSA: managedSA,
+          managedSA,
+        });
+
+        expect(plan.rolesToAdd).to.deep.equal([]);
+        expect(plan.rolesToRemove).to.deep.equal([]);
+      });
+
+      it("keeps them when the declared roles change in a Genkit codebase", async () => {
+        const wantBackend = backend.of(genkitFn());
+        wantBackend.requiredRoles = ["roles/bigquery.dataViewer"];
+
+        const plan = await planner.createDeploymentPlan({
+          wantBackend,
+          haveBackend: backend.of(genkitFn()),
+          codebase,
+          projectId: "my-project",
+          haveRoles: [
+            "roles/datastore.user",
+            "roles/monitoring.metricWriter",
+            "roles/cloudtrace.agent",
+            "roles/logging.logWriter",
+          ],
+          existingManagedSA: managedSA,
+          managedSA,
+        });
+
+        expect(plan.rolesToAdd).to.deep.equal(["roles/bigquery.dataViewer"]);
+        expect(plan.rolesToRemove).to.deep.equal(["roles/datastore.user"]);
+      });
+
+      it("grants missing ones to an existing managed service account when the declared roles change", async () => {
+        const wantBackend = backend.of(genkitFn());
+        wantBackend.requiredRoles = ["roles/bigquery.dataViewer"];
+
+        const plan = await planner.createDeploymentPlan({
+          wantBackend,
+          haveBackend: backend.of(genkitFn()),
+          codebase,
+          projectId: "my-project",
+          haveRoles: ["roles/datastore.user", "roles/logging.logWriter"],
+          existingManagedSA: managedSA,
+          managedSA,
+        });
+
+        expect(plan.rolesToAdd).to.have.members([
+          "roles/bigquery.dataViewer",
+          "roles/monitoring.metricWriter",
+          "roles/cloudtrace.agent",
+        ]);
+        expect(plan.rolesToRemove).to.deep.equal(["roles/datastore.user"]);
+      });
+
+      it("removes them when the declared roles change and no Genkit functions remain", async () => {
+        const wantBackend = backend.of(func("id", "region"));
+        wantBackend.requiredRoles = ["roles/bigquery.dataViewer"];
+
+        const plan = await planner.createDeploymentPlan({
+          wantBackend,
+          haveBackend: backend.of(genkitFn()),
+          codebase,
+          projectId: "my-project",
+          haveRoles: ["roles/bigquery.dataViewer", "roles/monitoring.metricWriter"],
+          existingManagedSA: managedSA,
+          managedSA,
+        });
+
+        expect(plan.rolesToRemove).to.deep.equal(["roles/monitoring.metricWriter"]);
+      });
+    });
   });
 
   describe("checkForUnsafeUpdate", () => {
