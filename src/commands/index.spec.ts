@@ -146,6 +146,20 @@ describe("commands/index", () => {
     }
   });
 
+  it("registers crashlytics:issues:update only when the crashlyticswritecli experiment is enabled", () => {
+    const isEnabled = sinon.stub(experiments, "isEnabled").returns(false);
+    const loadCrashlytics = () =>
+      load({
+        cli: new Program() as CLIClient["cli"],
+        errorOut: sinon.stub(),
+      }).crashlytics as Record<string, Record<string, unknown>>;
+
+    expect(loadCrashlytics().issues?.update).to.be.undefined;
+
+    isEnabled.withArgs("crashlyticswritecli").returns(true);
+    expect(isCommandModule(loadCrashlytics().issues?.update)).to.be.true;
+  });
+
   it("registers developerknowledge commands", () => {
     const program = new Program();
     const client = load({

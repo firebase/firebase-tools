@@ -251,6 +251,11 @@ export const ALL_EXPERIMENTS = experiments({
     default: false,
     public: false,
   },
+  crashlyticswritecli: {
+    shortDescription: "Enable Crashlytics commands for updating issues and managing notes.",
+    default: false,
+    public: false,
+  },
 });
 
 export type ExperimentName = keyof typeof ALL_EXPERIMENTS;
