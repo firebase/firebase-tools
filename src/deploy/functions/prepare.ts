@@ -37,6 +37,7 @@ import { isDartEndpoint, classifyNonProductionEndpoints } from "./runtimes/dart/
 import { DART_BUNDLE_EXECUTABLE_PATH, DART_COMPILE_EXE_PATH } from "./runtimes/dart";
 import { DartVersionFeatures } from "./runtimes/dart/features";
 import { getFunctionsConfig, prepareFunctionsUpload } from "./prepareFunctionsUpload";
+import { assertExecutableCanRunOnCloudRun } from "./elf";
 import { promptForFailurePolicies, promptForMinInstances } from "./prompts";
 import { needProjectId, needProjectNumber } from "../../projectUtils";
 import { logger } from "../../logger";
@@ -452,6 +453,9 @@ export async function prepare(
         : "zip";
 
       const executablePaths = await getExecutablePaths(wantBuilds[codebase].runtime, sourceDir);
+      for (const executablePath of executablePaths) {
+        await assertExecutableCanRunOnCloudRun(sourceDir, executablePath);
+      }
       const uploadCfg = await stripStaleDartBuildIgnore(
         wantBuilds[codebase].runtime,
         sourceDir,
