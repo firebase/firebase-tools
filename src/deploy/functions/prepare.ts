@@ -41,7 +41,11 @@ import { promptForFailurePolicies, promptForMinInstances } from "./prompts";
 import { needProjectId, needProjectNumber } from "../../projectUtils";
 import { logger } from "../../logger";
 import { ensureTriggerRegions } from "./triggerRegionHelper";
-import { ensureServiceAgentRoles, ensureGenkitMonitoringRoles } from "./checkIam";
+import {
+  checkServiceAccountIam,
+  ensureServiceAgentRoles,
+  ensureGenkitMonitoringRoles,
+} from "./checkIam";
 import { FirebaseError, getErrMsg, getErrStack } from "../../error";
 
 import {
@@ -516,9 +520,20 @@ export async function prepare(
     inferBlockingDetails(wantBackend);
   }
 
-  // ===Phase 5. Enable APIs required by the deploying backends.
   const wantBackend = backend.merge(...Object.values(wantBackends));
   const haveBackend = backend.merge(...Object.values(haveBackends));
+
+  // Service accounts are final only after discoverSecurityDetails; check before Phase 5
+  // API enablement and the prompts.
+  await checkServiceAccountIam(
+    projectId,
+    backend.matchingBackend(wantBackend, (endpoint) =>
+      endpointMatchesAnyFilter(endpoint, context.filters),
+    ),
+    haveBackend,
+  );
+
+  // ===Phase 5. Enable APIs required by the deploying backends.
 
   await ensureAllRequiredAPIsEnabled(projectNumber, wantBackend, options);
   await warnIfNewGenkitFunctionIsMissingSecrets(wantBackend, haveBackend, options);
