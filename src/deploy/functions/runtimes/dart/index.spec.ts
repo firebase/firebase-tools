@@ -6,7 +6,7 @@ import * as os from "os";
 import * as path from "path";
 import { EventEmitter } from "events";
 import { ChildProcess } from "child_process";
-import { Delegate, DART_ENTRY_POINT } from "./index";
+import { Delegate, DART_BUNDLE_EXECUTABLE_PATH, DART_ENTRY_POINT } from "./index";
 import * as discovery from "../discovery";
 import * as build from "../../build";
 import * as supported from "../supported";
@@ -22,17 +22,6 @@ function createFakeChildProcess(exitCode: number | null): ChildProcess {
   return proc;
 }
 
-function writePackageConfig(sourceDir: string, languageVersion: string): void {
-  fs.mkdirSync(path.join(sourceDir, ".dart_tool"), { recursive: true });
-  fs.writeFileSync(
-    path.join(sourceDir, ".dart_tool", "package_config.json"),
-    JSON.stringify({
-      configVersion: 2,
-      packages: [{ name: "my_function", rootUri: "../", packageUri: "lib/", languageVersion }],
-    }),
-  );
-}
-
 describe("Dart Runtime Delegate", () => {
   describe("validate", () => {
     let tmpDir: string;
@@ -42,6 +31,8 @@ describe("Dart Runtime Delegate", () => {
       fs.writeFileSync(path.join(tmpDir, "pubspec.yaml"), "name: my_function\n");
       fs.mkdirSync(path.join(tmpDir, "bin"), { recursive: true });
       fs.writeFileSync(path.join(tmpDir, "bin", "server.dart"), "void main() {}\n");
+      fs.mkdirSync(path.join(tmpDir, ".dart_tool"), { recursive: true });
+      fs.writeFileSync(path.join(tmpDir, ".dart_tool", "package_config.json"), "{}");
     });
 
     afterEach(() => {
@@ -49,10 +40,9 @@ describe("Dart Runtime Delegate", () => {
       fs.rmSync(tmpDir, { recursive: true, force: true });
     });
 
-    it("should reject a Dart SDK older than 3.9.0 by default", async () => {
-      writePackageConfig(tmpDir, "3.9");
+    it("should reject a Dart SDK older than 3.13.3", async () => {
       sinon.stub(childProcess, "spawnSync").returns({
-        stdout: 'Dart SDK version: 3.8.0 (stable) (Thu Jan 1 2026) on "linux_x64"',
+        stdout: 'Dart SDK version: 3.13.2 (stable) (Thu Jan 1 2026) on "linux_x64"',
         stderr: "",
         status: 0,
         signal: null,
@@ -64,12 +54,11 @@ describe("Dart Runtime Delegate", () => {
 
       await expect(delegate.validate()).to.be.rejectedWith(
         FirebaseError,
-        /Dart SDK version 3\.8\.0 is not supported.*requires Dart 3\.9\.0 or later/,
+        /Dart SDK version 3\.13\.2 is not supported.*requires Dart 3\.13\.3 or later/,
       );
     });
 
-    it("should reject a Dart SDK older than 3.13.0 when the project declares native assets support", async () => {
-      writePackageConfig(tmpDir, "3.13");
+    it("should reject a Dart SDK from an older minor version", async () => {
       sinon.stub(childProcess, "spawnSync").returns({
         stdout: 'Dart SDK version: 3.9.0 (stable) (Thu Jan 1 2026) on "linux_x64"',
         stderr: "",
@@ -83,116 +72,178 @@ describe("Dart Runtime Delegate", () => {
 
       await expect(delegate.validate()).to.be.rejectedWith(
         FirebaseError,
-        /Dart SDK version 3\.9\.0 is not supported.*requires Dart 3\.13\.0 or later/,
+        /Dart SDK version 3\.9\.0 is not supported.*requires Dart 3\.13\.3 or later/,
       );
+    });
+
+    it("should reject a prerelease of Dart SDK 3.13.3", async () => {
+      sinon.stub(childProcess, "spawnSync").returns({
+        stdout: 'Dart SDK version: 3.13.3-0.1.dev (dev) (Thu Jan 1 2026) on "linux_x64"',
+        stderr: "",
+        status: 0,
+        signal: null,
+        pid: 1,
+        output: [],
+      } as unknown as ReturnType<typeof childProcess.spawnSync>);
+
+      const delegate = new Delegate("project", tmpDir, supported.latest("dart"));
+
+      await expect(delegate.validate()).to.be.rejectedWith(
+        FirebaseError,
+        /Dart SDK version 3\.13\.3-0\.1\.dev is not supported.*requires Dart 3\.13\.3 or later/,
+      );
+    });
+
+    it("should reject an edge prerelease of Dart SDK 3.13.3", async () => {
+      sinon.stub(childProcess, "spawnSync").returns({
+        stdout: 'Dart SDK version: 3.13.3-edge.abcdef (be) (Thu Jan 1 2026) on "linux_x64"',
+        stderr: "",
+        status: 0,
+        signal: null,
+        pid: 1,
+        output: [],
+      } as unknown as ReturnType<typeof childProcess.spawnSync>);
+
+      const delegate = new Delegate("project", tmpDir, supported.latest("dart"));
+
+      await expect(delegate.validate()).to.be.rejectedWith(
+        FirebaseError,
+        /Dart SDK version 3\.13\.3-edge\.abcdef is not supported.*requires Dart 3\.13\.3 or later/,
+      );
+    });
+
+    it("should include the prerelease suffix when rejecting an older Dart SDK", async () => {
+      sinon.stub(childProcess, "spawnSync").returns({
+        stdout: 'Dart SDK version: 3.13.0-99.0.dev (dev) (Thu Jan 1 2026) on "linux_x64"',
+        stderr: "",
+        status: 0,
+        signal: null,
+        pid: 1,
+        output: [],
+      } as unknown as ReturnType<typeof childProcess.spawnSync>);
+
+      const delegate = new Delegate("project", tmpDir, supported.latest("dart"));
+
+      await expect(delegate.validate()).to.be.rejectedWith(
+        FirebaseError,
+        /Dart SDK version 3\.13\.0-99\.0\.dev is not supported.*requires Dart 3\.13\.3 or later/,
+      );
+    });
+
+    it("should accept a prerelease of a newer Dart SDK", async () => {
+      sinon.stub(childProcess, "spawnSync").returns({
+        stdout: 'Dart SDK version: 3.14.0-0.1.dev (dev) (Thu Jan 1 2026) on "linux_x64"',
+        stderr: "",
+        status: 0,
+        signal: null,
+        pid: 1,
+        output: [],
+      } as unknown as ReturnType<typeof childProcess.spawnSync>);
+
+      const delegate = new Delegate("project", tmpDir, supported.latest("dart"));
+
+      await expect(delegate.validate()).to.be.fulfilled;
+    });
+
+    it("should accept Dart SDK 3.13.3", async () => {
+      sinon.stub(childProcess, "spawnSync").returns({
+        stdout: 'Dart SDK version: 3.13.3 (stable) (Thu Jan 1 2026) on "linux_x64"',
+        stderr: "",
+        status: 0,
+        signal: null,
+        pid: 1,
+        output: [],
+      } as unknown as ReturnType<typeof childProcess.spawnSync>);
+
+      const delegate = new Delegate("project", tmpDir, supported.latest("dart"));
+
+      await expect(delegate.validate()).to.be.fulfilled;
+    });
+
+    it("should accept a Dart SDK newer than 3.13.3", async () => {
+      sinon.stub(childProcess, "spawnSync").returns({
+        stdout: 'Dart SDK version: 3.13.10 (stable) (Thu Jan 1 2026) on "linux_x64"',
+        stderr: "",
+        status: 0,
+        signal: null,
+        pid: 1,
+        output: [],
+      } as unknown as ReturnType<typeof childProcess.spawnSync>);
+
+      const delegate = new Delegate("project", tmpDir, supported.latest("dart"));
+
+      await expect(delegate.validate()).to.be.fulfilled;
+    });
+
+    it("should continue when Dart SDK version output cannot be parsed", async () => {
+      sinon.stub(childProcess, "spawnSync").returns({
+        stdout: "unexpected version output",
+        stderr: "",
+        status: 0,
+        signal: null,
+        pid: 1,
+        output: [],
+      } as unknown as ReturnType<typeof childProcess.spawnSync>);
+
+      const delegate = new Delegate("project", tmpDir, supported.latest("dart"));
+
+      await expect(delegate.validate()).to.be.fulfilled;
     });
   });
 
   describe("build", () => {
-    let tmpDir: string;
     let spawnStub: sinon.SinonStub;
 
     beforeEach(() => {
-      tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "dart-delegate-build-"));
       spawnStub = sinon.stub(childProcess, "spawn");
     });
 
     afterEach(() => {
       sinon.restore();
-      fs.rmSync(tmpDir, { recursive: true, force: true });
     });
 
-    it("should invoke `dart compile exe` with the target/os/arch flags by default", async () => {
+    it("should invoke `dart build cli` with the target/os/arch flags", async () => {
       spawnStub.callsFake(() => createFakeChildProcess(0));
 
-      const delegate = new Delegate("project", tmpDir, supported.latest("dart"));
+      const delegate = new Delegate("project", "sourceDir", supported.latest("dart"));
       await delegate.build();
 
       expect(spawnStub.callCount).to.equal(2);
       const [command, args] = spawnStub.secondCall.args as [string, string[]];
       expect(command).to.equal("dart");
       expect(args).to.deep.equal([
-        "compile",
-        "exe",
+        "build",
+        "cli",
+        "--target",
         DART_ENTRY_POINT,
-        "-o",
-        "bin/server",
-        "--target-os=linux",
-        "--target-arch=x64",
+        "--target-os",
+        "linux",
+        "--target-arch",
+        "x64",
       ]);
     });
 
-    it("should throw a FirebaseError with the dart compile exe remediation command on failure", async () => {
+    it("should throw a FirebaseError with the dart build cli remediation command on failure", async () => {
       spawnStub.onFirstCall().callsFake(() => createFakeChildProcess(0));
       spawnStub.onSecondCall().callsFake(() => createFakeChildProcess(1));
 
-      const delegate = new Delegate("project", tmpDir, supported.latest("dart"));
+      const delegate = new Delegate("project", "sourceDir", supported.latest("dart"));
 
       await expect(delegate.build()).to.be.rejectedWith(
         FirebaseError,
-        /dart compile exe bin\/server\.dart --target-os=linux --target-arch=x64/,
+        /dart build cli --target bin\/server\.dart --target-os linux --target-arch x64/,
       );
     });
 
-    it("should skip compilation when the functions emulator is running", async () => {
+    it("should skip `dart build cli` when the functions emulator is running", async () => {
       spawnStub.callsFake(() => createFakeChildProcess(0));
       sinon.stub(EmulatorRegistry, "isRunning").withArgs(Emulators.FUNCTIONS).returns(true);
 
-      const delegate = new Delegate("project", tmpDir, supported.latest("dart"));
+      const delegate = new Delegate("project", "sourceDir", supported.latest("dart"));
       await delegate.build();
 
-      // Only build_runner should have been spawned; compilation is skipped.
+      // Only build_runner should have been spawned; `dart build cli` is skipped.
       expect(spawnStub.callCount).to.equal(1);
-    });
-
-    describe("when the project's declared language version supports native assets", () => {
-      beforeEach(() => {
-        writePackageConfig(tmpDir, "3.13");
-      });
-
-      it("should invoke `dart build cli` with the target/os/arch flags", async () => {
-        spawnStub.callsFake(() => createFakeChildProcess(0));
-
-        const delegate = new Delegate("project", tmpDir, supported.latest("dart"));
-        await delegate.build();
-
-        expect(spawnStub.callCount).to.equal(2);
-        const [command, args] = spawnStub.secondCall.args as [string, string[]];
-        expect(command).to.equal("dart");
-        expect(args).to.deep.equal([
-          "build",
-          "cli",
-          "--target",
-          DART_ENTRY_POINT,
-          "--target-os",
-          "linux",
-          "--target-arch",
-          "x64",
-        ]);
-      });
-
-      it("should throw a FirebaseError with the dart build cli remediation command on failure", async () => {
-        spawnStub.onFirstCall().callsFake(() => createFakeChildProcess(0));
-        spawnStub.onSecondCall().callsFake(() => createFakeChildProcess(1));
-
-        const delegate = new Delegate("project", tmpDir, supported.latest("dart"));
-
-        await expect(delegate.build()).to.be.rejectedWith(
-          FirebaseError,
-          /dart build cli --target bin\/server\.dart --target-os linux --target-arch x64/,
-        );
-      });
-
-      it("should skip `dart build cli` when the functions emulator is running", async () => {
-        spawnStub.callsFake(() => createFakeChildProcess(0));
-        sinon.stub(EmulatorRegistry, "isRunning").withArgs(Emulators.FUNCTIONS).returns(true);
-
-        const delegate = new Delegate("project", tmpDir, supported.latest("dart"));
-        await delegate.build();
-
-        // Only build_runner should have been spawned; `dart build cli` is skipped.
-        expect(spawnStub.callCount).to.equal(1);
-      });
     });
   });
 
@@ -282,6 +333,109 @@ describe("Dart Runtime Delegate", () => {
       expect(result.endpoints.func1.timeoutSeconds).to.be.undefined;
       // Platform should not be converted to "run" in emulator mode either
       expect(result.endpoints.func1.platform).to.equal("gcfv2");
+    });
+
+    it("should rewrite legacy ./bin/server command to the dart build cli bundle path during deploy", async () => {
+      const delegate = new Delegate("project", "sourceDir", supported.latest("dart"));
+
+      const mockBuild: build.Build = {
+        endpoints: {
+          func1: {
+            platform: "gcfv2",
+            entryPoint: "func1",
+            project: "project",
+            runtime: supported.latest("dart"),
+            httpsTrigger: {},
+            command: ["./bin/server"],
+          },
+        },
+        params: [],
+        requiredAPIs: [],
+      };
+
+      detectFromYamlStub.resolves(mockBuild);
+
+      const result = await delegate.discoverBuild({}, {});
+
+      expect(result.endpoints.func1.command).to.deep.equal([`./${DART_BUNDLE_EXECUTABLE_PATH}`]);
+    });
+
+    it("should preserve trailing command arguments when rewriting ./bin/server during deploy", async () => {
+      const delegate = new Delegate("project", "sourceDir", supported.latest("dart"));
+
+      const mockBuild: build.Build = {
+        endpoints: {
+          func1: {
+            platform: "gcfv2",
+            entryPoint: "func1",
+            project: "project",
+            runtime: supported.latest("dart"),
+            httpsTrigger: {},
+            command: ["./bin/server", "--flag"],
+          },
+        },
+        params: [],
+        requiredAPIs: [],
+      };
+
+      detectFromYamlStub.resolves(mockBuild);
+
+      const result = await delegate.discoverBuild({}, {});
+
+      expect(result.endpoints.func1.command).to.deep.equal([
+        `./${DART_BUNDLE_EXECUTABLE_PATH}`,
+        "--flag",
+      ]);
+    });
+
+    it("should preserve non-legacy commands during deploy", async () => {
+      const delegate = new Delegate("project", "sourceDir", supported.latest("dart"));
+
+      const mockBuild: build.Build = {
+        endpoints: {
+          func1: {
+            platform: "gcfv2",
+            entryPoint: "func1",
+            project: "project",
+            runtime: supported.latest("dart"),
+            httpsTrigger: {},
+            command: ["./custom/server", "--flag"],
+          },
+        },
+        params: [],
+        requiredAPIs: [],
+      };
+
+      detectFromYamlStub.resolves(mockBuild);
+
+      const result = await delegate.discoverBuild({}, {});
+
+      expect(result.endpoints.func1.command).to.deep.equal(["./custom/server", "--flag"]);
+    });
+
+    it("should not rewrite ./bin/server command in emulator mode", async () => {
+      const delegate = new Delegate("project", "sourceDir", supported.latest("dart"));
+
+      const mockBuild: build.Build = {
+        endpoints: {
+          func1: {
+            platform: "gcfv2",
+            entryPoint: "func1",
+            project: "project",
+            runtime: supported.latest("dart"),
+            httpsTrigger: {},
+            command: ["./bin/server"],
+          },
+        },
+        params: [],
+        requiredAPIs: [],
+      };
+
+      detectFromYamlStub.resolves(mockBuild);
+
+      const result = await delegate.discoverBuild({}, { FUNCTIONS_EMULATOR: "true" });
+
+      expect(result.endpoints.func1.command).to.deep.equal(["./bin/server"]);
     });
   });
 });
