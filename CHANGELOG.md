@@ -1,4 +1,3 @@
-- Removed support for Dart SDK versions older than 3.13.3 for Dart functions (both deployment and emulation); Dart function deployments now always cross-compile using `dart build cli`.
 - Changed the Crashlytics MCP `list_events` tool to require `filter.issueId`, and added custom-key guidance to the Crashlytics MCP tools and reports guide.
 - Made `firebase appcheck:services:*`, `firebase appcheck:providers:*`, and `firebase appcheck:apps:list` CLI commands publicly available by default.
 - Fixed emulator crashes from unhandled promise rejections in the Pub/Sub, Eventarc, and Storage rules emulators and in `functions:shell`.
