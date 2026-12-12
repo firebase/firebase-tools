@@ -399,6 +399,9 @@ export class Delegate implements runtimes.RuntimeDelegate {
         // TODO: Remove this rewrite once only `firebase_functions` >= 0.8.0 is supported and
         // it unconditionally emits `DART_BUNDLE_EXECUTABLE_PATH`.
         if (ep.command?.[0] === LEGACY_DART_COMMAND) {
+          logger.debug(
+            `Rewriting legacy Dart command ${LEGACY_DART_COMMAND} to ./${DART_BUNDLE_EXECUTABLE_PATH}`,
+          );
           ep.command = [`./${DART_BUNDLE_EXECUTABLE_PATH}`, ...ep.command.slice(1)];
         }
       }

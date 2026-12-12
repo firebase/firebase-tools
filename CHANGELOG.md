@@ -1,4 +1,4 @@
-- Removed support for Dart SDK versions older than 3.13.3 for Dart functions (both deployment and emulation); Dart functions now always cross-compile using `dart build cli`.
+- Removed support for Dart SDK versions older than 3.13.3 for Dart functions (both deployment and emulation); Dart function deployments now always cross-compile using `dart build cli`.
 - Made `firebase appcheck:services:*`, `firebase appcheck:providers:*`, and `firebase appcheck:apps:list` CLI commands publicly available by default.
 - Fixed emulator crashes from unhandled promise rejections in the Pub/Sub, Eventarc, and Storage rules emulators and in `functions:shell`.
 - Fixed `firebase deploy` failing to find the Cloud Functions SDK when the package manager does not create a `node_modules/.bin/firebase-functions` file, such as Bun on Windows. (#11386)
