@@ -9,6 +9,7 @@ import * as utils from "../../utils";
 import { Options } from "../../options";
 import { RC } from "../../rc";
 import * as iam from "../../gcp/iam";
+import * as deploymentTool from "../../deploymentTool";
 
 const SAMPLE_EVENT_TRIGGER: backend.EventTrigger = {
   eventType: "google.pubsub.topic.publish",
@@ -633,5 +634,191 @@ describe("promptForSecurityChanges", () => {
       FirebaseError,
       "Deployment canceled by user",
     );
+  });
+});
+
+describe("promptForCodebaseChange", () => {
+  let confirmStub: sinon.SinonStub;
+  let logWarningSpy: sinon.SinonSpy;
+
+  const managed: backend.Endpoint = { ...SAMPLE_ENDPOINT, labels: deploymentTool.labels() };
+  const existing: backend.Endpoint = { ...managed, codebase: "app" };
+  const wantInHost: backend.Endpoint = { ...SAMPLE_ENDPOINT, codebase: "host" };
+
+  beforeEach(() => {
+    confirmStub = sinon.stub(prompt, "confirm");
+    logWarningSpy = sinon.spy(utils, "logLabeledWarning");
+  });
+
+  afterEach(() => {
+    sinon.restore();
+  });
+
+  it("does not prompt when the existing function belongs to the deploying codebase", async () => {
+    await functionPrompts.promptForCodebaseChange(
+      { ...SAMPLE_OPTIONS, nonInteractive: true },
+      backend.of({ ...SAMPLE_ENDPOINT, codebase: "app" }),
+      backend.of(existing),
+      {},
+    );
+    expect(confirmStub).not.to.have.been.called;
+    expect(logWarningSpy).not.to.have.been.called;
+  });
+
+  it("does not prompt for a new function", async () => {
+    await functionPrompts.promptForCodebaseChange(
+      { ...SAMPLE_OPTIONS, nonInteractive: true },
+      backend.of(wantInHost),
+      backend.empty(),
+      {},
+    );
+    expect(confirmStub).not.to.have.been.called;
+    expect(logWarningSpy).not.to.have.been.called;
+  });
+
+  it("does not prompt for a same-named function in another region", async () => {
+    await functionPrompts.promptForCodebaseChange(
+      { ...SAMPLE_OPTIONS, nonInteractive: true },
+      backend.of({ ...wantInHost, region: "europe-west2" }),
+      backend.of(existing),
+      {},
+    );
+    expect(confirmStub).not.to.have.been.called;
+    expect(logWarningSpy).not.to.have.been.called;
+  });
+
+  it("treats a missing codebase as the default codebase", async () => {
+    await functionPrompts.promptForCodebaseChange(
+      { ...SAMPLE_OPTIONS, nonInteractive: true },
+      backend.of({ ...SAMPLE_ENDPOINT, codebase: "default" }),
+      backend.of({ ...managed, codebase: undefined }),
+      {},
+    );
+    expect(confirmStub).not.to.have.been.called;
+  });
+
+  it("throws in non-interactive mode when a function would move to another codebase", async () => {
+    await expect(
+      functionPrompts.promptForCodebaseChange(
+        { ...SAMPLE_OPTIONS, nonInteractive: true },
+        backend.of(wantInHost),
+        backend.of(existing),
+        {},
+      ),
+    ).to.be.rejectedWith(FirebaseError, /--force/);
+    expect(confirmStub).not.to.have.been.called;
+    expect(logWarningSpy.firstCall.args[1]).to.include("from codebase app to host");
+  });
+
+  it("flags moving a default-codebase function into a named codebase", async () => {
+    await expect(
+      functionPrompts.promptForCodebaseChange(
+        { ...SAMPLE_OPTIONS, nonInteractive: true },
+        backend.of(wantInHost),
+        backend.of({ ...managed, codebase: undefined }),
+        {},
+      ),
+    ).to.be.rejectedWith(FirebaseError, /--force/);
+    expect(logWarningSpy.firstCall.args[1]).to.include("from codebase default to host");
+  });
+
+  it("does not flag adopting a function deployed outside Firebase", async () => {
+    await functionPrompts.promptForCodebaseChange(
+      { ...SAMPLE_OPTIONS, nonInteractive: true },
+      backend.of(wantInHost),
+      backend.of({ ...SAMPLE_ENDPOINT, codebase: undefined, labels: {} }),
+      {},
+    );
+    expect(confirmStub).not.to.have.been.called;
+    expect(logWarningSpy).not.to.have.been.called;
+  });
+
+  it("lists every moved function in sorted order", async () => {
+    const bar: backend.Endpoint = { ...managed, id: "bar" };
+    const foo: backend.Endpoint = { ...managed, id: "foo" };
+    await expect(
+      functionPrompts.promptForCodebaseChange(
+        { ...SAMPLE_OPTIONS, nonInteractive: true },
+        backend.of({ ...foo, codebase: "host" }, { ...bar, codebase: "host" }),
+        backend.of({ ...foo, codebase: "app" }, { ...bar, codebase: undefined }),
+        {},
+      ),
+    ).to.be.rejectedWith(FirebaseError, /--force/);
+    const message = logWarningSpy.firstCall.args[1] as string;
+    const barLine = message.indexOf("bar(us-central1) (from codebase default to host)");
+    const fooLine = message.indexOf("foo(us-central1) (from codebase app to host)");
+    expect(barLine).to.be.greaterThan(-1);
+    expect(fooLine).to.be.greaterThan(barLine);
+  });
+
+  it("does not flag a function moved out of a codebase deployed in the same run", async () => {
+    await functionPrompts.promptForCodebaseChange(
+      { ...SAMPLE_OPTIONS, nonInteractive: true },
+      backend.of(wantInHost),
+      backend.of(existing),
+      { app: backend.empty(), host: backend.of(wantInHost) },
+    );
+    expect(confirmStub).not.to.have.been.called;
+    expect(logWarningSpy).not.to.have.been.called;
+  });
+
+  it("flags a takeover when the old codebase is deployed and still defines the function", async () => {
+    await expect(
+      functionPrompts.promptForCodebaseChange(
+        { ...SAMPLE_OPTIONS, nonInteractive: true },
+        backend.of(wantInHost),
+        backend.of(existing),
+        { app: backend.of(existing), host: backend.of(wantInHost) },
+      ),
+    ).to.be.rejectedWith(FirebaseError, /--force/);
+  });
+
+  it("flags a takeover when only the new codebase is deployed", async () => {
+    await expect(
+      functionPrompts.promptForCodebaseChange(
+        { ...SAMPLE_OPTIONS, nonInteractive: true },
+        backend.of(wantInHost),
+        backend.of(existing),
+        { host: backend.of(wantInHost) },
+      ),
+    ).to.be.rejectedWith(FirebaseError, /--force/);
+  });
+
+  it("proceeds without prompting when --force is passed", async () => {
+    await functionPrompts.promptForCodebaseChange(
+      { ...SAMPLE_OPTIONS, nonInteractive: true, force: true },
+      backend.of(wantInHost),
+      backend.of(existing),
+      {},
+    );
+    expect(confirmStub).not.to.have.been.called;
+    expect(logWarningSpy).to.have.been.calledOnce;
+  });
+
+  it("proceeds when the user confirms", async () => {
+    confirmStub.resolves(true);
+    await functionPrompts.promptForCodebaseChange(
+      SAMPLE_OPTIONS,
+      backend.of(wantInHost),
+      backend.of(existing),
+      {},
+    );
+    expect(confirmStub).to.have.been.calledOnce;
+    expect(confirmStub.firstCall.args[0]).to.include({
+      default: false,
+      message: "Would you like to proceed with deployment and move these functions?",
+    });
+  });
+
+  it("cancels the deployment when the user declines", async () => {
+    confirmStub.resolves(false);
+    await expect(
+      functionPrompts.promptForCodebaseChange(
+        SAMPLE_OPTIONS,
+        backend.of(wantInHost),
+        backend.of(existing),
+        {},
+      ),
+    ).to.be.rejectedWith(FirebaseError, /canceled/);
   });
 });
