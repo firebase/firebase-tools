@@ -1,11 +1,10 @@
 import { z } from "zod";
 import { tool } from "../../tool";
 import { mcpError, toContent } from "../../util";
-import * as url from "node:url";
 import { stringToStream } from "../../../utils";
 import { Client } from "../../../apiv2";
 import { getErrMsg } from "../../../error";
-import path from "node:path";
+import { getRtdbRequestUrl } from "./url";
 
 export const set_data = tool(
   "database",
@@ -41,14 +40,7 @@ export const set_data = tool(
       return mcpError(`paths must start with '/' (you passed ''${setPath}')`);
     }
 
-    const dbUrl = new url.URL(
-      databaseUrl
-        ? `${databaseUrl}/${setPath}.json`
-        : path.join(
-            `https://${projectId}-default-rtdb.us-central1.firebasedatabase.app`,
-            `${setPath}.json`,
-          ),
-    );
+    const dbUrl = getRtdbRequestUrl(databaseUrl, projectId, setPath);
 
     const client = new Client({
       urlPrefix: dbUrl.origin,
@@ -63,6 +55,7 @@ export const set_data = tool(
       await client.request({
         method: "PUT",
         path: dbUrl.pathname,
+        queryParams: dbUrl.searchParams,
         body: inStream,
       });
     } catch (err: unknown) {
