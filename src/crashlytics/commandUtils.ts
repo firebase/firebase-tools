@@ -7,6 +7,7 @@ import * as prompt from "../prompt";
 import { AppPlatform } from "../management/apps";
 import { parseAppPlatform } from "./utils";
 import { EventFilter, validateEventFilters } from "./filters";
+import { State } from "./types";
 
 export const VALID_ERROR_TYPES = ["FATAL", "NON_FATAL", "ANR"] as const;
 export type IssueErrorType = (typeof VALID_ERROR_TYPES)[number];
@@ -21,6 +22,9 @@ export type IssueSignal = (typeof VALID_SIGNALS)[number];
 
 export const VALID_FORM_FACTORS = ["PHONE", "TABLET", "DESKTOP", "TV", "WATCH"] as const;
 export type DeviceFormFactor = (typeof VALID_FORM_FACTORS)[number];
+
+/** Issue states that can be set with `crashlytics:issues:update` (excludes STATE_UNSPECIFIED). */
+export const VALID_ISSUE_STATES: readonly State[] = [State.OPEN, State.CLOSED, State.MUTED];
 
 export interface CrashlyticsCommandOptions extends Options {
   app?: string;
@@ -184,6 +188,27 @@ function splitCommaSeparatedList(raw?: string): string[] | undefined {
   return items.length > 0 ? items : undefined;
 }
 
+/**
+ * Matches a single enum value case-insensitively (e.g. `closed` -> `CLOSED`) and returns the
+ * canonical uppercase API value, throwing a FirebaseError that lists the valid values otherwise.
+ */
+function normalizeEnumValue<T extends string>(
+  value: string,
+  validValues: readonly T[],
+  flagName: string,
+): T {
+  const trimmed = value.trim();
+  const upper = trimmed.toUpperCase();
+  const match = validValues.find((v) => v === upper);
+  if (!match) {
+    throw new FirebaseError(
+      `Invalid value '${trimmed}' for '${flagName}'. Valid values are: ${validValues.join(", ")}.`,
+      { exit: 1 },
+    );
+  }
+  return match;
+}
+
 function validateEnumList<T extends string>(
   values: string[] | undefined,
   validValues: readonly T[],
@@ -192,15 +217,23 @@ function validateEnumList<T extends string>(
   if (!values) {
     return undefined;
   }
-  for (const val of values) {
-    if (!validValues.includes(val as T)) {
-      throw new FirebaseError(
-        `Invalid value '${val}' for '${flagName}'. Valid values are: ${validValues.join(", ")}.`,
-        { exit: 1 },
-      );
-    }
+  return values.map((val) => normalizeEnumValue(val, validValues, flagName));
+}
+
+/**
+ * Parses an optional single-value enum flag (such as `--state`) case-insensitively.
+ * @return the canonical uppercase API value, or undefined if the flag was not provided.
+ */
+export function parseEnumOption<T extends string>(
+  value: unknown,
+  validValues: readonly T[],
+  flagName: string,
+): T | undefined {
+  const raw = typeof value === "string" ? value.trim() : "";
+  if (!raw) {
+    return undefined;
   }
-  return values as T[];
+  return normalizeEnumValue(raw, validValues, flagName);
 }
 
 const ISO_DATE_ONLY = /^\d{4}-\d{2}-\d{2}$/;
