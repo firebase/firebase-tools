@@ -20,6 +20,7 @@ import { getOrPromptApp } from "./appcheck-prompts";
 
 interface ProviderRow {
   provider: ProviderType;
+  platform: string;
   configured: boolean | null;
   tokenTtl: string;
   settings: string;
@@ -27,8 +28,10 @@ interface ProviderRow {
 
 function formatConfigured(configured: boolean | null): string {
   if (configured === null) {
-    // App Attest and Play Integrity have no secret to set, so the API cannot
-    // tell us whether the app actually uses them.
+    // App Attest and Play Integrity configured status depends on Firebase app
+    // metadata in Firedata (appleTeamId for iOS; Android SHA-256 certificate
+    // fingerprints and Play Integrity enablement), which the App Check config
+    // API alone does not return.
     return "n/a";
   }
   return configured ? "Yes" : "No";
@@ -43,7 +46,7 @@ Only the providers that work on the app's platform are shown:
 
 ${providerHelp()}
 
-App Attest and Play Integrity have no key or secret to register, so the API cannot say whether an app really uses them. Those show as "n/a" in the Configured column.
+"Configured" is "n/a" for App Attest and Play Integrity because confirming whether they are configured depends on Firebase app settings (Apple Team ID for iOS; Android SHA-256 certificate fingerprints and Play Integrity enablement), which the App Check config API alone does not return. "No" means a required App Check config field (such as siteKey for recaptcha-enterprise, or keyId and privateKey for device-check, which also requires an Apple Team ID in Firebase app settings) is unset.
 
 reCAPTCHA now works on iOS and Android as well as web, through the reCAPTCHA attestation provider added to the mobile SDKs in June 2026. It uses the same reCAPTCHA Enterprise settings as the web provider, so configure it with \`recaptcha-enterprise\`. That provider is in public preview on mobile.`,
   )
@@ -56,7 +59,6 @@ reCAPTCHA now works on iOS and Android as well as web, through the reCAPTCHA att
     "firebaseappcheck.deviceCheckConfig.get",
     "firebaseappcheck.playIntegrityConfig.get",
     "firebaseappcheck.recaptchaEnterpriseConfig.get",
-    "firebaseappcheck.recaptchaV3Config.get",
   ])
   .action(async (options: AppCheckProviderOptions): Promise<ProviderRow[]> => {
     const { appId, platform } = await getOrPromptApp(
@@ -73,6 +75,7 @@ reCAPTCHA now works on iOS and Android as well as web, through the reCAPTCHA att
 
     const rows: ProviderRow[] = providers.map((provider, i) => ({
       provider,
+      platform,
       configured: isConfigured(provider, configs[i]),
       tokenTtl: formatTokenTtl(configs[i].tokenTtl),
       settings: summarizeConfig(provider, configs[i]),

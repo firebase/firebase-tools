@@ -29,11 +29,6 @@ function detailLines(provider: ProviderType, config: ProviderConfig): string[] {
         `Site key:      ${config.siteKey ?? "not set"}`,
         `Min score:     ${config.riskAnalysis?.minValidScore ?? "default"}`,
       ];
-    case "recaptcha-v3":
-      return [
-        `Site secret:   ${config.siteSecretSet ? "set" : "not set"}`,
-        `Min score:     ${config.minValidScore ?? "default"}`,
-      ];
     case "play-integrity":
       return [
         `Min device:    ${config.deviceIntegrity?.minDeviceRecognitionLevel ?? "default"}`,
@@ -67,7 +62,6 @@ For example:
     "firebaseappcheck.deviceCheckConfig.get",
     "firebaseappcheck.playIntegrityConfig.get",
     "firebaseappcheck.recaptchaEnterpriseConfig.get",
-    "firebaseappcheck.recaptchaV3Config.get",
   ])
   .action(
     async (

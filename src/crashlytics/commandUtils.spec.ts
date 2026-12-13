@@ -11,13 +11,16 @@ import * as prompt from "../prompt";
 import {
   CrashlyticsCommandOptions,
   CrashlyticsFilterCommandOptions,
+  parseEnumOption,
   parseEventFilters,
   parsePositiveIntOption,
   requireAppId,
   shortEventId,
+  VALID_ISSUE_STATES,
   withEventFilterOptions,
   writeOutputFileIfRequested,
 } from "./commandUtils";
+import { State } from "./types";
 
 chai.use(chaiAsPromised);
 const expect = chai.expect;
@@ -135,6 +138,32 @@ describe("crashlytics commandUtils", () => {
       expect(() =>
         parsePositiveIntOption("101", "--limit", { defaultValue: 10, max: 100 }),
       ).to.throw(FirebaseError, "'--limit' must be between 1 and 100.");
+    });
+  });
+
+  describe("parseEnumOption", () => {
+    it("should return undefined when the value is missing, blank, or not a string", () => {
+      expect(parseEnumOption(undefined, VALID_ISSUE_STATES, "--state")).to.be.undefined;
+      expect(parseEnumOption("", VALID_ISSUE_STATES, "--state")).to.be.undefined;
+      expect(parseEnumOption("   ", VALID_ISSUE_STATES, "--state")).to.be.undefined;
+      expect(parseEnumOption(true, VALID_ISSUE_STATES, "--state")).to.be.undefined;
+    });
+
+    it("should match case-insensitively and return the canonical uppercase value", () => {
+      expect(parseEnumOption("closed", VALID_ISSUE_STATES, "--state")).to.equal(State.CLOSED);
+      expect(parseEnumOption(" Muted ", VALID_ISSUE_STATES, "--state")).to.equal(State.MUTED);
+      expect(parseEnumOption("OPEN", VALID_ISSUE_STATES, "--state")).to.equal(State.OPEN);
+    });
+
+    it("should throw FirebaseError listing valid values for unknown values", () => {
+      expect(() => parseEnumOption("resolved", VALID_ISSUE_STATES, "--state")).to.throw(
+        FirebaseError,
+        "Invalid value 'resolved' for '--state'. Valid values are: OPEN, CLOSED, MUTED.",
+      );
+      expect(() => parseEnumOption("STATE_UNSPECIFIED", VALID_ISSUE_STATES, "--state")).to.throw(
+        FirebaseError,
+        "Invalid value 'STATE_UNSPECIFIED' for '--state'",
+      );
     });
   });
 
@@ -395,6 +424,32 @@ describe("crashlytics commandUtils", () => {
           androidAppId,
         ),
       ).to.throw(FirebaseError, "Invalid value 'LAPTOP' for '--device-form-factors'");
+    });
+
+    it("should accept enum values in any case and normalize them to uppercase", () => {
+      const filter = parseEventFilters(
+        {
+          errorTypes: "fatal, Non_Fatal",
+          signals: "signal_fresh",
+          deviceFormFactors: "Phone,tablet",
+        } as CrashlyticsFilterCommandOptions,
+        androidAppId,
+      );
+      expect(filter?.issueErrorTypes).to.deep.equal(["FATAL", "NON_FATAL"]);
+      expect(filter?.issueSignals).to.deep.equal(["SIGNAL_FRESH"]);
+      expect(filter?.deviceFormFactors).to.deep.equal(["PHONE", "TABLET"]);
+    });
+
+    it("should report the value as typed when a lowercase enum value is invalid", () => {
+      expect(() =>
+        parseEventFilters(
+          { errorTypes: "fatal,crash" } as CrashlyticsFilterCommandOptions,
+          androidAppId,
+        ),
+      ).to.throw(
+        FirebaseError,
+        "Invalid value 'crash' for '--error-types'. Valid values are: FATAL, NON_FATAL, ANR.",
+      );
     });
 
     it("should include topVersions displayName hint when mobile version is missing build number", () => {
