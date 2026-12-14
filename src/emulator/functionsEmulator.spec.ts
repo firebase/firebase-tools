@@ -9,7 +9,6 @@ import {
   EmulatableBackend,
   FunctionsEmulator,
   getAllowedEmulatorUIOrigins,
-  killPythonRuntimeOnExit,
 } from "./functionsEmulator";
 import * as python from "../functions/python";
 import { EmulatorRegistry } from "./registry";
@@ -173,53 +172,60 @@ describe("FunctionsEmulator /backends CORS and origin enforcement", () => {
   });
 });
 
-describe("killPythonRuntimeOnExit", () => {
-  let killProcessTree: sinon.SinonStub;
+describe("FunctionsEmulator.startPython", () => {
+  let child: ChildProcess;
+  let track: sinon.SinonStub;
+  let untrack: sinon.SinonStub;
 
-  function fakeChild(pid: number): ChildProcess {
-    return Object.assign(new EventEmitter(), {
-      pid,
+  beforeEach(() => {
+    child = Object.assign(new EventEmitter(), {
+      pid: 4242,
       exitCode: null,
       signalCode: null,
     }) as unknown as ChildProcess;
-  }
-
-  function addedExitListeners(before: NodeJS.ExitListener[]): NodeJS.ExitListener[] {
-    return process.listeners("exit").filter((l) => !before.includes(l));
-  }
-
-  beforeEach(() => {
-    killProcessTree = sinon.stub(python, "killProcessTree");
+    sinon.stub(python, "runWithVirtualEnv").returns(child);
+    track = sinon.stub(python, "trackVirtualEnvChild");
+    untrack = sinon.stub(python, "untrackVirtualEnvChild");
   });
 
   afterEach(() => {
     sinon.restore();
   });
 
-  it("shares one process exit listener across runtimes and removes it when all exit", () => {
-    const before = process.listeners("exit");
-    const children = Array.from({ length: 20 }, (_, i) => fakeChild(1000 + i));
+  async function startPython(): Promise<void> {
+    const backend: EmulatableBackend = {
+      functionsDir: "/workspace/demo-project/functions",
+      env: {},
+      secretEnv: [],
+      codebase: "default",
+    };
+    const emu = new FunctionsEmulator({
+      projectId: "demo-project",
+      projectDir: "/workspace/demo-project",
+      emulatableBackends: [backend],
+      debugPort: false,
+    });
+    await emu.startPython(backend, {});
+  }
 
-    children.forEach(killPythonRuntimeOnExit);
-    expect(addedExitListeners(before)).to.have.length(1);
+  it("tracks the runtime so the CLI going away still stops it", async () => {
+    await startPython();
 
-    children.forEach((c) => c.emit("exit"));
-    expect(addedExitListeners(before)).to.have.length(0);
+    expect(track).to.have.been.calledOnceWithExactly(child);
+    expect(untrack).to.not.have.been.called;
   });
 
-  it("kills only runtimes still running when the CLI exits", () => {
-    const before = process.listeners("exit");
-    const exited = fakeChild(2001);
-    const exitingButNotYetReported = fakeChild(2002);
-    const running = fakeChild(2003);
-    [exited, exitingButNotYetReported, running].forEach(killPythonRuntimeOnExit);
-    exited.emit("exit");
-    (exitingButNotYetReported as { exitCode: number | null }).exitCode = 0;
+  it("untracks the runtime once it exits", async () => {
+    await startPython();
+    child.emit("exit", 0, null);
 
-    const [onExit] = addedExitListeners(before);
-    onExit(0);
+    expect(untrack).to.have.been.calledOnceWithExactly(child);
+  });
 
-    expect(killProcessTree.args).to.deep.equal([[2003]]);
-    [exitingButNotYetReported, running].forEach((c) => c.emit("exit"));
+  it("untracks the runtime when it fails to spawn", async () => {
+    await startPython();
+    child.emit("error", new Error("spawn ENOENT"));
+
+    expect(untrack).to.have.been.calledOnceWithExactly(child);
   });
 });

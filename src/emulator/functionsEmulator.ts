@@ -74,7 +74,12 @@ import { AUTH_BLOCKING_EVENTS, BEFORE_CREATE_EVENT } from "../functions/events/v
 import { BlockingFunctionsConfig } from "../gcp/identityPlatform";
 import { resolveBackend } from "../deploy/functions/build";
 import { getCredentialsEnvironment, setEnvVarsForEmulators } from "./env";
-import { killProcessTree, runWithVirtualEnv } from "../functions/python";
+import {
+  killProcessTree,
+  runWithVirtualEnv,
+  trackVirtualEnvChild,
+  untrackVirtualEnvChild,
+} from "../functions/python";
 import { runtimeIsLanguage, Runtime } from "../deploy/functions/runtimes/supported";
 import { DART_ENTRY_POINT } from "../deploy/functions/runtimes/dart";
 import { createIgnoreMatcher } from "../fsAsync";
@@ -185,31 +190,6 @@ function killPythonRuntime(childProcess: ChildProcess): void {
   if (childProcess.pid && childProcess.exitCode === null && childProcess.signalCode === null) {
     killProcessTree(childProcess.pid);
   }
-}
-
-const livePythonRuntimes = new Set<ChildProcess>();
-
-function killLivePythonRuntimes(): void {
-  livePythonRuntimes.forEach(killPythonRuntime);
-}
-
-/**
- * Kills the runtime if the CLI exits without stopping it. Signals go through the
- * emulator's own coordinated shutdown, which drains in-flight requests first, so
- * this only covers an exit that skips it. One shared listener keeps any number of
- * runtimes under process's MaxListeners limit.
- */
-export function killPythonRuntimeOnExit(childProcess: ChildProcess): void {
-  if (!livePythonRuntimes.size) {
-    process.on("exit", killLivePythonRuntimes);
-  }
-  livePythonRuntimes.add(childProcess);
-  childProcess.once("exit", () => {
-    livePythonRuntimes.delete(childProcess);
-    if (!livePythonRuntimes.size) {
-      process.removeListener("exit", killLivePythonRuntimes);
-    }
-  });
 }
 
 export interface FunctionsRuntimeInstance {
@@ -1934,7 +1914,10 @@ export class FunctionsEmulator implements EmulatorInstance {
       },
       { detached: !IS_WINDOWS },
     );
-    killPythonRuntimeOnExit(childProcess);
+    trackVirtualEnvChild(childProcess);
+    const untrack = (): void => untrackVirtualEnvChild(childProcess);
+    childProcess.once("exit", untrack);
+    childProcess.once("error", untrack);
 
     return {
       process: childProcess,

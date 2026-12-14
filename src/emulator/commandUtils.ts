@@ -22,6 +22,7 @@ import * as Table from "cli-table3";
 import { emulatorSession } from "../track";
 import { setEnvVarsForEmulators } from "./env";
 import { sendVSCodeMessage, VSCODE_MESSAGE } from "../dataconnect/webhook";
+import { setSignalsHandledByCaller } from "../functions/python";
 
 export const FLAG_ONLY = "--only <emulators>";
 export const DESC_ONLY =
@@ -353,6 +354,8 @@ function processKillSignal(
  * @return a promise that is pending until signals received and processed
  */
 export function shutdownWhenKilled(options: any): Promise<void> {
+  // The shutdown below stops the Python runtimes once in-flight work drains.
+  setSignalsHandledByCaller(true);
   return new Promise<void>((res, rej) => {
     ["SIGINT", "SIGTERM", "SIGHUP", "SIGQUIT"].forEach((signal: string) => {
       process.on(signal as Signals, processKillSignal(signal as Signals, res, rej, options));
