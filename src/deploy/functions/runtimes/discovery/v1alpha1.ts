@@ -163,19 +163,6 @@ export function buildFromV1Alpha1(
       if (!hook || typeof hook !== "object") {
         throw new FirebaseError(`Invalid lifecycle hook configuration for "${id}".`);
       }
-      assertKeyTypes(`lifecycleHooks.${id}`, hook, {
-        task: "object",
-        call: "object",
-        http: "object",
-      });
-      if (hook.http) {
-        assertKeyTypes(`lifecycleHooks.${id}.http`, hook.http, {
-          function: "string",
-          method: "string?",
-          headers: "object?",
-          body: () => true,
-        });
-      }
       const action = hook.task ?? hook.call ?? hook.http;
       if (!action) {
         throw new FirebaseError(
