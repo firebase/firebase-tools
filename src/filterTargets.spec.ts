@@ -56,8 +56,9 @@ describe("filterTargets", () => {
     ): Options {
       return {
         ...SAMPLE_OPTIONS,
-        /* eslint-disable-next-line */
-        config: { has: (t: string) => configured.includes(t) } as any,
+        config: { has: (t: string) => configured.includes(t) } as Partial<
+          Options["config"]
+        > as Options["config"],
         only: filters.only ?? "",
         except: filters.except ?? "",
       };
