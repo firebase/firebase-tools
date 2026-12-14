@@ -541,14 +541,23 @@ export class FirebaseMcpServer {
       // could open /sse and drive authenticated MCP tools with the developer's
       // credentials. Per the MCP spec, validate the Host and Origin headers on
       // every request so only genuine same-host callers are served.
-      const allowedHosts = new Set([`127.0.0.1:${port}`, `localhost:${port}`, `[::1]:${port}`]);
-      const allowedOrigins = new Set([
-        `http://127.0.0.1:${port}`,
-        `http://localhost:${port}`,
-        `http://[::1]:${port}`,
-      ]);
+      // Hostnames are case-insensitive, so the Host/Origin headers are compared
+      // in lower case. Clients also omit the port for a scheme's default port
+      // (80 for http), so the port-less form is accepted when the server runs
+      // there.
+      const loopbackHosts = ["127.0.0.1", "localhost", "[::1]"];
+      const allowedHosts = new Set<string>();
+      const allowedOrigins = new Set<string>();
+      for (const h of loopbackHosts) {
+        allowedHosts.add(`${h}:${port}`);
+        allowedOrigins.add(`http://${h}:${port}`);
+        if (port === 80) {
+          allowedHosts.add(h);
+          allowedOrigins.add(`http://${h}`);
+        }
+      }
       app.use((req: express.Request, res: express.Response, next: express.NextFunction) => {
-        const host = req.headers.host;
+        const host = req.headers.host?.toLowerCase();
         if (!host || !allowedHosts.has(host)) {
           this.logger.error(`[SSE] Rejecting request with disallowed Host header: ${host ?? "(none)"}`);
           res.status(403).send("Forbidden: invalid Host header");
@@ -556,7 +565,7 @@ export class FirebaseMcpServer {
         }
         // A legitimate local client (editor/CLI) sends no browser Origin; a
         // cross-origin browser request always does. Reject any non-loopback Origin.
-        const origin = req.headers.origin;
+        const origin = req.headers.origin?.toLowerCase();
         if (origin !== undefined && !allowedOrigins.has(origin)) {
           this.logger.error(`[SSE] Rejecting request with disallowed Origin header: ${origin}`);
           res.status(403).send("Forbidden: invalid Origin header");
