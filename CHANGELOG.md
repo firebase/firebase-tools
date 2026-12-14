@@ -1,3 +1,4 @@
+- Fixed an issue where the SQL Connect emulator failed to start on slow machines because `connectToPostgres` gave up after about 4 seconds; it now retries for up to about 60 seconds while the emulator is not yet listening, but still fails after a few attempts when the emulator reports an error. (#11665)
 - Changed the Crashlytics MCP `list_events` tool to require `filter.issueId`, and added custom-key guidance to the Crashlytics MCP tools and reports guide.
 - Made `firebase appcheck:services:*`, `firebase appcheck:providers:*`, and `firebase appcheck:apps:list` CLI commands publicly available by default.
 - Fixed emulator crashes from unhandled promise rejections in the Pub/Sub, Eventarc, and Storage rules emulators and in `functions:shell`.

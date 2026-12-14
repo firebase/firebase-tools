@@ -328,8 +328,14 @@ export class DataConnectEmulator implements EmulatorInstance {
       throw new FirebaseError(msg);
     }
     // The SQL Connect emulator does not immediately start listening after started
-    // so we retry this call with a brief backoff.
-    const MAX_RETRIES = 3;
+    // so we retry this call until it does (up to ~60s: the emulator generates SDKs
+    // before it listens, which can take a while on slow machines).
+    // Once the emulator has answered (e.g. HTTP 500 for a bad Postgres connection),
+    // the failure is a real error rather than "not listening yet", so only retry briefly.
+    const MAX_RETRIES = 120;
+    const MAX_RETRIES_AFTER_RESPONSE = 3;
+    const RETRY_DELAY_MS = 500;
+    let responded = 0;
     for (let i = 1; i <= MAX_RETRIES; i++) {
       try {
         this.logger.logLabeled("DEBUG", "SQL Connect", `Connecting to ${connectionString}}...`);
@@ -349,7 +355,10 @@ export class DataConnectEmulator implements EmulatorInstance {
         );
         return true;
       } catch (err: unknown) {
-        if (i === MAX_RETRIES) {
+        if ((err as any)?.context?.emulatorResponded) {
+          responded++;
+        }
+        if (i === MAX_RETRIES || responded >= MAX_RETRIES_AFTER_RESPONSE) {
           throw err;
         }
         this.logger.logLabeled(
@@ -357,7 +366,7 @@ export class DataConnectEmulator implements EmulatorInstance {
           "SQL Connect",
           `Retrying connectToPostgress call (${i} of ${MAX_RETRIES} attempts): ${getErrMsg(err)}`,
         );
-        await new Promise((resolve) => setTimeout(resolve, 2000));
+        await new Promise((resolve) => setTimeout(resolve, RETRY_DELAY_MS));
       }
     }
     return false;
@@ -422,7 +431,10 @@ export class DataConnectEmulatorClient {
       const status = getErrStatus(err);
       if (status === 500) {
         const message = (err as any)?.context?.body?.message;
-        throw new FirebaseError(`SQL Connect emulator: ${message || String(err)}`);
+        throw new FirebaseError(`SQL Connect emulator: ${message || String(err)}`, {
+          // Marks that the emulator is listening and replied (as opposed to a connection failure).
+          context: { emulatorResponded: !!(err as any)?.context?.body },
+        });
       }
       throw err;
     }
