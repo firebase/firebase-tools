@@ -35,5 +35,10 @@ export const command = new Command("functions:lifecycle:run <hookName> <codebase
     const existingBackend = await backend.existingBackend(context);
     const codebaseBackend = filterBackendForCodebase(existingBackend, codebase, codebaseBuild);
 
-    await executeHook(hookName, hook, codebaseBackend, codebase);
+    await executeHook({
+      event: hookName,
+      hook,
+      backendSpec: codebaseBackend,
+      codebase,
+    });
   });

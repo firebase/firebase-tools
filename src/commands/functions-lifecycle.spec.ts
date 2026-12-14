@@ -129,10 +129,13 @@ describe("functions:lifecycle commands", () => {
       };
       const mockBackend = backend.empty();
 
-      await expect(lifecycle.executeHook("afterFirstDeploy", hook, mockBackend)).to.be.rejectedWith(
-        FirebaseError,
-        'Lifecycle hook action type "call" is not supported.',
-      );
+      await expect(
+        lifecycle.executeHook({
+          event: "afterFirstDeploy",
+          hook,
+          backendSpec: mockBackend,
+        }),
+      ).to.be.rejectedWith(FirebaseError, 'Lifecycle hook action type "call" is not supported.');
     });
   });
 
@@ -251,12 +254,12 @@ describe("functions:lifecycle commands", () => {
         const { command: runCommand } = require("./functions-lifecycle-run");
         await runCommand.runner()("afterFirstDeploy", "my-codebase", options);
 
-        expect(executeHookStub).to.have.been.calledOnceWithExactly(
-          "afterFirstDeploy",
-          mockHook,
-          backend.of(sameCodebaseEp),
-          "my-codebase",
-        );
+        expect(executeHookStub).to.have.been.calledOnceWithExactly({
+          event: "afterFirstDeploy",
+          hook: mockHook,
+          backendSpec: backend.of(sameCodebaseEp),
+          codebase: "my-codebase",
+        });
       });
 
       it("should reject hook targeting an endpoint from another codebase", async () => {
@@ -321,12 +324,12 @@ describe("functions:lifecycle commands", () => {
         const { command: runCommand } = require("./functions-lifecycle-run");
         await runCommand.runner()("afterFirstDeploy", "default", options);
 
-        expect(executeHookStub).to.have.been.calledOnceWithExactly(
-          "afterFirstDeploy",
-          mockHook,
-          backend.of(unlabeledEp),
-          "default",
-        );
+        expect(executeHookStub).to.have.been.calledOnceWithExactly({
+          event: "afterFirstDeploy",
+          hook: mockHook,
+          backendSpec: backend.of(unlabeledEp),
+          codebase: "default",
+        });
       });
     });
   });

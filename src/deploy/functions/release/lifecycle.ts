@@ -158,7 +158,7 @@ export async function executeLifecycleHooks(
   }
 
   try {
-    await executeHook(event, hook, wantBackend, codebase);
+    await executeHook({ event, hook, backendSpec: wantBackend, codebase });
     return true;
   } catch (err: unknown) {
     // We treat lifecycle hook failures as warnings. We don't want to fail
@@ -260,15 +260,22 @@ function getCloudConsoleLogUrl(endpoint: backend.Endpoint): string {
   return `https://console.cloud.google.com/logs/query;query=${encodeURIComponent(query)};project=${project}`;
 }
 
+export interface ExecuteHookOptions {
+  event: backend.LifecycleEvent;
+  hook: backend.LifecycleHook;
+  backendSpec: backend.Backend;
+  codebase?: string;
+}
+
 /**
  * Executes a specific lifecycle hook in isolation.
  */
-export async function executeHook(
-  event: backend.LifecycleEvent,
-  hook: backend.LifecycleHook,
-  backendSpec: backend.Backend,
-  codebase?: string,
-): Promise<backend.Endpoint | undefined> {
+export async function executeHook({
+  event,
+  hook,
+  backendSpec,
+  codebase,
+}: ExecuteHookOptions): Promise<backend.Endpoint | undefined> {
   let executedEndpoint: backend.Endpoint | undefined;
   if ("task" in hook) {
     logLabeledBullet(
