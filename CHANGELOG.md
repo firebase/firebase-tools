@@ -1,3 +1,4 @@
+- [BREAKING] Removed support for Dart SDK versions older than 3.13.3 for Dart functions (both deployment and emulation); Dart function deployments now always cross-compile using `dart build cli`.
 - [BREAKING] Added deploy-time validation for task queue function names against Cloud Tasks queue ID rules, and fixed deletion of existing task queue functions with invalid queue IDs (#7365).
 - Removed canned prompts from the Firebase MCP server. For guided Firebase workflows and best practices, install [Firebase agent skills](https://firebase.google.com/docs/ai-assistance/agent-skills) (`npx skills add firebase/agent-skills`).
 - Updated `superstatic` to `^12.0.0` so explicit Hosting configurations are treated as complete, fixing `--config` inheriting omitted fields from `firebase.json`. (#9773)
