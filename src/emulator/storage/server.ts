@@ -66,6 +66,16 @@ export function createApp(
     "/internal/export",
     express.json({ limit: "130mb" }),
     asyncHandler(async (req, res) => {
+      // This endpoint writes exported data to a caller-provided filesystem path,
+      // so it must not be reachable from a web page. Reject any request carrying
+      // an Origin header (only cross-origin browser callers send one), mirroring
+      // the EmulatorHub export guard in src/emulator/hub.ts. Legitimate exports
+      // are driven server-side via src/emulator/hubExport.ts, which sends no
+      // Origin header.
+      if (req.headers.origin) {
+        res.status(403).send("Export cannot be triggered by external callers.");
+        return;
+      }
       const initiatedBy: string = req.body.initiatedBy || "unknown";
       const path: string = req.body.path;
       if (!path) {
