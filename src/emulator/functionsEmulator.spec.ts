@@ -1,4 +1,7 @@
 import { expect } from "chai";
+import { ChildProcess } from "child_process";
+import { EventEmitter } from "events";
+import * as sinon from "sinon";
 import * as supertest from "supertest";
 
 import {
@@ -6,7 +9,9 @@ import {
   EmulatableBackend,
   FunctionsEmulator,
   getAllowedEmulatorUIOrigins,
+  killPythonRuntimeOnExit,
 } from "./functionsEmulator";
+import * as python from "../functions/python";
 import { EmulatorRegistry } from "./registry";
 import { Emulators } from "./types";
 import { FakeEmulator } from "./testing/fakeEmulator";
@@ -165,5 +170,56 @@ describe("FunctionsEmulator /backends CORS and origin enforcement", () => {
       expect(blockedRes.get("access-control-allow-origin")).to.be.undefined;
       expect(blockedBody.backends).to.be.undefined;
     });
+  });
+});
+
+describe("killPythonRuntimeOnExit", () => {
+  let killProcessTree: sinon.SinonStub;
+
+  function fakeChild(pid: number): ChildProcess {
+    return Object.assign(new EventEmitter(), {
+      pid,
+      exitCode: null,
+      signalCode: null,
+    }) as unknown as ChildProcess;
+  }
+
+  function addedExitListeners(before: NodeJS.ExitListener[]): NodeJS.ExitListener[] {
+    return process.listeners("exit").filter((l) => !before.includes(l));
+  }
+
+  beforeEach(() => {
+    killProcessTree = sinon.stub(python, "killProcessTree");
+  });
+
+  afterEach(() => {
+    sinon.restore();
+  });
+
+  it("shares one process exit listener across runtimes and removes it when all exit", () => {
+    const before = process.listeners("exit");
+    const children = Array.from({ length: 20 }, (_, i) => fakeChild(1000 + i));
+
+    children.forEach(killPythonRuntimeOnExit);
+    expect(addedExitListeners(before)).to.have.length(1);
+
+    children.forEach((c) => c.emit("exit"));
+    expect(addedExitListeners(before)).to.have.length(0);
+  });
+
+  it("kills only runtimes still running when the CLI exits", () => {
+    const before = process.listeners("exit");
+    const exited = fakeChild(2001);
+    const exitingButNotYetReported = fakeChild(2002);
+    const running = fakeChild(2003);
+    [exited, exitingButNotYetReported, running].forEach(killPythonRuntimeOnExit);
+    exited.emit("exit");
+    (exitingButNotYetReported as { exitCode: number | null }).exitCode = 0;
+
+    const [onExit] = addedExitListeners(before);
+    onExit(0);
+
+    expect(killProcessTree.args).to.deep.equal([[2003]]);
+    [exitingButNotYetReported, running].forEach((c) => c.emit("exit"));
   });
 });
