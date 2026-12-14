@@ -2,7 +2,6 @@ import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { SSEServerTransport } from "@modelcontextprotocol/sdk/server/sse.js";
 import * as express from "express";
-import * as cors from "cors";
 import {
   CallToolRequest,
   CallToolRequestSchema,
@@ -534,9 +533,47 @@ export class FirebaseMcpServer {
     if (options?.useSSE) {
       const app = express();
 
-      app.use(cors());
-
       const port = options.port || 3000;
+
+      // The MCP server binds to loopback, but a web page the developer visits
+      // can still reach it via DNS rebinding (an attacker-controlled hostname
+      // that resolves to 127.0.0.1). Without Host/Origin validation, that page
+      // could open /sse and drive authenticated MCP tools with the developer's
+      // credentials. Per the MCP spec, validate the Host and Origin headers on
+      // every request so only genuine same-host callers are served.
+      // Hostnames are case-insensitive, so the Host/Origin headers are compared
+      // in lower case. Clients also omit the port for a scheme's default port
+      // (80 for http), so the port-less form is accepted when the server runs
+      // there.
+      const loopbackHosts = ["127.0.0.1", "localhost", "[::1]"];
+      const allowedHosts = new Set<string>();
+      const allowedOrigins = new Set<string>();
+      for (const h of loopbackHosts) {
+        allowedHosts.add(`${h}:${port}`);
+        allowedOrigins.add(`http://${h}:${port}`);
+        if (port === 80) {
+          allowedHosts.add(h);
+          allowedOrigins.add(`http://${h}`);
+        }
+      }
+      app.use((req: express.Request, res: express.Response, next: express.NextFunction) => {
+        const host = req.headers.host?.toLowerCase();
+        if (!host || !allowedHosts.has(host)) {
+          this.logger.error(`[SSE] Rejecting request with disallowed Host header: ${host ?? "(none)"}`);
+          res.status(403).send("Forbidden: invalid Host header");
+          return;
+        }
+        // A legitimate local client (editor/CLI) sends no browser Origin; a
+        // cross-origin browser request always does. Reject any non-loopback Origin.
+        const origin = req.headers.origin?.toLowerCase();
+        if (origin !== undefined && !allowedOrigins.has(origin)) {
+          this.logger.error(`[SSE] Rejecting request with disallowed Origin header: ${origin}`);
+          res.status(403).send("Forbidden: invalid Origin header");
+          return;
+        }
+        next();
+      });
+
       const transports: Record<string, SSEServerTransport> = {}; // session ID to transport
 
       const handleSse = async (req: express.Request, res: express.Response): Promise<void> => {
