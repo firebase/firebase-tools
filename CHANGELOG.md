@@ -1,9 +1,0 @@
-- Changed the Crashlytics MCP `list_events` tool to require `filter.issueId`, and added custom-key guidance to the Crashlytics MCP tools and reports guide.
-- Made `firebase appcheck:services:*`, `firebase appcheck:providers:*`, and `firebase appcheck:apps:list` CLI commands publicly available by default.
-- Fixed emulator crashes from unhandled promise rejections in the Pub/Sub, Eventarc, and Storage rules emulators and in `functions:shell`.
-- Crashlytics CLI enum flags (`--error-types`, `--signals`, `--device-form-factors`) now accept values in any case (e.g. `fatal`).
-- Fixed `firebase deploy` failing to find the Cloud Functions SDK when the package manager does not create a `node_modules/.bin/firebase-functions` file, such as Bun on Windows. (#11386)
-- Fixed Cloud Functions v2 deployments failing with 404 object clone errors when updating existing functions by sending the uploaded Cloud Storage object generation (#11709).
-- Updated the Firebase SQL Connect local toolkit to v3.4.31, which includes the following changes:
-  - Updated the Golang dependency version to 1.27.5.
-  - Reject unexpected positional arguments in `fdc` CLI subcommands instead of silently ignoring trailing flags.
