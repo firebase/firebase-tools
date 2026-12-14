@@ -395,6 +395,9 @@ export async function updateEndpointSecret(
     return gcfV1.endpointFromFunction(cfn);
   } else if (endpoint.platform === "gcfv2") {
     const fn = gcfV2.functionFromEndpoint(endpoint);
+    // Omit buildConfig.source on secret-only updates so patching secretEnvironmentVariables does
+    // not trigger a rebuild or fail if the original source archive was deleted.
+    delete fn.buildConfig.source;
     const op = await gcfV2.updateFunction({
       ...fn,
       serviceConfig: {
