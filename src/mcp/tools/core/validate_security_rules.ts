@@ -2,7 +2,7 @@ import { z } from "zod";
 import { tool } from "../../tool";
 import { checkFeatureActive, mcpError, toContent } from "../../util";
 import { testRuleset } from "../../../gcp/rules";
-import { resolve } from "path";
+import { isAbsolute, relative, resolve, sep } from "path";
 import { updateRules } from "../../../rtdb";
 import { getErrMsg } from "../../../error";
 import { getDefaultDatabaseInstance } from "../../../getDefaultDatabaseInstance";
@@ -114,9 +114,28 @@ export const validate_security_rules = tool(
       return mcpError("Must supply `source` or `source_file`, not both.");
     } else if (source_file) {
       try {
-        const filePath = resolve(source_file, host.cachedProjectDir!);
-        if (filePath.includes("../"))
+        // `source_file` is untrusted input (it can reach this tool from a
+        // remote MCP client), so confirm it stays within the project directory
+        // before reading it. The previous check passed the arguments to
+        // `resolve` in the wrong order and only looked for "../", which never
+        // matches a resolved path: an absolute path, or one that escapes the
+        // project root via "..", would otherwise be read -- and
+        // config.readProjectFile() returns an absolute path verbatim.
+        // Resolve against the same base `config.readProjectFile` uses, so the
+        // guard matches what will actually be read.
+        const projectDir = config.projectDir;
+        const relativePath = relative(projectDir, resolve(projectDir, source_file));
+        if (
+          isAbsolute(source_file) ||
+          // A Windows drive-relative path (e.g. `C:rules`) is not absolute but
+          // can resolve onto another drive; `relative` then returns an absolute
+          // path, which means the target is outside the project directory.
+          isAbsolute(relativePath) ||
+          relativePath === ".." ||
+          relativePath.startsWith(".." + sep)
+        ) {
           return mcpError("Cannot read files outside of the project directory.");
+        }
         rulesSourceContent = config.readProjectFile(source_file);
       } catch (e: any) {
         return mcpError(`Failed to read source_file '${source_file}': ${e.message}`);

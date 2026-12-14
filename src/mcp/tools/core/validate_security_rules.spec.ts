@@ -116,4 +116,30 @@ describe("validate_security_rules tool", () => {
       text: "Error: Failed to look up the default Realtime Database instance: permission denied",
     });
   });
+
+  it("rejects an absolute source_file path without reading it", async () => {
+    const result = await validate_security_rules.fn(
+      { type: "firestore", source_file: "/etc/passwd" },
+      context,
+    );
+
+    expect(result.isError).to.be.true;
+    expect(result.content[0]).to.deep.include({
+      text: "Error: Cannot read files outside of the project directory.",
+    });
+    expect(readProjectFile).to.not.have.been.called;
+  });
+
+  it("rejects a source_file that escapes the project directory without reading it", async () => {
+    const result = await validate_security_rules.fn(
+      { type: "firestore", source_file: "../../../etc/passwd" },
+      context,
+    );
+
+    expect(result.isError).to.be.true;
+    expect(result.content[0]).to.deep.include({
+      text: "Error: Cannot read files outside of the project directory.",
+    });
+    expect(readProjectFile).to.not.have.been.called;
+  });
 });
