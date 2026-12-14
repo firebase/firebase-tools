@@ -89,11 +89,8 @@ function validateScheduledTimeout(ep: backend.Endpoint): void {
 }
 
 /** Validate that the configuration for endpoints are valid. */
-export function endpointsAreValid(
-  wantBackend: backend.Backend,
-  existingBackend?: backend.Backend,
-): void {
-  validateLifecycleHooks(wantBackend, existingBackend);
+export function endpointsAreValid(wantBackend: backend.Backend): void {
+  validateLifecycleHooks(wantBackend);
   const endpoints = backend.allEndpoints(wantBackend);
   functionIdsAreValid(endpoints);
   validateTimeoutConfig(endpoints);
@@ -488,17 +485,11 @@ export function checkFiltersIntegrity(
 }
 
 /** Validate that the lifecycle hooks target valid endpoints in the backend. */
-export function validateLifecycleHooks(
-  wantBackend: backend.Backend,
-  existingBackend?: backend.Backend,
-): void {
+export function validateLifecycleHooks(wantBackend: backend.Backend): void {
   if (!wantBackend.lifecycleHooks) {
     return;
   }
-  const endpoints = [
-    ...backend.allEndpoints(wantBackend),
-    ...(existingBackend ? backend.allEndpoints(existingBackend) : []),
-  ];
+  const endpoints = backend.allEndpoints(wantBackend);
   for (const [eventType, hook] of Object.entries(wantBackend.lifecycleHooks)) {
     const keys = Object.keys(hook).filter((k) => ["task", "call", "http"].includes(k));
     if (keys.length !== 1) {
