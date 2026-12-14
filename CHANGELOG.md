@@ -1,0 +1,1 @@
+- `firebase deploy` and `firebase serve` now list the targets configured in `firebase.json` when `--only` or `--except` leaves nothing to deploy or serve. (#5351)
