@@ -1,5 +1,3 @@
-import { dump } from "js-yaml";
-
 import { Command } from "../command";
 import {
   CrashlyticsFilterCommandOptions,
@@ -9,7 +7,7 @@ import {
   withEventFilterOptions,
   writeOutputFileIfRequested,
 } from "../crashlytics/commandUtils";
-import { DEFAULT_MAX_FRAMES, EVENT_DUMP_OPTIONS, listEvents, toText } from "../crashlytics/events";
+import { DEFAULT_MAX_FRAMES, listEvents, toText } from "../crashlytics/events";
 import { ListEventsResponse } from "../crashlytics/types";
 import { FirebaseError, getErrMsg, getError, getErrStatus } from "../error";
 import { logger } from "../logger";
@@ -97,8 +95,7 @@ Custom Key Filtering (--filter):
       if (events.length === 0) {
         logger.info("No matching events found.");
       } else {
-        const formatted = events.map((e) => toText(e, { maxFrames, full: Boolean(options.full) }));
-        logger.info(dump(formatted, EVENT_DUMP_OPTIONS));
+        logger.info(toText(events, { maxFrames, full: Boolean(options.full) }));
       }
     }
     return response;

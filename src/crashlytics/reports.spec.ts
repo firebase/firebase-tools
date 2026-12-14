@@ -2,7 +2,15 @@ import * as chai from "chai";
 import nock from "../test/helpers/nock";
 import * as chaiAsPromised from "chai-as-promised";
 
-import { getReport, listReports, reportsCache, simplifyReport } from "./reports";
+import {
+  AvailableReport,
+  getReport,
+  InvalidReportError,
+  listReports,
+  reportsCache,
+  simplifyReport,
+  suggestReportName,
+} from "./reports";
 import { FirebaseError } from "../error";
 import { crashlyticsApiOrigin } from "../api";
 import { Report, TimeGranularity } from "./types";
@@ -240,28 +248,103 @@ describe("getReport", () => {
     );
   });
 
-  it("should throw a FirebaseError listing valid reports when reportName is invalid", async () => {
+  const ALL_DESCRIPTIONS = [
+    "  * appSummary - High-level health summary.",
+    "  * releaseVersions - Metrics grouped by release version.",
+    "  * topIssues - Metrics grouped by issue.",
+    "  * topBrowsers - Metrics grouped by browser.",
+    "  * topCustomKeys - Metrics grouped by custom keys.",
+  ];
+
+  async function invalidReportError(reportName: string): Promise<InvalidReportError> {
+    const err = await getReport(reportName, appId, {}).then(
+      () => undefined,
+      (e: unknown) => e,
+    );
+    expect(err).to.be.instanceOf(InvalidReportError);
+    expect(err).to.be.instanceOf(FirebaseError);
+    return err as InvalidReportError;
+  }
+
+  it("should throw an app-scoped InvalidReportError listing report names without descriptions when reportName is invalid", async () => {
     mockListReports();
 
-    await expect(getReport("nonExistentReport", appId, {})).to.be.rejectedWith(
-      FirebaseError,
-      /Invalid Crashlytics report: nonExistentReport\. Valid reports are:[\s\S]*appSummary - High-level health summary\.[\s\S]*topIssues - Metrics grouped by issue\./,
+    const err = await invalidReportError("nonExistentReport");
+
+    expect(err.message).to.equal(
+      [
+        `Invalid Crashlytics report 'nonExistentReport' for app ${appId}.`,
+        "Valid reports for this app: appSummary, releaseVersions, topIssues, topBrowsers, topCustomKeys",
+        "For more information on the usage of each report, pass an empty report name.",
+      ].join("\n"),
+    );
+    expect(err.message).to.not.include("High-level health summary");
+    expect(err.reportName).to.equal("nonExistentReport");
+    expect(err.appId).to.equal(appId);
+    expect(err.validReports.map((r) => r.name)).to.deep.equal([
+      "appSummary",
+      "releaseVersions",
+      "topIssues",
+      "topBrowsers",
+      "topCustomKeys",
+    ]);
+    expect(nock.isDone()).to.be.true;
+  });
+
+  it("should add a 'Did you mean' suggestion alongside the valid report names", async () => {
+    mockListReports();
+
+    const err = await invalidReportError("topissue");
+
+    expect(err.message).to.equal(
+      [
+        `Invalid Crashlytics report 'topissue' for app ${appId}.`,
+        "Did you mean 'topIssues'?",
+        "Valid reports for this app: appSummary, releaseVersions, topIssues, topBrowsers, topCustomKeys",
+        "For more information on the usage of each report, pass an empty report name.",
+      ].join("\n"),
     );
     expect(nock.isDone()).to.be.true;
   });
 
-  it("should throw a FirebaseError listing all available reports when reportName is empty", async () => {
+  it("should keep the report discovery message for an empty reportName unchanged", async () => {
     mockListReports();
 
     await expect(getReport("", appId, {})).to.be.rejectedWith(
-      FirebaseError,
+      InvalidReportError,
+      ["Invalid Crashlytics report: . Valid reports are:", ...ALL_DESCRIPTIONS].join("\n"),
+    );
+    expect(nock.isDone()).to.be.true;
+  });
+
+  it("should reject a report that exists on another platform without a misleading suggestion", async () => {
+    const iosAppId = "1:1234567890:ios:abcdef1234567890";
+    nock(crashlyticsApiOrigin())
+      .get(`/v1alpha/projects/${requestProjectNumber}/apps/${iosAppId}/reports`)
+      .reply(200, {
+        reports: APPLE_REPORT_NAMES.map((n) => ({
+          name: `projects/${requestProjectNumber}/apps/${iosAppId}/reports/${n}`,
+          usage: `Usage for ${n}.`,
+        })),
+      });
+
+    const err = await getReport("topBrowsers", iosAppId, { issueId: "1" }).then(
+      () => undefined,
+      (e: unknown) => e as InvalidReportError,
+    );
+
+    expect(err).to.be.instanceOf(InvalidReportError);
+    expect(err?.message).to.equal(
       [
-        "Invalid Crashlytics report: . Valid reports are:",
-        "  * appSummary - High-level health summary.",
-        "  * releaseVersions - Metrics grouped by release version.",
-        "  * topIssues - Metrics grouped by issue.",
-        "  * topBrowsers - Metrics grouped by browser.",
-        "  * topCustomKeys - Metrics grouped by custom keys.",
+        `Invalid Crashlytics report 'topBrowsers' for app ${iosAppId}.`,
+        `Valid reports for this app: ${APPLE_REPORT_NAMES.join(", ")}`,
+        "For more information on the usage of each report, pass an empty report name.",
+      ].join("\n"),
+    );
+    expect(err?.conciseMessage()).to.equal(
+      [
+        `Invalid Crashlytics report 'topBrowsers' for app ${iosAppId}.`,
+        `Valid reports for this app: ${APPLE_REPORT_NAMES.join(", ")}`,
       ].join("\n"),
     );
     expect(nock.isDone()).to.be.true;
@@ -396,6 +479,85 @@ describe("listReports", () => {
     await expect(listReports("invalid-app-id")).to.be.rejectedWith(
       FirebaseError,
       "Unable to get the projectId from the AppId.",
+    );
+  });
+});
+
+// Report names served for Apple, Android, and web apps by the Crashlytics API.
+const APPLE_REPORT_NAMES = [
+  "topIssues",
+  "topVersions",
+  "topOperatingSystems",
+  "topAppleDevices",
+  "topVariants",
+  "releaseVersions",
+  "appSummary",
+];
+const ANDROID_REPORT_NAMES = [
+  "topIssues",
+  "topVersions",
+  "topOperatingSystems",
+  "topAndroidDevices",
+  "topVariants",
+  "releaseVersions",
+  "appSummary",
+];
+const WEB_REPORT_NAMES = [
+  "topIssues",
+  "topVersions",
+  "topOperatingSystems",
+  "topBrowsers",
+  "topCustomKeys",
+  "appSummary",
+];
+
+const APPLE_REPORTS: readonly AvailableReport[] = APPLE_REPORT_NAMES.map((name) => ({ name }));
+const ANDROID_REPORTS: readonly AvailableReport[] = ANDROID_REPORT_NAMES.map((name) => ({ name }));
+const WEB_REPORTS: readonly AvailableReport[] = WEB_REPORT_NAMES.map((name) => ({ name }));
+
+describe("suggestReportName", () => {
+  it("should match names that differ only by case", () => {
+    expect(suggestReportName("TOPISSUES", APPLE_REPORTS)).to.equal("topIssues");
+    expect(suggestReportName("  topbrowsers ", WEB_REPORTS)).to.equal("topBrowsers");
+  });
+
+  it("should match names with small typos", () => {
+    expect(suggestReportName("topissue", APPLE_REPORTS)).to.equal("topIssues");
+    expect(suggestReportName("appSumary", ANDROID_REPORTS)).to.equal("appSummary");
+    expect(suggestReportName("topVarients", APPLE_REPORTS)).to.equal("topVariants");
+  });
+
+  it("should match the platform-specific devices report for a generic devices name", () => {
+    expect(suggestReportName("topDevices", APPLE_REPORTS)).to.equal("topAppleDevices");
+    expect(suggestReportName("topdevices", ANDROID_REPORTS)).to.equal("topAndroidDevices");
+  });
+
+  it("should not suggest a different report for a report from another platform", () => {
+    expect(suggestReportName("topBrowsers", APPLE_REPORTS)).to.be.undefined;
+    expect(suggestReportName("topAppleDevices", ANDROID_REPORTS)).to.be.undefined;
+    expect(suggestReportName("topVariants", WEB_REPORTS)).to.be.undefined;
+  });
+
+  it("should not suggest anything without a confident match", () => {
+    expect(suggestReportName("foobar", APPLE_REPORTS)).to.be.undefined;
+    expect(suggestReportName("top", APPLE_REPORTS)).to.be.undefined;
+    expect(suggestReportName("", APPLE_REPORTS)).to.be.undefined;
+    expect(suggestReportName("topIssues", [])).to.be.undefined;
+  });
+});
+
+describe("InvalidReportError", () => {
+  it("conciseMessage should handle an empty report name", () => {
+    const iosAppId = "1:1234567890:ios:abcdef1234567890";
+    const err = new InvalidReportError("", iosAppId, [
+      { name: "topIssues" },
+      { name: "appSummary" },
+    ]);
+    expect(err.conciseMessage()).to.equal(
+      [
+        `Invalid Crashlytics report: a report name is required for app ${iosAppId}.`,
+        "Valid reports for this app: topIssues, appSummary",
+      ].join("\n"),
     );
   });
 });
