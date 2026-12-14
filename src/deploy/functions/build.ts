@@ -806,9 +806,7 @@ export function applyEndpointPrefix(build: Build, prefix: string): void {
           hook.call.function = `${prefix}-${hook.call.function}`;
         }
       } else if ("http" in hook) {
-        if (hook.http?.function) {
-          hook.http.function = `${prefix}-${hook.http.function}`;
-        }
+        hook.http.function = `${prefix}-${hook.http.function}`;
       } else {
         assertExhaustive(hook);
       }

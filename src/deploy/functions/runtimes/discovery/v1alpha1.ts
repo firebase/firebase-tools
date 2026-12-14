@@ -97,7 +97,6 @@ export type WireLifecycleHook = {
     params?: unknown;
   };
   http?: {
-    url?: string;
     function?: string;
     method?: string;
     headers?: Record<string, string>;
@@ -164,26 +163,28 @@ export function buildFromV1Alpha1(
       if (!hook || typeof hook !== "object") {
         throw new FirebaseError(`Invalid lifecycle hook configuration for "${id}".`);
       }
-      if (hook.task) {
-        if (typeof hook.task.function !== "string" || !hook.task.function) {
-          throw new FirebaseError(
-            `Invalid target "${hook.task.function || ""}" for lifecycle hook "${id}"`,
-          );
-        }
-      } else if (hook.call) {
-        if (typeof hook.call.function !== "string" || !hook.call.function) {
-          throw new FirebaseError(
-            `Invalid target "${hook.call.function || ""}" for lifecycle hook "${id}"`,
-          );
-        }
-      } else if (hook.http) {
-        const target = hook.http.url || hook.http.function;
-        if (typeof target !== "string" || !target) {
-          throw new FirebaseError(`Invalid target "${target || ""}" for lifecycle hook "${id}"`);
-        }
-      } else {
+      assertKeyTypes(`lifecycleHooks.${id}`, hook, {
+        task: "object",
+        call: "object",
+        http: "object",
+      });
+      if (hook.http) {
+        assertKeyTypes(`lifecycleHooks.${id}.http`, hook.http, {
+          function: "string",
+          method: "string?",
+          headers: "object?",
+          body: () => true,
+        });
+      }
+      const action = hook.task ?? hook.call ?? hook.http;
+      if (!action) {
         throw new FirebaseError(
           `No action (task, call, or http) specified for lifecycle hook "${id}"`,
+        );
+      }
+      if (typeof action.function !== "string" || !action.function) {
+        throw new FirebaseError(
+          `Invalid target "${action.function || ""}" for lifecycle hook "${id}"`,
         );
       }
 
