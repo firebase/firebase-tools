@@ -1,0 +1,104 @@
+import { expect } from "chai";
+import * as http from "http";
+import { AddressInfo } from "net";
+import { DefaultTransporter } from "google-auth-library";
+import * as nock from "nock";
+
+import { noKeepAliveAgent } from "./apiv2";
+import { authClientOptions } from "./requireAuth";
+
+describe("requireAuth", () => {
+  describe("authClientOptions", () => {
+    // NO_PROXY too: gaxios skips the proxy for hosts it lists.
+    const proxyVars = [
+      "HTTPS_PROXY",
+      "https_proxy",
+      "HTTP_PROXY",
+      "http_proxy",
+      "NO_PROXY",
+      "no_proxy",
+    ];
+    let saved: Record<string, string | undefined>;
+    beforeEach(() => {
+      saved = {};
+      for (const name of proxyVars) {
+        saved[name] = process.env[name];
+        delete process.env[name];
+      }
+    });
+    afterEach(() => {
+      for (const name of proxyVars) {
+        if (saved[name] === undefined) {
+          delete process.env[name];
+        } else {
+          process.env[name] = saved[name];
+        }
+      }
+    });
+
+    it("should use the no-keep-alive agent when no proxy is set", () => {
+      const options = authClientOptions({ scopes: ["scope"] });
+
+      expect(options.clientOptions?.transporterOptions?.agent).to.equal(noKeepAliveAgent);
+    });
+
+    it("should leave the agent out when a proxy is set", () => {
+      process.env.HTTPS_PROXY = "http://127.0.0.1:52672";
+
+      const options = authClientOptions({ scopes: ["scope"] });
+
+      expect(options.clientOptions?.transporterOptions).to.not.have.property("agent");
+    });
+
+    it("should keep the caller's options", () => {
+      const options = authClientOptions({
+        scopes: ["scope"],
+        projectId: "project",
+        clientOptions: { transporterOptions: { timeout: 1234 } },
+      });
+
+      expect(options.scopes).to.deep.equal(["scope"]);
+      expect(options.projectId).to.equal("project");
+      expect(options.clientOptions?.transporterOptions?.timeout).to.equal(1234);
+    });
+
+    describe("with a proxy server", () => {
+      let proxy: http.Server;
+      let tunnels: string[];
+
+      beforeEach(async () => {
+        tunnels = [];
+        // Records the CONNECT tunnel each HTTPS request asks for, then refuses it.
+        proxy = http.createServer();
+        proxy.on("connect", (req, socket) => {
+          tunnels.push(req.url ?? "");
+          socket.end("HTTP/1.1 502 Bad Gateway\r\n\r\n");
+        });
+        await new Promise<void>((resolve) => proxy.listen(0, "127.0.0.1", resolve));
+        process.env.HTTPS_PROXY = `http://127.0.0.1:${(proxy.address() as AddressInfo).port}`;
+        // The request goes to the proxy, but nock checks the target host.
+        nock.enableNetConnect("oauth2.example.test");
+      });
+
+      afterEach(async () => {
+        await new Promise((resolve) => proxy.close(resolve));
+      });
+
+      it("should send token requests through the proxy", async () => {
+        // The auth client's transporter applies `transporterOptions` as gaxios defaults.
+        const transporter = new DefaultTransporter();
+        transporter.defaults = authClientOptions({}).clientOptions?.transporterOptions ?? {};
+
+        await expect(
+          transporter.request({
+            url: "https://oauth2.example.test/token",
+            method: "POST",
+            retry: false,
+          }),
+        ).to.be.rejected;
+
+        expect(tunnels).to.deep.equal(["oauth2.example.test:443"]);
+      });
+    });
+  });
+});

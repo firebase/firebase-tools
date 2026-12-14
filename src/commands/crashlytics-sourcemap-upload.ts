@@ -21,13 +21,18 @@ export const command = new Command("crashlytics:sourcemap:upload [mappingFiles]"
   .description("upload javascript source maps to de-minify stack traces")
   .option("--app <appID>", "the app id of your Firebase app")
   .option(
+    "--location <locationId>",
+    "region for registering sourcemap files, for example 'us-east5' (default: 'global')",
+  )
+  .option(
     "--bucket-location <bucketLocation>",
-    'the location of the Google Cloud Storage bucket (default: "US-CENTRAL1"',
+    'the location of the Google Cloud Storage bucket (default: "US-CENTRAL1")',
   )
   .option(
     "--app-version <appVersion>",
     "the version of your Firebase app (defaults to Git commit hash, if available)",
   )
+  .option("--clean", "delete source map (.js.map) files after successful upload")
   .before(requireAuth)
   .action(async (mappingFiles: string | undefined, options: CommandOptions) => {
     checkGoogleAppID(options);
@@ -86,6 +91,9 @@ export const command = new Command("crashlytics:sourcemap:upload [mappingFiles]"
       "crashlytics",
       `Uploaded ${successCount} (${failedFiles.length} failed) mapping files to ${bucketName}`,
     );
+    if (options.clean && successCount > 0) {
+      logLabeledBullet("crashlytics", `Deleted ${successCount} uploaded mapping files`);
+    }
     if (failedFiles.length > 0) {
       logLabeledBullet(
         "crashlytics",

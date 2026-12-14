@@ -174,7 +174,7 @@ export class StorageLayer {
       throw new NotFoundError("File not found");
     }
 
-    return { metadata: metadata!, data: this.getBytes(request.bucketId, request.decodedObjectId)! };
+    return { metadata: metadata, data: this.getBytes(request.bucketId, request.decodedObjectId)! };
   }
 
   private getMetadata(bucket: string, object: string): StoredFileMetadata | undefined {
@@ -247,7 +247,8 @@ export class StorageLayer {
       this._files.delete(filePath);
       this._persistence.deleteFile(filePath);
 
-      this._cloudFunctions.dispatch("delete", new CloudStorageObjectMetadata(file.metadata));
+      // Fire-and-forget: dispatch() catches and logs its own failures.
+      void this._cloudFunctions.dispatch("delete", new CloudStorageObjectMetadata(file.metadata));
       return true;
     }
   }
@@ -299,7 +300,7 @@ export class StorageLayer {
       if (!upload.metadata) {
         return undefined;
       }
-      const value: any | undefined = (upload.metadata! as any)[field];
+      const value: any | undefined = (upload.metadata as any)[field];
       return value === null ? undefined : value;
     }
     const metadata = new StoredFileMetadata(
@@ -337,7 +338,8 @@ export class StorageLayer {
     this._persistence.deleteFile(filePath, /* failSilently = */ true);
     this._persistence.renameFile(upload.path, filePath);
     this._files.set(filePath, new StoredFile(metadata));
-    this._cloudFunctions.dispatch("finalize", new CloudStorageObjectMetadata(metadata));
+    // Fire-and-forget: dispatch() catches and logs its own failures.
+    void this._cloudFunctions.dispatch("finalize", new CloudStorageObjectMetadata(metadata));
     return metadata;
   }
 
@@ -404,7 +406,8 @@ export class StorageLayer {
     const file = new StoredFile(copiedFileMetadata);
     this._files.set(destinationFilePath, file);
 
-    this._cloudFunctions.dispatch("finalize", new CloudStorageObjectMetadata(file.metadata));
+    // Fire-and-forget: dispatch() catches and logs its own failures.
+    void this._cloudFunctions.dispatch("finalize", new CloudStorageObjectMetadata(file.metadata));
     return file.metadata;
   }
 
@@ -658,6 +661,6 @@ export class StorageLayer {
 /** Returns file separator used in given path, either '\\' or '/'. */
 function getPathSep(decodedPath: string): string {
   // Checks for the first matching file separator
-  const firstSepIndex = decodedPath.search(/[\/|\\\\]/g);
+  const firstSepIndex = decodedPath.search(/[/|\\\\]/g);
   return decodedPath[firstSepIndex];
 }

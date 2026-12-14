@@ -1,5 +1,3 @@
-import { resource } from "../../resource";
-
 export const RESOURCE_CONTENT = `
 ### Instructions for Working with Firebase Crashlytics Tools
 
@@ -37,17 +35,3 @@ After confirming that you can access Crashlytics, ask the user what they would l
   - *Proposing code changes to resolve identified bugs.*
     
 `.trim();
-
-export const crashlytics_connect = resource(
-  {
-    uri: "firebase://guides/crashlytics/connect",
-    name: "crashlytics_connect_guide",
-    title: "Firebase Crashlytics Connect Guide",
-    description: "Guides the coding agent to connect to Firebase Crashlytics.",
-  },
-  async (uri) => {
-    return {
-      contents: [{ uri, type: "text", text: RESOURCE_CONTENT }],
-    };
-  },
-);

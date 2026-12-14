@@ -1,6 +1,6 @@
-- Added check for a default Hosting site and offer to create one during `firebase apps:create web`.
-- Added a check for a default Hosting site and offer to create one during `auth` initialization.
-- - [Fixed] Report the GCFv2-to-GCFv1 downgrade error during validation instead of a misleading CPU error (#5461).
-- Fixed `functions:delete` recreating an already-deleted Cloud Tasks queue for task queue functions. (#9305)
-- Batched function deletions across instances when uninstalling a Function Kit (#11189).
+- Changed the Crashlytics MCP `list_events` tool to require `filter.issueId`, and added custom-key guidance to the Crashlytics MCP tools and reports guide.
+- Made `firebase appcheck:services:*`, `firebase appcheck:providers:*`, and `firebase appcheck:apps:list` CLI commands publicly available by default.
+- Fixed emulator crashes from unhandled promise rejections in the Pub/Sub, Eventarc, and Storage rules emulators and in `functions:shell`.
+- Crashlytics CLI enum flags (`--error-types`, `--signals`, `--device-form-factors`) now accept values in any case (e.g. `fatal`).
+- Fixed `firebase deploy` failing to find the Cloud Functions SDK when the package manager does not create a `node_modules/.bin/firebase-functions` file, such as Bun on Windows. (#11386)
 - Fixed the Functions emulator leaving the Python runtime running, still bound to its port, after shutdown (#11069).

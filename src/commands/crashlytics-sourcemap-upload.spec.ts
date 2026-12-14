@@ -83,6 +83,7 @@ describe("crashlytics:sourcemap:upload", () => {
     const args = gcsMock.upsertBucket.firstCall.args;
     expect(args[0].req.baseName).to.equal("firebasecrashlytics-sourcemaps-12345-us-central1");
     expect(args[0].req.location).to.equal("US-CENTRAL1");
+    expect(args[0].req.autoclass).to.deep.equal({ enabled: true });
   });
 
   it("should create a custom cloud storage bucket", async () => {
@@ -97,6 +98,7 @@ describe("crashlytics:sourcemap:upload", () => {
       "firebasecrashlytics-sourcemaps-12345-a-different-location",
     );
     expect(args[0].req.location).to.equal("A-DIFFERENT-LOCATION");
+    expect(args[0].req.autoclass).to.deep.equal({ enabled: true });
   });
 
   it("should throw an error if the mapping file path is invalid", async () => {
@@ -367,6 +369,26 @@ describe("crashlytics:sourcemap:upload", () => {
     expect(
       (clientPatchStub.firstCall.args[2] as { queryParams: Record<string, string> }).queryParams,
     ).to.deep.equal({ allowMissing: "true" });
+  });
+
+  it("should register the source map using the specified --location option", async () => {
+    await command.runner()(DIR_PATH, {
+      app: "test-app",
+      location: "us-east5",
+    });
+    expect(clientPatchStub).to.be.calledTwice;
+    const payloads = clientPatchStub
+      .getCalls()
+      .map((call) => ({
+        path: call.args[0] as string,
+        body: call.args[1] as SourceMap,
+      }))
+      .sort((a, b) => a.body.obfuscatedFilePath.localeCompare(b.body.obfuscatedFilePath));
+    const expectedUid = utils.murmurHashV3("mock_mapping.js.map");
+    const expectedName = `projects/test-project/locations/us-east5/mappingFiles/${expectedUid}`;
+    expect(payloads[0].path).to.equal(expectedName);
+    expect(payloads[0].body.name).to.equal(expectedName);
+    expect(gcsMock.upsertBucket.firstCall.args[0].req.location).to.equal("US-CENTRAL1");
   });
 
   it("should warn if registration fails", async () => {
