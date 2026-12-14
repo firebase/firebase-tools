@@ -1,3 +1,4 @@
+- Python functions now report a clear error when the virtual environment was created with a different Python version than the configured runtime. (#10837)
 - Configured OneMCP server tools to require a Firebase project by default, with options to opt-out specific tools (such as Developer Knowledge document search).
 - Fixed a bug where deploying functions with the `dartfunctions` experiment enabled could incorrectly prompt to delete existing GCF v2 functions.
 - Added `outputSchema` support for local MCP tools.

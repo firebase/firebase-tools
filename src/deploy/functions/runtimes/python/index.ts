@@ -67,11 +67,7 @@ export function getPythonBinary(
   assertExhaustive(runtime, `Unhandled python runtime ${runtime as string}`);
 }
 
-/**
- * Extract the "major.minor" Python version a runtime name (e.g. "python310") expects.
- * Returns undefined for runtime names that don't encode a version (there are none today,
- * but this keeps the check from throwing if that ever changes).
- */
+/** Returns the "major.minor" Python version a runtime name such as "python310" encodes. */
 export function getExpectedPythonVersion(
   runtime: supported.Runtime & supported.RuntimeOf<"python">,
 ): string | undefined {
@@ -82,11 +78,7 @@ export function getExpectedPythonVersion(
   return `${match[1]}.${match[2]}`;
 }
 
-/**
- * Read the Python version a virtual environment was created with, from its pyvenv.cfg.
- * Returns undefined if the venv (or its version marker) doesn't exist, so callers can
- * fall back to other error messages instead of failing on this best-effort check.
- */
+/** Returns the "major.minor" Python version recorded in the venv's pyvenv.cfg, if readable. */
 export function getVenvPythonVersion(sourceDir: string, venvDir: string): string | undefined {
   let contents: string;
   try {
@@ -94,8 +86,6 @@ export function getVenvPythonVersion(sourceDir: string, venvDir: string): string
   } catch {
     return undefined;
   }
-  // pyvenv.cfg has included a "version" line (e.g. "version = 3.10.12") since Python 3.3.
-  // Python 3.11+ additionally writes "version_info", which we also accept.
   const match = /^version(?:_info)?\s*=\s*(\d+)\.(\d+)/m.exec(contents);
   if (!match) {
     return undefined;
@@ -104,29 +94,33 @@ export function getVenvPythonVersion(sourceDir: string, venvDir: string): string
 }
 
 /**
- * Build the "Python version mismatch" error message for a venv created with `actual`
- * Python version when `runtime` expects `expected`. Exported (and takes `platform`
- * explicitly) so it can be unit tested without going through actual process spawning.
+ * Builds the error shown when the venv was created with Python `actual` but the
+ * runtime expects `expected`.
  */
 export function buildVersionMismatchMessage(
   runtime: supported.Runtime & supported.RuntimeOf<"python">,
   actual: string,
   expected: string,
+  sourceDir: string,
   platform: NodeJS.Platform = process.platform,
+  now: Date = new Date(),
 ): string {
   const recreateCmd =
     platform === "win32"
-      ? `py -${expected} -m venv ${DEFAULT_VENV_DIR}`
-      : `python${expected} -m venv ${DEFAULT_VENV_DIR}`;
+      ? `py -${expected} -m venv --clear ${DEFAULT_VENV_DIR} && ${DEFAULT_VENV_DIR}\\Scripts\\python -m pip install -r requirements.txt`
+      : `python${expected} -m venv --clear ${DEFAULT_VENV_DIR} && ${DEFAULT_VENV_DIR}/bin/python -m pip install -r requirements.txt`;
   const message =
-    `Python version mismatch: the virtual environment at "${DEFAULT_VENV_DIR}" was created with ` +
-    `Python ${actual}, but this project is configured to use Python ${expected} (runtime "${runtime}"). ` +
-    `Recreate the virtual environment with '${recreateCmd}'`;
+    `Python version mismatch: the virtual environment at "${path.join(sourceDir, DEFAULT_VENV_DIR)}" ` +
+    `was created with Python ${actual}, but the functions runtime is Python ${expected} ("${runtime}"). ` +
+    `To recreate it, run '${recreateCmd}' in "${sourceDir}"`;
   const actualRuntime = `python${actual.replace(".", "")}`;
-  if (supported.isRuntime(actualRuntime)) {
+  if (
+    supported.isRuntime(actualRuntime) &&
+    new Date(supported.RUNTIMES[actualRuntime].deprecationDate) > now
+  ) {
     return (
       message +
-      `, or set "runtime": "${actualRuntime}" in firebase.json to match the Python version already installed.`
+      `, or set "runtime": "${actualRuntime}" in firebase.json to use the Python version already installed.`
     );
   }
   return message + ".";
@@ -205,19 +199,13 @@ export class Delegate implements runtimes.RuntimeDelegate {
     return getPythonBinary(this.runtime);
   }
 
-  /**
-   * Compares the Python version the venv was actually created with against the version
-   * this.runtime expects, so we can surface a clear error instead of the generic
-   * "Failed to find location of Firebase Functions SDK" message when they disagree.
-   * Returns undefined when no mismatch is detected (or can't be determined).
-   */
   private checkVenvPythonVersionMismatch(): string | undefined {
     const expected = getExpectedPythonVersion(this.runtime);
     const actual = getVenvPythonVersion(this.sourceDir, DEFAULT_VENV_DIR);
     if (!expected || !actual || expected === actual) {
       return undefined;
     }
-    return buildVersionMismatchMessage(this.runtime, actual, expected);
+    return buildVersionMismatchMessage(this.runtime, actual, expected, this.sourceDir);
   }
 
   validate(): Promise<void> {
