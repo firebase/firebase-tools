@@ -1,1 +1,3 @@
 - Fixed `firebase deploy --only functions` requiring permission to act as the App Engine default service account. The deploy now checks the service accounts the functions will actually run as (#11227).
+- Updated `firebase-functions-test` to `^4.0.0` in `firebase init functions` JavaScript and TypeScript templates.
+- Updated Emulator UI to v1.15.1.
