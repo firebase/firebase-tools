@@ -605,7 +605,7 @@ describe("validate", () => {
         want.lifecycleHooks = {
           afterFirstDeploy: {
             http: {
-              url: "https://example.com/hook",
+              function: "myfunc",
             },
           },
         };
