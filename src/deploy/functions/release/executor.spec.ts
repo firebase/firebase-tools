@@ -271,6 +271,53 @@ describe("Executor", () => {
       circularErr.self = circularErr; // Circular reference
       expect(executor.isServiceAccountPropagationError(circularErr)).to.be.true;
     });
+
+    it("matches HTTP 400 and 404 errors caused by P4SA propagation delays", () => {
+      const fdcProdErr = new FirebaseError("Failed to set the IAM Policy on the Service s", {
+        status: 400,
+        original: new FirebaseError(
+          "HTTP Error: 400, Service account service-1234567@gcp-sa-firebasedataconnect.iam.gserviceaccount.com does not exist.",
+          { status: 400 },
+        ),
+      });
+      expect(executor.isServiceAccountPropagationError(fdcProdErr)).to.be.true;
+
+      const fdcStagingErr = new FirebaseError(
+        "Service account service-1234567@gcp-sa-staging-dataconnect.iam.gserviceaccount.com does not exist.",
+        { status: 400 },
+      );
+      expect(executor.isServiceAccountPropagationError(fdcStagingErr)).to.be.true;
+
+      const fdcAutopushErr = new FirebaseError(
+        "Service account service-1234567@gcp-sa-autopush-dataconnect.iam.gserviceaccount.com not found",
+        { status: 404 },
+      );
+      expect(executor.isServiceAccountPropagationError(fdcAutopushErr)).to.be.true;
+
+      const customSaErr = new FirebaseError(
+        "Service account custom-sa@proj.iam.gserviceaccount.com does not exist.",
+        { status: 400 },
+      );
+      expect(executor.isServiceAccountPropagationError(customSaErr)).to.be.false;
+
+      const callerPermDenied = new FirebaseError(
+        "Permission 'run.services.setIamPolicy' denied on resource projects/p/locations/l/services/s",
+        { status: 403 },
+      );
+      expect(executor.isServiceAccountPropagationError(callerPermDenied)).to.be.false;
+
+      const p4saPermDenied = new FirebaseError(
+        "Permission 'iam.serviceAccounts.actAs' denied on service account service-1234567@gcp-sa-firebasedataconnect.iam.gserviceaccount.com",
+        { status: 403 },
+      );
+      expect(executor.isServiceAccountPropagationError(p4saPermDenied)).to.be.false;
+
+      const disabledP4saErr = new FirebaseError(
+        "Service account service-1234567@gcp-sa-firebasedataconnect.iam.gserviceaccount.com is disabled.",
+        { status: 400 },
+      );
+      expect(executor.isServiceAccountPropagationError(disabledP4saErr)).to.be.false;
+    });
   });
 
   describe("predicates", () => {
