@@ -756,6 +756,16 @@ async function initializeRuntime(): Promise<void> {
   await initializeFirebaseAdminStubs();
 }
 
+/**
+ * Whether an ERR_REQUIRE_ASYNC_MODULE error came from requiring the entry itself, rather than from
+ * a require() inside a CommonJS entry, which import() would run a second time. Node names the
+ * module with top-level await on a "Requiring <path>" line; without one, assume the entry.
+ */
+function isAsyncEntryError(err: Error, entryPath: string): boolean {
+  const match = /^\s*Requiring (.+?)\s*$/m.exec(err.message);
+  return !match || match[1] === entryPath;
+}
+
 async function loadTriggers(): Promise<any> {
   let triggerModule;
   try {
@@ -763,7 +773,11 @@ async function loadTriggers(): Promise<any> {
   } catch (err: unknown) {
     if (typeof err === "object" && err !== null && "code" in err) {
       const code = (err as { code: unknown }).code;
-      if (code !== "ERR_REQUIRE_ESM" && code !== "ERR_REQUIRE_ASYNC_MODULE") {
+      if (
+        (code !== "ERR_REQUIRE_ESM" && code !== "ERR_REQUIRE_ASYNC_MODULE") ||
+        (code === "ERR_REQUIRE_ASYNC_MODULE" &&
+          !isAsyncEntryError(err as unknown as Error, require.resolve(process.cwd())))
+      ) {
         // Try to run diagnostics to see what could've gone wrong before rethrowing the error.
         await moduleResolutionDetective(err as unknown as Error);
         throw err;

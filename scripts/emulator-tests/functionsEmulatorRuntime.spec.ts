@@ -91,6 +91,17 @@ async function spawnRuntime(
   signatureType: SignatureType,
   runtimeEnvs?: Record<string, string>,
 ): Promise<Runtime> {
+  const runtime = launchRuntime(functionsDir, triggerName, signatureType, runtimeEnvs);
+  await waitForSocketReady(runtime.port);
+  return runtime;
+}
+
+function launchRuntime(
+  functionsDir: string,
+  triggerName: string,
+  signatureType: SignatureType,
+  runtimeEnvs?: Record<string, string>,
+): Runtime {
   const env: Record<string, string> = { ...runtimeEnvs };
   env.GCLOUD_PROJECT = ADMIN_SDK_CONFIG.projectId;
   env.FUNCTION_TARGET = triggerName;
@@ -142,7 +153,6 @@ async function spawnRuntime(
     runtime.stdout.push(data.toString());
   });
 
-  await waitForSocketReady(env.PORT);
   return runtime;
 }
 
@@ -688,10 +698,34 @@ describe("FunctionsEmulator-Runtime", function () {
           ].join("\n"),
         );
 
-        runtime = await spawnRuntime(ESM_DIR, "functionId", "http");
+        runtime = launchRuntime(ESM_DIR, "functionId", "http");
+        await waitForSocketReady(runtime.port);
         const data = await sendReq(runtime);
 
         expect(data).to.equal("loaded with top-level await");
+      });
+
+      it("should not reload a CommonJS module whose dependency uses top-level await", async () => {
+        await fs.mkdir(ESM_DIR, { recursive: true });
+        await fs.writeFile(`${ESM_DIR}/package.json`, JSON.stringify({ main: "index.js" }));
+        await fs.writeFile(
+          `${ESM_DIR}/index.js`,
+          [
+            `console.log("entry evaluated");`,
+            `require("./dep.mjs");`,
+            `exports.functionId = require("firebase-functions").https.onRequest(() => {});`,
+          ].join("\n"),
+        );
+        await fs.writeFile(`${ESM_DIR}/dep.mjs`, `await Promise.resolve();\nexport const x = 1;\n`);
+
+        const rt = launchRuntime(ESM_DIR, "functionId", "http");
+        runtime = rt;
+        const exitCode = await new Promise((resolve) => rt.proc.once("exit", resolve));
+
+        expect(exitCode).to.equal(1);
+        const output = [...rt.stdout, ...rt.rawMsg].join("\n");
+        expect(output.match(/entry evaluated/g)).to.have.length(1);
+        expect(rt.sysMsg["function-code-resolution-failed"]).to.have.length(1);
       });
     });
 
