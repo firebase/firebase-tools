@@ -27,9 +27,6 @@ export const ALL_EXPERIMENTS = experiments({
   rtdbrules: {
     shortDescription: "Advanced security rules management",
   },
-  rtdbmanagement: {
-    shortDescription: "Use new endpoint to administer realtime database instances",
-  },
   // Cloud Functions for Firebase experiments
   functionsv2deployoptimizations: {
     shortDescription: "Optimize deployments of v2 firebase functions",

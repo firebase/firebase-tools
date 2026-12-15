@@ -10,3 +10,4 @@
 - Updated API requests to default to setting the `x-goog-user-project` quota header to the active Firebase project.
 - [BREAKING] Removed the Extensions option from `firebase init`.
 - Deprecated Firebase Extensions (`ext` and `ext:*`) CLI commands and graduated extension deprecation warnings out of experiments.
+- Removed the `rtdbmanagement` experiment flag; `database:instances:list` now always outputs instances in a table format.
