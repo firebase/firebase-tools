@@ -158,7 +158,12 @@ export async function executeLifecycleHooks(
   }
 
   try {
-    await executeHook({ event, hook, backendSpec: wantBackend, codebase });
+    await executeHook({
+      event,
+      hook,
+      backendSpec: wantBackend,
+      codebase: codebase ?? DEFAULT_CODEBASE,
+    });
     return true;
   } catch (err: unknown) {
     // We treat lifecycle hook failures as warnings. We don't want to fail
@@ -182,7 +187,7 @@ export function filterBackendForCodebase(
   codebase: string,
   codebaseBuild: Pick<build.Build, "endpoints">,
 ): backend.Backend {
-  const codebaseEndpoints = codebaseBuild.endpoints ?? {};
+  const codebaseEndpoints = codebaseBuild.endpoints;
   return backend.matchingBackend(
     existingBackend,
     (ep) =>
@@ -197,13 +202,13 @@ export function filterBackendForCodebase(
 async function executeTaskQueueHook(
   taskHook: { function: string; body?: Record<string, unknown> },
   wantBackend: backend.Backend,
-  codebase?: string,
+  codebase: string,
 ): Promise<backend.Endpoint> {
   const targetEndpoint = backend.findEndpoint(wantBackend, (ep) => ep.id === taskHook.function);
   if (!targetEndpoint) {
-    const scope = codebase ? `codebase "${codebase}"` : "backend";
     throw new FirebaseError(
-      `Target endpoint "${taskHook.function}" not found in ${scope} for lifecycle hook.`,
+      `Target endpoint "${taskHook.function}" not found in codebase "${codebase}" for lifecycle hook. ` +
+        `Ensure the function is defined and deployed in codebase "${codebase}" (firebase deploy --only functions:${codebase}).`,
     );
   }
 
@@ -264,7 +269,7 @@ export interface ExecuteHookOptions {
   event: backend.LifecycleEvent;
   hook: backend.LifecycleHook;
   backendSpec: backend.Backend;
-  codebase?: string;
+  codebase: string;
 }
 
 /**

@@ -134,6 +134,7 @@ describe("functions:lifecycle commands", () => {
           event: "afterFirstDeploy",
           hook,
           backendSpec: mockBackend,
+          codebase: "my-codebase",
         }),
       ).to.be.rejectedWith(FirebaseError, 'Lifecycle hook action type "call" is not supported.');
     });
@@ -289,7 +290,71 @@ describe("functions:lifecycle commands", () => {
           runCommand.runner()("afterFirstDeploy", "my-codebase", options),
         ).to.be.rejectedWith(
           FirebaseError,
-          'Target endpoint "otherTask" not found in codebase "my-codebase" for lifecycle hook.',
+          'Target endpoint "otherTask" not found in codebase "my-codebase" for lifecycle hook. ' +
+            'Ensure the function is defined and deployed in codebase "my-codebase" (firebase deploy --only functions:my-codebase).',
+        );
+      });
+
+      it("should exclude unlabeled endpoints when running for a non-default codebase", async () => {
+        const mockHook = { task: { function: "unlabeledTask" } };
+        const unlabeledEp: backend.Endpoint = {
+          id: "unlabeledTask",
+          project: "test-project",
+          region: "us-central1",
+          entryPoint: "unlabeledTask",
+          platform: "gcfv2",
+          runtime: "nodejs20",
+          taskQueueTrigger: {},
+          uri: "https://us-central1-test-project.cloudfunctions.net/unlabeledTask",
+        };
+        loadCodebaseBuildStub.resolves({
+          endpoints: { unlabeledTask: {} },
+          lifecycleHooks: {
+            afterFirstDeploy: mockHook,
+          },
+        });
+
+        sandbox.stub(backend, "existingBackend").resolves(backend.of(unlabeledEp));
+
+        const { command: runCommand } = require("./functions-lifecycle-run");
+        await expect(
+          runCommand.runner()("afterFirstDeploy", "my-codebase", options),
+        ).to.be.rejectedWith(
+          FirebaseError,
+          'Target endpoint "unlabeledTask" not found in codebase "my-codebase" for lifecycle hook. ' +
+            'Ensure the function is defined and deployed in codebase "my-codebase" (firebase deploy --only functions:my-codebase).',
+        );
+      });
+
+      it("should reject hook when codebase build declares no endpoints", async () => {
+        const mockHook = { task: { function: "myTask" } };
+        const sameCodebaseEp: backend.Endpoint = {
+          id: "myTask",
+          project: "test-project",
+          region: "us-central1",
+          entryPoint: "myTask",
+          platform: "gcfv2",
+          runtime: "nodejs20",
+          codebase: "my-codebase",
+          taskQueueTrigger: {},
+          uri: "https://us-central1-test-project.cloudfunctions.net/myTask",
+        };
+        loadCodebaseBuildStub.resolves({
+          endpoints: {},
+          lifecycleHooks: {
+            afterFirstDeploy: mockHook,
+          },
+        });
+
+        sandbox.stub(backend, "existingBackend").resolves(backend.of(sameCodebaseEp));
+
+        const { command: runCommand } = require("./functions-lifecycle-run");
+        await expect(
+          runCommand.runner()("afterFirstDeploy", "my-codebase", options),
+        ).to.be.rejectedWith(
+          FirebaseError,
+          'Target endpoint "myTask" not found in codebase "my-codebase" for lifecycle hook. ' +
+            'Ensure the function is defined and deployed in codebase "my-codebase" (firebase deploy --only functions:my-codebase).',
         );
       });
 

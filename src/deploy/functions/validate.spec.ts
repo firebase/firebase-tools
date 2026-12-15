@@ -534,7 +534,10 @@ describe("validate", () => {
           },
         };
         expect(() => validate.endpointsAreValid(want)).to.throw(
-          /Target endpoint "nonexistent" not found in backend for lifecycle hook "afterFirstDeploy"/,
+          /Target endpoint "nonexistent" not found in codebase "default" for lifecycle hook "afterFirstDeploy"/,
+        );
+        expect(() => validate.endpointsAreValid(want, "my-codebase")).to.throw(
+          /Target endpoint "nonexistent" not found in codebase "my-codebase" for lifecycle hook "afterFirstDeploy"/,
         );
       });
 
