@@ -238,8 +238,24 @@ describe("FunctionsEmulatorUtils", () => {
     });
 
     it("should be false without a Requiring line when the entry is CommonJS", () => {
-      const entry = write("index.js");
+      const entry = write("index.js", 'module.exports = require("./dep.mjs");\n');
       write("package.json", JSON.stringify({ main: "index.js" }));
+
+      expect(isAsyncEntryError(asyncModuleError(), entry)).to.be.false;
+    });
+
+    it("should be true without a Requiring line when an entry with no package type uses ESM syntax", () => {
+      write("package.json", JSON.stringify({ main: "index.js" }));
+      const topLevelAwait = write("index.js", "await Promise.resolve();\n");
+      const exported = write("exported.js", "export const a = 1;\n");
+
+      expect(isAsyncEntryError(asyncModuleError(), topLevelAwait)).to.be.true;
+      expect(isAsyncEntryError(asyncModuleError(), exported)).to.be.true;
+    });
+
+    it("should be false without a Requiring line when the package type is commonjs, whatever the syntax", () => {
+      write("package.json", JSON.stringify({ type: "commonjs" }));
+      const entry = write("index.js", "export const a = 1;\n");
 
       expect(isAsyncEntryError(asyncModuleError(), entry)).to.be.false;
     });

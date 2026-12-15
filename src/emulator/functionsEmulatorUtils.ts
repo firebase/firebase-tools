@@ -8,6 +8,7 @@
 
 import * as fs from "fs";
 import * as path from "path";
+import * as vm from "vm";
 
 const wildcardRegex = new RegExp("{[^/{}]*}");
 const wildcardKeyRegex = new RegExp("^{(.+)}$");
@@ -139,8 +140,8 @@ export function isLocalHost(href: string): boolean {
 }
 
 /**
- * Whether Node loads the file at entryPath as an ES module, judged by its extension and the
- * "type" field of the nearest package.json.
+ * Whether Node loads the file at entryPath as an ES module, judged by its extension, the "type"
+ * field of the nearest package.json and, when there is no "type", its syntax.
  */
 function isEsmEntry(entryPath: string): boolean {
   const ext = path.extname(entryPath);
@@ -150,22 +151,51 @@ function isEsmEntry(entryPath: string): boolean {
   if (ext === ".cjs") {
     return false;
   }
-  let dir = path.dirname(entryPath);
+  const type = nearestPackageType(path.dirname(entryPath));
+  if (type !== undefined) {
+    return type === "module";
+  }
+  return (ext === ".js" || ext === "") && hasEsmSyntax(entryPath);
+}
+
+/**
+ * The "type" field of the nearest package.json, "commonjs" if that file cannot be read, or
+ * undefined if it has no "type" or there is no package.json.
+ */
+function nearestPackageType(dir: string): unknown {
   for (;;) {
     const pkgPath = path.join(dir, "package.json");
     if (fs.existsSync(pkgPath)) {
       try {
-        const pkg = JSON.parse(fs.readFileSync(pkgPath, "utf8")) as { type?: unknown };
-        return pkg.type === "module";
+        return (JSON.parse(fs.readFileSync(pkgPath, "utf8")) as { type?: unknown }).type;
       } catch {
-        return false;
+        return "commonjs";
       }
     }
     const parent = path.dirname(dir);
     if (parent === dir) {
-      return false;
+      return undefined;
     }
     dir = parent;
+  }
+}
+
+/**
+ * Node loads a .js file with no package "type" as an ES module when it does not parse as
+ * CommonJS, for example because it uses export or top-level await.
+ */
+function hasEsmSyntax(filePath: string): boolean {
+  try {
+    vm.compileFunction(fs.readFileSync(filePath, "utf8"), [
+      "exports",
+      "require",
+      "module",
+      "__filename",
+      "__dirname",
+    ]);
+    return false;
+  } catch (err: unknown) {
+    return err instanceof SyntaxError;
   }
 }
 
@@ -173,7 +203,7 @@ function isEsmEntry(entryPath: string): boolean {
  * Whether an ERR_REQUIRE_ASYNC_MODULE error came from requiring the entry itself, rather than from
  * a require() inside a CommonJS entry, which import() would run a second time. Newer Node versions
  * name the module with top-level await on a "Requiring <path>" line. Older ones (before 20.19.5
- * and 22.15.0) do not, so fall back to whether the entry is an ES module.
+ * and 22.15.0) do not, so fall back to whether Node loads the entry as an ES module.
  */
 export function isAsyncEntryError(err: Error, entryPath: string): boolean {
   const match = /^\s*Requiring (.+?)\s*$/m.exec(err.message);
