@@ -1,3 +1,4 @@
+import * as clc from "colorette";
 import { ensure } from "../ensureApiEnabled";
 import { FirebaseError, getErrMsg } from "../error";
 import * as experiments from "../experiments";
@@ -22,6 +23,17 @@ export const API_KEYS_SERVICE = "apikeys.googleapis.com";
 export const CLOUD_MONITORING_SERVICE = "monitoring.googleapis.com";
 export const CLOUD_TRACE_SERVICE = "cloudtrace.googleapis.com";
 
+export const CRASHLYTICS_WEB_DOCS_URL =
+  "https://firebase.google.com/docs/crashlytics/get-started?platform=web";
+export const GCP_PRICING_URL = "https://cloud.google.com/pricing";
+export const CRASHLYTICS_AGENT_SKILL_COMMAND =
+  "npx skills add firebase/agent-skills --skill firebase-crashlytics";
+
+const CLOUD_LOGGING_FREE_TIER =
+  "Cloud Logging (crash & telemetry storage): first 50 GiB/project/month free";
+const CLOUD_TRACE_FREE_TIER = "Cloud Trace (Breadcrumbs): first 2.5M spans/month free";
+const CLOUD_STORAGE_FREE_TIER = "Cloud Storage (source maps): first 5 GiB-months/month free";
+
 export interface SetupWebResult {
   config: TelemetryConfig;
   alertPolicies?: AlertPolicy[];
@@ -44,6 +56,53 @@ async function resolveAuthenticatedUserEmail(
   } catch (err: unknown) {
     logger.debug(`[crashlytics] Failed to resolve authenticated user email: ${getErrMsg(err)}`);
     return undefined;
+  }
+}
+
+function logServiceAndFreeTierDisclosure(breadcrumbsEnabled: boolean): void {
+  const serviceLines: readonly string[] = [
+    CLOUD_LOGGING_FREE_TIER,
+    ...(breadcrumbsEnabled ? [CLOUD_TRACE_FREE_TIER] : []),
+    CLOUD_STORAGE_FREE_TIER,
+  ];
+  logLabeledBullet(
+    "crashlytics",
+    "Crashlytics for Web uses Google Cloud services on the Blaze plan (free tiers apply):",
+  );
+  for (const line of serviceLines) {
+    logger.info(`  - ${line}`);
+  }
+  logger.info(`  Pricing details: ${GCP_PRICING_URL}`);
+}
+
+function logSetupNextSteps(breadcrumbsEnabled: boolean): void {
+  const initStep = breadcrumbsEnabled
+    ? [
+        "  1. Initialize Crashlytics with Breadcrumbs in your web app:",
+        '       import { getCrashlytics, breadcrumbs } from "firebase/crashlytics";',
+        "       getCrashlytics(app, { features: [breadcrumbs()] });",
+      ]
+    : [
+        "  1. Initialize Crashlytics in your web app:",
+        '       import { getCrashlytics } from "firebase/crashlytics";',
+        "       getCrashlytics(app);",
+      ];
+  const agentPrompt = breadcrumbsEnabled
+    ? '"Set up Firebase Crashlytics with Breadcrumbs for this web app."'
+    : '"Set up Firebase Crashlytics for this web app."';
+
+  const lines: readonly string[] = [
+    "",
+    clc.bold("Next steps:"),
+    ...initStep,
+    "  2. Router tracking: For React Router, Angular, TanStack Router, or Next.js, use the framework integration for automatic route tracking and error capture.",
+    `  3. Full setup guide: ${CRASHLYTICS_WEB_DOCS_URL}`,
+    "  4. Using an AI coding agent? Install the Firebase Crashlytics skill:",
+    `       ${CRASHLYTICS_AGENT_SKILL_COMMAND}`,
+    `     Then ask: ${agentPrompt}`,
+  ];
+  for (const line of lines) {
+    logger.info(line);
   }
 }
 
@@ -107,6 +166,7 @@ export async function setupCrashlyticsWeb(
   options: SetupWebOptions = {},
 ): Promise<SetupWebResult> {
   const breadcrumbsEnabled = experiments.isEnabled("crashlyticsWebBreadcrumbs");
+  logServiceAndFreeTierDisclosure(breadcrumbsEnabled);
 
   const billingEnabled = await checkBillingEnabled(projectId);
   if (!billingEnabled && options.nonInteractive) {
@@ -170,5 +230,6 @@ export async function setupCrashlyticsWeb(
   logLabeledSuccess("crashlytics", "Crashlytics telemetry configured successfully.");
 
   const alertPolicies = await maybeConfigureEmailAlerts(projectId, appId, options);
+  logSetupNextSteps(breadcrumbsEnabled);
   return alertPolicies !== undefined ? { config, alertPolicies } : { config };
 }
