@@ -24,15 +24,12 @@ export const CLOUD_MONITORING_SERVICE = "monitoring.googleapis.com";
 export const CLOUD_TRACE_SERVICE = "cloudtrace.googleapis.com";
 
 export const CRASHLYTICS_WEB_DOCS_URL =
-  "https://firebase.google.com/docs/crashlytics/get-started?platform=web";
-export const GCP_PRICING_URL = "https://cloud.google.com/pricing";
+  "https://firebase.google.com/docs/crashlytics/web/get-started#add-sdk";
+export const CLOUD_OBSERVABILITY_PRICING_URL =
+  "https://cloud.google.com/products/observability/pricing";
+export const CLOUD_STORAGE_PRICING_URL = "https://cloud.google.com/storage/pricing";
 export const CRASHLYTICS_AGENT_SKILL_COMMAND =
   "npx skills add firebase/agent-skills --skill firebase-crashlytics";
-
-const CLOUD_LOGGING_FREE_TIER =
-  "Cloud Logging (crash & telemetry storage): first 50 GiB/project/month free";
-const CLOUD_TRACE_FREE_TIER = "Cloud Trace (Breadcrumbs): first 2.5M spans/month free";
-const CLOUD_STORAGE_FREE_TIER = "Cloud Storage (source maps): first 5 GiB-months/month free";
 
 export interface SetupWebResult {
   config: TelemetryConfig;
@@ -59,45 +56,30 @@ async function resolveAuthenticatedUserEmail(
   }
 }
 
-function logServiceAndFreeTierDisclosure(breadcrumbsEnabled: boolean): void {
+function logServicePricingDisclosure(breadcrumbsEnabled: boolean): void {
+  const observabilityServices = breadcrumbsEnabled
+    ? "Cloud Logging (crash & telemetry storage) and Cloud Trace (Breadcrumbs)"
+    : "Cloud Logging (crash & telemetry storage)";
   const lines: readonly string[] = [
-    `  - ${CLOUD_LOGGING_FREE_TIER}`,
-    ...(breadcrumbsEnabled ? [`  - ${CLOUD_TRACE_FREE_TIER}`] : []),
-    `  - ${CLOUD_STORAGE_FREE_TIER}`,
-    `  Pricing details: ${GCP_PRICING_URL}`,
+    `  - ${observabilityServices}: ${CLOUD_OBSERVABILITY_PRICING_URL}`,
+    `  - Cloud Storage (source maps): ${CLOUD_STORAGE_PRICING_URL}`,
   ];
   logLabeledBullet(
     "crashlytics",
-    "Crashlytics for Web uses Google Cloud services on the Blaze plan (free tiers apply):",
+    "Crashlytics for Web uses Google Cloud services on the Blaze plan (free tiers may apply):",
   );
   logger.info(lines.join("\n"));
 }
 
 function logSetupNextSteps(breadcrumbsEnabled: boolean): void {
-  const initStep = breadcrumbsEnabled
-    ? [
-        "  1. Initialize Crashlytics with Breadcrumbs in your web app:",
-        '       import { getCrashlytics, breadcrumbs } from "firebase/crashlytics";',
-        "       getCrashlytics(app, { features: [breadcrumbs()] });",
-      ]
-    : [
-        "  1. Initialize Crashlytics in your web app:",
-        '       import { getCrashlytics } from "firebase/crashlytics";',
-        "       getCrashlytics(app);",
-      ];
-  const agentPrompt = breadcrumbsEnabled
-    ? '"Set up Firebase Crashlytics with Breadcrumbs for this web app."'
-    : '"Set up Firebase Crashlytics for this web app."';
-
+  const guideSummary = breadcrumbsEnabled
+    ? "Follow the setup guide to initialize the Crashlytics Web SDK (including Breadcrumbs and framework router tracking)"
+    : "Follow the setup guide to initialize the Crashlytics Web SDK (including framework router tracking)";
   const lines: readonly string[] = [
     "",
     clc.bold("Next steps:"),
-    ...initStep,
-    "  2. Router tracking: For React Router, Angular, TanStack Router, or Next.js, use the framework integration for automatic route tracking and error capture.",
-    `  3. Full setup guide: ${CRASHLYTICS_WEB_DOCS_URL}`,
-    "  4. Using an AI coding agent? Install the Firebase Crashlytics skill:",
-    `       ${CRASHLYTICS_AGENT_SKILL_COMMAND}`,
-    `     Then ask: ${agentPrompt}`,
+    `  - ${guideSummary}: ${CRASHLYTICS_WEB_DOCS_URL}`,
+    `  - Using an AI coding agent? Install the Firebase Crashlytics skill: ${CRASHLYTICS_AGENT_SKILL_COMMAND}`,
   ];
   logger.info(lines.join("\n"));
 }
@@ -162,7 +144,7 @@ export async function setupCrashlyticsWeb(
   options: SetupWebOptions = {},
 ): Promise<SetupWebResult> {
   const breadcrumbsEnabled = experiments.isEnabled("crashlyticsWebBreadcrumbs");
-  logServiceAndFreeTierDisclosure(breadcrumbsEnabled);
+  logServicePricingDisclosure(breadcrumbsEnabled);
 
   const billingEnabled = await checkBillingEnabled(projectId);
   if (!billingEnabled && options.nonInteractive) {

@@ -403,42 +403,27 @@ describe("onboarding", () => {
   });
 
   const expectedDisclosureWithBreadcrumbs = [
-    "  - Cloud Logging (crash & telemetry storage): first 50 GiB/project/month free",
-    "  - Cloud Trace (Breadcrumbs): first 2.5M spans/month free",
-    "  - Cloud Storage (source maps): first 5 GiB-months/month free",
-    `  Pricing details: ${onboarding.GCP_PRICING_URL}`,
+    `  - Cloud Logging (crash & telemetry storage) and Cloud Trace (Breadcrumbs): ${onboarding.CLOUD_OBSERVABILITY_PRICING_URL}`,
+    `  - Cloud Storage (source maps): ${onboarding.CLOUD_STORAGE_PRICING_URL}`,
   ].join("\n");
 
   const expectedNextStepsWithBreadcrumbs = [
     "",
     "Next steps:",
-    "  1. Initialize Crashlytics with Breadcrumbs in your web app:",
-    '       import { getCrashlytics, breadcrumbs } from "firebase/crashlytics";',
-    "       getCrashlytics(app, { features: [breadcrumbs()] });",
-    "  2. Router tracking: For React Router, Angular, TanStack Router, or Next.js, use the framework integration for automatic route tracking and error capture.",
-    `  3. Full setup guide: ${onboarding.CRASHLYTICS_WEB_DOCS_URL}`,
-    "  4. Using an AI coding agent? Install the Firebase Crashlytics skill:",
-    `       ${onboarding.CRASHLYTICS_AGENT_SKILL_COMMAND}`,
-    '     Then ask: "Set up Firebase Crashlytics with Breadcrumbs for this web app."',
+    `  - Follow the setup guide to initialize the Crashlytics Web SDK (including Breadcrumbs and framework router tracking): ${onboarding.CRASHLYTICS_WEB_DOCS_URL}`,
+    `  - Using an AI coding agent? Install the Firebase Crashlytics skill: ${onboarding.CRASHLYTICS_AGENT_SKILL_COMMAND}`,
   ].join("\n");
 
   const expectedDisclosureWithoutBreadcrumbs = [
-    "  - Cloud Logging (crash & telemetry storage): first 50 GiB/project/month free",
-    "  - Cloud Storage (source maps): first 5 GiB-months/month free",
-    `  Pricing details: ${onboarding.GCP_PRICING_URL}`,
+    `  - Cloud Logging (crash & telemetry storage): ${onboarding.CLOUD_OBSERVABILITY_PRICING_URL}`,
+    `  - Cloud Storage (source maps): ${onboarding.CLOUD_STORAGE_PRICING_URL}`,
   ].join("\n");
 
   const expectedNextStepsWithoutBreadcrumbs = [
     "",
     "Next steps:",
-    "  1. Initialize Crashlytics in your web app:",
-    '       import { getCrashlytics } from "firebase/crashlytics";',
-    "       getCrashlytics(app);",
-    "  2. Router tracking: For React Router, Angular, TanStack Router, or Next.js, use the framework integration for automatic route tracking and error capture.",
-    `  3. Full setup guide: ${onboarding.CRASHLYTICS_WEB_DOCS_URL}`,
-    "  4. Using an AI coding agent? Install the Firebase Crashlytics skill:",
-    `       ${onboarding.CRASHLYTICS_AGENT_SKILL_COMMAND}`,
-    '     Then ask: "Set up Firebase Crashlytics for this web app."',
+    `  - Follow the setup guide to initialize the Crashlytics Web SDK (including framework router tracking): ${onboarding.CRASHLYTICS_WEB_DOCS_URL}`,
+    `  - Using an AI coding agent? Install the Firebase Crashlytics skill: ${onboarding.CRASHLYTICS_AGENT_SKILL_COMMAND}`,
   ].join("\n");
 
   function loggedInfoOutput(): string {
@@ -450,12 +435,12 @@ describe("onboarding", () => {
     );
   }
 
-  it("should disclose GCP services before billing checks and print Breadcrumbs next steps when crashlyticsWebBreadcrumbs is enabled", async () => {
+  it("should disclose GCP services and pricing links before billing checks and print Breadcrumbs next steps when crashlyticsWebBreadcrumbs is enabled", async () => {
     await onboarding.setupCrashlyticsWeb("test-project", "1:123:web:456");
 
     expect(logLabeledBulletStub).to.have.been.calledWith(
       "crashlytics",
-      "Crashlytics for Web uses Google Cloud services on the Blaze plan (free tiers apply):",
+      "Crashlytics for Web uses Google Cloud services on the Blaze plan (free tiers may apply):",
     );
     expect(logLabeledBulletStub.firstCall.calledBefore(checkBillingStub.firstCall)).to.be.true;
     expect(loggedInfoOutput()).to.equal(
@@ -463,7 +448,7 @@ describe("onboarding", () => {
     );
   });
 
-  it("should omit Cloud Trace and breadcrumbs() from disclosure and next steps when crashlyticsWebBreadcrumbs is disabled", async () => {
+  it("should omit Cloud Trace and Breadcrumbs from disclosure and next steps when crashlyticsWebBreadcrumbs is disabled", async () => {
     isEnabledStub.withArgs("crashlyticsWebBreadcrumbs").returns(false);
 
     await onboarding.setupCrashlyticsWeb("test-project", "1:123:web:456");
