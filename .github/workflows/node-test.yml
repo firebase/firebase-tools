@@ -9,6 +9,11 @@ on:
     branches:
       - main
       - next
+      # Opt-in prefix for running integration tests on reviewed 3P fork PRs.
+      # Any new non-integration job added below should exclude refs/heads/external-ci/pr-,
+      # and any excluded job that is a required check on main MUST keep a matrix-qualified
+      # check name so a skipped push check run cannot mask a failing pull_request check.
+      - "external-ci/pr-*"
   merge_group:
 
 env:
@@ -53,6 +58,7 @@ jobs:
 
   vscode_unit:
     runs-on: macos-latest
+    if: github.event_name != 'push' || !startsWith(github.ref, 'refs/heads/external-ci/pr-')
     strategy:
       matrix:
         node-version:
@@ -147,6 +153,7 @@ jobs:
 
   unit:
     runs-on: ubuntu-latest
+    if: github.event_name != 'push' || !startsWith(github.ref, 'refs/heads/external-ci/pr-')
     strategy:
       matrix:
         node-version:
@@ -177,9 +184,15 @@ jobs:
 
   integration:
     needs: unit
-    if: contains(fromJSON('["push", "merge_group"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)
+    if: >-
+      always() && !cancelled() && (
+        (needs.unit.result == 'skipped' && github.event_name == 'push' && startsWith(github.ref, 'refs/heads/external-ci/pr-')) ||
+        (needs.unit.result == 'success' && (
+          contains(fromJSON('["push", "merge_group"]'), github.event_name) ||
+          (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)
+        ))
+      )
     runs-on: ubuntu-22.04
-
     env:
       FIREBASE_EMULATORS_PATH: ${{ github.workspace }}/emulator-cache
       COMMIT_SHA: ${{ github.sha }}
@@ -250,7 +263,14 @@ jobs:
 
   integration-windows:
     needs: unit
-    if: contains(fromJSON('["push", "merge_group"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)
+    if: >-
+      always() && !cancelled() && (
+        (needs.unit.result == 'skipped' && github.event_name == 'push' && startsWith(github.ref, 'refs/heads/external-ci/pr-')) ||
+        (needs.unit.result == 'success' && (
+          contains(fromJSON('["push", "merge_group"]'), github.event_name) ||
+          (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)
+        ))
+      )
     runs-on: windows-latest
     timeout-minutes: 35
 
@@ -334,6 +354,7 @@ jobs:
 
   check-package-lock:
     runs-on: ubuntu-latest
+    if: github.event_name != 'push' || !startsWith(github.ref, 'refs/heads/external-ci/pr-')
 
     strategy:
       matrix:
@@ -357,6 +378,7 @@ jobs:
 
   check-package-lock-vsce:
     runs-on: ubuntu-latest
+    if: github.event_name != 'push' || !startsWith(github.ref, 'refs/heads/external-ci/pr-')
 
     strategy:
       matrix:
@@ -380,6 +402,7 @@ jobs:
 
   check-json-schema:
     runs-on: ubuntu-latest
+    if: github.event_name != 'push' || !startsWith(github.ref, 'refs/heads/external-ci/pr-')
 
     strategy:
       matrix:
