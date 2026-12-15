@@ -34,13 +34,13 @@
       "binaryPathRelativeToCacheDir": "ui-vSNAPSHOT/server/server.mjs"
     },
     "main": {
-      "version": "1.15.0",
-      "expectedSize": 3538469,
-      "expectedChecksum": "2f13d5aea9524564c8b7adaa9cfa2128",
-      "expectedChecksumSHA256": "97d8c4c574e3f20c4d690a2ce8373eef76ab024da73279a062dba8517f88cf9a",
-      "remoteUrl": "https://storage.googleapis.com/firebase-preview-drop/emulator/ui-v1.15.0.zip",
-      "downloadPathRelativeToCacheDir": "ui-v1.15.0.zip",
-      "binaryPathRelativeToCacheDir": "ui-v1.15.0/server/server.mjs"
+      "version": "1.15.1",
+      "expectedSize": 3641267,
+      "expectedChecksum": "c41b822d2868ac158bdb47eb099522fe",
+      "expectedChecksumSHA256": "535be900ed750d56b35703baf4e3de9fbf58c339849f30678f946491bfb32a1b",
+      "remoteUrl": "https://storage.googleapis.com/firebase-preview-drop/emulator/ui-v1.15.1.zip",
+      "downloadPathRelativeToCacheDir": "ui-v1.15.1.zip",
+      "binaryPathRelativeToCacheDir": "ui-v1.15.1/server/server.mjs"
     }
   },
   "pubsub": {

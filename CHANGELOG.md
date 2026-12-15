@@ -1,1 +1,3 @@
 - Fixed the Functions emulator leaving the Python runtime running, still bound to its port, after shutdown (#11069).
+- Updated `firebase-functions-test` to `^4.0.0` in `firebase init functions` JavaScript and TypeScript templates.
+- Updated Emulator UI to v1.15.1.
