@@ -1,0 +1,1 @@
+- Fixes Cloud Functions deployment lifecycle hooks failing to enqueue tasks when the target function uses a short-form service account email (#11735).

@@ -12,7 +12,12 @@ import * as prompts from "../prompts";
 import * as backend from "../backend";
 import { FirebaseError } from "../../../error";
 import * as artifacts from "../../../functions/artifacts";
+import { cloudTasksOrigin } from "../../../api";
+import * as projects from "../../../management/projects";
+import nock from "../../../test/helpers/nock";
 import * as utils from "../../../utils";
+import { Context } from "../args";
+import { Options } from "../../../options";
 
 describe("release/index", () => {
   let sandbox: sinon.SinonSandbox;
@@ -96,6 +101,62 @@ describe("release/index", () => {
 
     // Assert that lifecycle hooks were executed
     expect(executeLifecycleHooksStub).to.have.been.calledOnce;
+  });
+
+  it("queues the first-deploy hook with a fully qualified service account email", async () => {
+    executeLifecycleHooksStub.restore();
+    const projectId = "test-project";
+    sandbox.stub(projects, "getProject").resolves({
+      projectId,
+      projectNumber: "123456",
+      lifecycleState: "ACTIVE",
+      name: projectId,
+      createTime: "2026-01-01T00:00:00Z",
+      parent: { type: "organization", id: "123" },
+    });
+    const context: Context = {
+      projectId,
+      config: [{ source: "functions", codebase: "default" }],
+      sources: {},
+      firebaseConfig: { projectId, locationId: "us-central1" },
+    };
+    const options = { projectId, projectNumber: "123456" } as Options;
+    const url = "https://init-hook.example.com";
+    const endpoint: backend.Endpoint = {
+      id: "initHook",
+      region: "us-central1",
+      project: projectId,
+      platform: "gcfv2",
+      entryPoint: "initHook",
+      serviceAccount: "custom-sa@",
+      uri: url,
+      taskQueueTrigger: {},
+    };
+    const wantBackend = backend.of(endpoint);
+    wantBackend.lifecycleHooks = { afterFirstDeploy: { task: { function: endpoint.id } } };
+    fabricatorStub.resolves({ totalTime: 120, results: [{ endpoint, durationMs: 120 }] });
+    const queue = nock(cloudTasksOrigin())
+      .post("/v2/projects/test-project/locations/us-central1/queues/initHook/tasks", {
+        task: {
+          httpRequest: {
+            url,
+            httpMethod: "POST",
+            headers: { "Content-Type": "application/json" },
+            oidcToken: {
+              serviceAccountEmail: "custom-sa@test-project.iam.gserviceaccount.com",
+              audience: url,
+            },
+          },
+        },
+      })
+      .reply(200, {});
+
+    await release(context, options, {
+      functions: { default: { wantBackend, haveBackend: backend.empty() } },
+    });
+
+    expect(logLabeledWarningStub).not.to.have.been.called;
+    expect(queue.isDone()).to.be.true;
   });
 
   it("should NOT run lifecycle hooks if deployment fails with errors", async () => {
