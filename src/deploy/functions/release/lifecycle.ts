@@ -1,5 +1,7 @@
 import * as backend from "../backend";
+import * as build from "../build";
 import * as planner from "./planner";
+import { DEFAULT_CODEBASE } from "../../../functions/projectConfig";
 import { FirebaseError } from "../../../error";
 import { logger } from "../../../logger";
 import { logLabeledBullet, logLabeledSuccess, logLabeledWarning } from "../../../utils";
@@ -156,7 +158,12 @@ export async function executeLifecycleHooks(
   }
 
   try {
-    await executeHook(event, hook, wantBackend);
+    await executeHook({
+      event,
+      hook,
+      backendSpec: wantBackend,
+      codebase: codebase ?? DEFAULT_CODEBASE,
+    });
     return true;
   } catch (err: unknown) {
     // We treat lifecycle hook failures as warnings. We don't want to fail
@@ -172,16 +179,36 @@ export async function executeLifecycleHooks(
 }
 
 /**
+ * Filters a deployed backend to endpoints owned by `codebase` and declared in `codebaseBuild`,
+ * preventing lifecycle hooks from targeting functions in other codebases or external services.
+ */
+export function filterBackendForCodebase(
+  existingBackend: backend.Backend,
+  codebase: string,
+  codebaseBuild: Pick<build.Build, "endpoints">,
+): backend.Backend {
+  const codebaseEndpoints = codebaseBuild.endpoints;
+  return backend.matchingBackend(
+    existingBackend,
+    (ep) =>
+      (ep.codebase || DEFAULT_CODEBASE) === codebase &&
+      Object.prototype.hasOwnProperty.call(codebaseEndpoints, ep.id),
+  );
+}
+
+/**
  * Executes a taskQueue lifecycle hook by enqueuing a task in Cloud Tasks.
  */
 async function executeTaskQueueHook(
   taskHook: { function: string; body?: Record<string, unknown> },
   wantBackend: backend.Backend,
+  codebase: string,
 ): Promise<backend.Endpoint> {
   const targetEndpoint = backend.findEndpoint(wantBackend, (ep) => ep.id === taskHook.function);
   if (!targetEndpoint) {
     throw new FirebaseError(
-      `Target endpoint "${taskHook.function}" not found in backend for lifecycle hook.`,
+      `Target endpoint "${taskHook.function}" not found in codebase "${codebase}" for lifecycle hook. ` +
+        `Ensure the function is defined and deployed in codebase "${codebase}" (firebase deploy --only functions:${codebase}).`,
     );
   }
 
@@ -238,21 +265,29 @@ function getCloudConsoleLogUrl(endpoint: backend.Endpoint): string {
   return `https://console.cloud.google.com/logs/query;query=${encodeURIComponent(query)};project=${project}`;
 }
 
+export interface ExecuteHookOptions {
+  event: backend.LifecycleEvent;
+  hook: backend.LifecycleHook;
+  backendSpec: backend.Backend;
+  codebase: string;
+}
+
 /**
  * Executes a specific lifecycle hook in isolation.
  */
-export async function executeHook(
-  event: backend.LifecycleEvent,
-  hook: backend.LifecycleHook,
-  backendSpec: backend.Backend,
-): Promise<backend.Endpoint | undefined> {
+export async function executeHook({
+  event,
+  hook,
+  backendSpec,
+  codebase,
+}: ExecuteHookOptions): Promise<backend.Endpoint | undefined> {
   let executedEndpoint: backend.Endpoint | undefined;
   if ("task" in hook) {
     logLabeledBullet(
       "functions",
       `Executing ${event} lifecycle hook targeting: ${hook.task.function}...`,
     );
-    executedEndpoint = await executeTaskQueueHook(hook.task, backendSpec);
+    executedEndpoint = await executeTaskQueueHook(hook.task, backendSpec, codebase);
   } else if ("call" in hook) {
     throw new FirebaseError(`Lifecycle hook action type "call" is not supported.`);
   } else if ("http" in hook) {
