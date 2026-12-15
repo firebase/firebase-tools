@@ -11,7 +11,7 @@ import { EmulatorLog } from "./types";
 import { getErrMsg, getErrStack } from "../error";
 import { Constants } from "./constants";
 import { findModuleRoot, FunctionsRuntimeBundle, SignatureType } from "./functionsEmulatorShared";
-import { compareVersionStrings, isLocalHost } from "./functionsEmulatorUtils";
+import { compareVersionStrings, isAsyncEntryError, isLocalHost } from "./functionsEmulatorUtils";
 import { EventUtils } from "./events/types";
 
 interface RequestWithRawBody extends express.Request {
@@ -754,16 +754,6 @@ async function initializeRuntime(): Promise<void> {
   initializeNetworkFiltering();
   await initializeFirebaseFunctionsStubs();
   await initializeFirebaseAdminStubs();
-}
-
-/**
- * Whether an ERR_REQUIRE_ASYNC_MODULE error came from requiring the entry itself, rather than from
- * a require() inside a CommonJS entry, which import() would run a second time. Node names the
- * module with top-level await on a "Requiring <path>" line; without one, assume the entry.
- */
-function isAsyncEntryError(err: Error, entryPath: string): boolean {
-  const match = /^\s*Requiring (.+?)\s*$/m.exec(err.message);
-  return !match || match[1] === entryPath;
 }
 
 async function loadTriggers(): Promise<any> {

@@ -6,6 +6,9 @@
  * TODO(samstern): Audit dependencies of functionsEmulatorShared
  */
 
+import * as fs from "fs";
+import * as path from "path";
+
 const wildcardRegex = new RegExp("{[^/{}]*}");
 const wildcardKeyRegex = new RegExp("^{(.+)}$");
 
@@ -133,4 +136,46 @@ export function compareVersionStrings(a?: string, b?: string) {
  */
 export function isLocalHost(href: string): boolean {
   return !!href.match(/^(http(s)?:\/\/)?(localhost|127.0.0.1|\[::1])/);
+}
+
+/**
+ * Whether Node loads the file at entryPath as an ES module, judged by its extension and the
+ * "type" field of the nearest package.json.
+ */
+function isEsmEntry(entryPath: string): boolean {
+  const ext = path.extname(entryPath);
+  if (ext === ".mjs") {
+    return true;
+  }
+  if (ext === ".cjs") {
+    return false;
+  }
+  let dir = path.dirname(entryPath);
+  for (;;) {
+    const pkgPath = path.join(dir, "package.json");
+    if (fs.existsSync(pkgPath)) {
+      try {
+        const pkg = JSON.parse(fs.readFileSync(pkgPath, "utf8")) as { type?: unknown };
+        return pkg.type === "module";
+      } catch {
+        return false;
+      }
+    }
+    const parent = path.dirname(dir);
+    if (parent === dir) {
+      return false;
+    }
+    dir = parent;
+  }
+}
+
+/**
+ * Whether an ERR_REQUIRE_ASYNC_MODULE error came from requiring the entry itself, rather than from
+ * a require() inside a CommonJS entry, which import() would run a second time. Newer Node versions
+ * name the module with top-level await on a "Requiring <path>" line. Older ones (before 20.19.5
+ * and 22.15.0) do not, so fall back to whether the entry is an ES module.
+ */
+export function isAsyncEntryError(err: Error, entryPath: string): boolean {
+  const match = /^\s*Requiring (.+?)\s*$/m.exec(err.message);
+  return match ? match[1] === entryPath : isEsmEntry(entryPath);
 }
