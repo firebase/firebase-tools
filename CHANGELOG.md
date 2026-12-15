@@ -1,0 +1,1 @@
+- Fixed `emulators:export`, `--export-on-exit` and `--import` to cover every Firestore database listed in `firebase.json`, not only `(default)`. (#9665)

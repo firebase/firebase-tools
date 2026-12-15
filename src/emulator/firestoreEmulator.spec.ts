@@ -6,7 +6,8 @@ import * as path from "path";
 import * as sinon from "sinon";
 
 import * as downloadableEmulators from "./downloadableEmulators";
-import { FirestoreEmulator } from "./firestoreEmulator";
+import { FirestoreEmulator, importNamedDatabases } from "./firestoreEmulator";
+import { EmulatorRegistry } from "./registry";
 import * as utils from "../utils";
 
 /** Returns the emulator's rules watcher, failing the test if it was not created. */
@@ -83,5 +84,46 @@ describe("FirestoreEmulator", () => {
     await emulator.stop();
 
     expect(closeSpy).to.have.been.calledOnce;
+  });
+});
+
+describe("importNamedDatabases", () => {
+  afterEach(() => sinon.restore());
+
+  it("imports each named database from its metadata file", async () => {
+    const post = sinon.stub().resolves();
+    sinon.stub(EmulatorRegistry, "client").returns({ post } as any);
+
+    await importNamedDatabases("demo-test", "/data/out", [
+      { database: "a-db", metadata_file: "firestore_export_a-db/x.overall_export_metadata" },
+      { database: "b-db", metadata_file: "firestore_export_b-db/y.overall_export_metadata" },
+    ]);
+
+    expect(post.args).to.deep.equal([
+      [
+        "/emulator/v1/projects/demo-test:import",
+        {
+          database: "projects/demo-test/databases/a-db",
+          export_directory: path.resolve(
+            "/data/out/firestore_export_a-db/x.overall_export_metadata",
+          ),
+        },
+      ],
+      [
+        "/emulator/v1/projects/demo-test:import",
+        {
+          database: "projects/demo-test/databases/b-db",
+          export_directory: path.resolve(
+            "/data/out/firestore_export_b-db/y.overall_export_metadata",
+          ),
+        },
+      ],
+    ]);
+  });
+
+  it("does nothing when there are no named databases", async () => {
+    const client = sinon.stub(EmulatorRegistry, "client");
+    await importNamedDatabases("demo-test", "/data/out", []);
+    expect(client).to.not.have.been.called;
   });
 });
