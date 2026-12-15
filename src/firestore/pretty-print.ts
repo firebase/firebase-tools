@@ -76,14 +76,9 @@ export class PrettyPrint {
       colValueWidth = Math.max(140, 20 + database.cmekConfig.kmsKeyName.length);
     }
 
-    const table = new Table({
-      head: ["Field", "Value"],
-      colWidths: [30, colValueWidth],
-    });
-
     const edition = this.getDatabaseEdition(database);
     const apiType = this.getDatabaseApiType(database);
-    table.push(
+    const rows: [string, string][] = [
       ["Name", clc.yellow(database.name)],
       ["Create Time", clc.yellow(database.createTime)],
       ["Last Update Time", clc.yellow(database.updateTime)],
@@ -94,18 +89,44 @@ export class PrettyPrint {
       ["Point In Time Recovery", clc.yellow(database.pointInTimeRecoveryEnablement)],
       ["Earliest Version Time", clc.yellow(database.earliestVersionTime)],
       ["Version Retention Period", clc.yellow(database.versionRetentionPeriod)],
-    );
+    ];
+
+    if (database.realtimeUpdatesMode) {
+      rows.push(["Realtime Updates Mode", clc.yellow(database.realtimeUpdatesMode)]);
+    }
+    if (
+      database.firestoreDataAccessMode &&
+      database.firestoreDataAccessMode !== types.DataAccessMode.UNSPECIFIED
+    ) {
+      rows.push(["Firestore Data Access Mode", clc.yellow(database.firestoreDataAccessMode)]);
+    }
+    if (
+      database.mongodbCompatibleDataAccessMode &&
+      database.mongodbCompatibleDataAccessMode !== types.DataAccessMode.UNSPECIFIED
+    ) {
+      rows.push([
+        "MongoDB Compatible Data Access Mode",
+        clc.yellow(database.mongodbCompatibleDataAccessMode),
+      ]);
+    }
 
     if (database.cmekConfig) {
-      table.push(["KMS Key Name", clc.yellow(database.cmekConfig.kmsKeyName)]);
+      rows.push(["KMS Key Name", clc.yellow(database.cmekConfig.kmsKeyName)]);
 
       if (database.cmekConfig.activeKeyVersion) {
-        table.push([
+        rows.push([
           "Active Key Versions",
           clc.yellow(this.prettyStringArray(database.cmekConfig.activeKeyVersion)),
         ]);
       }
     }
+
+    const colFieldWidth = Math.max(30, ...rows.map(([field]) => field.length + 2));
+    const table = new Table({
+      head: ["Field", "Value"],
+      colWidths: [colFieldWidth, colValueWidth],
+    });
+    table.push(...rows);
 
     logger.info(table.toString());
   }

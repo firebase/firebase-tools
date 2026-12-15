@@ -216,9 +216,9 @@ export interface DatabaseResp {
   etag: string;
   versionRetentionPeriod: string;
   earliestVersionTime: string;
-  realtimeUpdatesMode: RealtimeUpdatesMode;
-  firestoreDataAccessMode: DataAccessMode;
-  mongodbCompatibleDataAccessMode: DataAccessMode;
+  realtimeUpdatesMode?: RealtimeUpdatesMode;
+  firestoreDataAccessMode?: DataAccessMode;
+  mongodbCompatibleDataAccessMode?: DataAccessMode;
   cmekConfig?: CmekConfig;
   databaseEdition?: DatabaseEdition;
 }
@@ -235,6 +235,14 @@ export interface BulkDeleteDocumentsRequest {
 export type BulkDeleteDocumentsResponse = {
   name?: string;
 };
+
+export interface DatabaseUpdates {
+  deleteProtectionState?: DatabaseDeleteProtectionState;
+  pointInTimeRecoveryEnablement?: PointInTimeRecoveryEnablement;
+  realtimeUpdatesMode?: RealtimeUpdatesMode;
+  firestoreDataAccessMode?: DataAccessMode;
+  mongodbCompatibleDataAccessMode?: DataAccessMode;
+}
 
 export interface Operation {
   name: string;
@@ -306,4 +314,21 @@ export function validateEnablementOption(
   ) {
     throw new FirebaseError(`Invalid value for flag --${flagName}. ${helpCommandText}`);
   }
+}
+
+/**
+ * Maps an EnablementOption flag value to its corresponding API enum value.
+ */
+export function mapEnablementOption<T>(
+  option: EnablementOption | undefined,
+  enabledValue: T,
+  disabledValue: T,
+): T | undefined {
+  if (option === EnablementOption.ENABLED) {
+    return enabledValue;
+  }
+  if (option === EnablementOption.DISABLED) {
+    return disabledValue;
+  }
+  return undefined;
 }
