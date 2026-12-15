@@ -1,1 +1,3 @@
 - Changed functions deploys to ask for confirmation before updating an existing function that belongs to a different codebase, and to refuse in non-interactive mode unless `--force` is passed. Previously the function was silently taken over. (#11670)
+- Updated `firebase-functions-test` to `^4.0.0` in `firebase init functions` JavaScript and TypeScript templates.
+- Updated Emulator UI to v1.15.1.
