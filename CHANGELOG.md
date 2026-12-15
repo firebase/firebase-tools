@@ -1,1 +1,3 @@
 - Fixed negated `functions.ignore` patterns, such as `!deployment/**`, ignoring every file. Files inside a folder that a negated pattern can match are now kept, in both deploys and the Functions emulator. (#2677)
+- Updated `firebase-functions-test` to `^4.0.0` in `firebase init functions` JavaScript and TypeScript templates.
+- Updated Emulator UI to v1.15.1.
