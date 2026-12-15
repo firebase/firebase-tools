@@ -1,1 +1,3 @@
 - Fixed `.env` values written by the CLI for function params and extensions being truncated at `#`, trimmed, split across lines, or joined to the previous line when read back.
+- Updated `firebase-functions-test` to `^4.0.0` in `firebase init functions` JavaScript and TypeScript templates.
+- Updated Emulator UI to v1.15.1.
