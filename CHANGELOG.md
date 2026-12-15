@@ -10,3 +10,4 @@
 - Updated API requests to default to setting the `x-goog-user-project` quota header to the active Firebase project.
 - [BREAKING] Removed the Extensions option from `firebase init`.
 - Deprecated Firebase Extensions (`ext` and `ext:*`) CLI commands and graduated extension deprecation warnings out of experiments.
+- [BREAKING] Removed the deprecated `--location` flag from `apphosting:builds:create`, `apphosting:builds:get`, and `apphosting:rollouts:list`.
