@@ -1,1 +1,3 @@
 - Fixed functions deploys of many codebases with declarative security failing with a misleading permissions error when the IAM service account creation quota is reached. The CLI now retries and shows the real error. (#11576)
+- Updated `firebase-functions-test` to `^4.0.0` in `firebase init functions` JavaScript and TypeScript templates.
+- Updated Emulator UI to v1.15.1.
