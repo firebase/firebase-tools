@@ -1,1 +1,3 @@
 - Python functions now report a clear error when the virtual environment was created with a different Python version than the configured runtime. (#10837)
+- Updated `firebase-functions-test` to `^4.0.0` in `firebase init functions` JavaScript and TypeScript templates.
+- Updated Emulator UI to v1.15.1.
