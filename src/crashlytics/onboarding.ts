@@ -25,6 +25,8 @@ export const CLOUD_TRACE_SERVICE = "cloudtrace.googleapis.com";
 
 export const CRASHLYTICS_WEB_DOCS_URL =
   "https://firebase.google.com/docs/crashlytics/web/get-started#add-sdk";
+export const CRASHLYTICS_WEB_BREADCRUMBS_DOCS_URL =
+  "https://github.com/firebase/firebase-js-sdk/blob/main/packages/crashlytics/docs/ADD_BREADCRUMBS.md";
 export const CLOUD_OBSERVABILITY_PRICING_URL =
   "https://cloud.google.com/products/observability/pricing";
 export const CLOUD_STORAGE_PRICING_URL = "https://cloud.google.com/storage/pricing";
@@ -72,13 +74,13 @@ function logServicePricingDisclosure(breadcrumbsEnabled: boolean): void {
 }
 
 function logSetupNextSteps(breadcrumbsEnabled: boolean): void {
-  const guideSummary = breadcrumbsEnabled
-    ? "Follow the setup guide to initialize the Crashlytics Web SDK (including Breadcrumbs and framework router tracking)"
-    : "Follow the setup guide to initialize the Crashlytics Web SDK (including framework router tracking)";
   const lines: readonly string[] = [
     "",
     clc.bold("Next steps:"),
-    `  - ${guideSummary}: ${CRASHLYTICS_WEB_DOCS_URL}`,
+    `  - Follow the setup guide to initialize the Crashlytics Web SDK (including framework router tracking): ${CRASHLYTICS_WEB_DOCS_URL}`,
+    ...(breadcrumbsEnabled
+      ? [`  - Enable Logs & Breadcrumbs in your web app: ${CRASHLYTICS_WEB_BREADCRUMBS_DOCS_URL}`]
+      : []),
     `  - Using an AI coding agent? Install the Firebase Crashlytics skill: ${CRASHLYTICS_AGENT_SKILL_COMMAND}`,
   ];
   logger.info(lines.join("\n"));
