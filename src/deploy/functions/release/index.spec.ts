@@ -106,14 +106,7 @@ describe("release/index", () => {
   it("queues the first-deploy hook with a fully qualified service account email", async () => {
     executeLifecycleHooksStub.restore();
     const projectId = "test-project";
-    sandbox.stub(projects, "getProject").resolves({
-      projectId,
-      projectNumber: "123456",
-      lifecycleState: "ACTIVE",
-      name: projectId,
-      createTime: "2026-01-01T00:00:00Z",
-      parent: { type: "organization", id: "123" },
-    });
+    const getProjectStub = sandbox.stub(projects, "getProject");
     const context: Context = {
       projectId,
       config: [{ source: "functions", codebase: "default" }],
@@ -155,6 +148,7 @@ describe("release/index", () => {
       functions: { default: { wantBackend, haveBackend: backend.empty() } },
     });
 
+    expect(getProjectStub).not.to.have.been.called;
     expect(logLabeledWarningStub).not.to.have.been.called;
     expect(queue.isDone()).to.be.true;
   });
