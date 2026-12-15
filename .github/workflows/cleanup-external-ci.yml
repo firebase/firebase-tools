@@ -1,0 +1,94 @@
+name: Cleanup external-ci branches
+
+on:
+  schedule:
+    - cron: "0 9 * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: cleanup-external-ci
+  cancel-in-progress: false
+
+jobs:
+  cleanup:
+    if: github.repository == 'firebase/firebase-tools'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+      pull-requests: read
+    steps:
+      - name: Delete external-ci/pr-* branches for closed PRs
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # ratchet:actions/github-script@v9
+        with:
+          script: |
+            const EXTERNAL_CI_REF_PREFIX = "heads/external-ci/pr-";
+            const PR_BRANCH_RE = /^external-ci\/pr-([1-9]\d*)$/;
+
+            const { owner, repo } = context.repo;
+            const { data: refs } = await github.rest.git.listMatchingRefs({
+              owner,
+              repo,
+              ref: EXTERNAL_CI_REF_PREFIX,
+            });
+            if (refs.length === 0) {
+              core.info("No external-ci/pr-* branches found.");
+              return;
+            }
+
+            let failedCount = 0;
+            for (const r of refs) {
+              if (!r.ref.startsWith(`refs/${EXTERNAL_CI_REF_PREFIX}`)) {
+                core.warning(`Skipping unexpected ref ${r.ref}.`);
+                continue;
+              }
+              const branch = r.ref.replace(/^refs\/heads\//, "");
+              const match = PR_BRANCH_RE.exec(branch);
+              if (!match) {
+                core.warning(`Skipping ${branch}: does not match external-ci/pr-<number>.`);
+                continue;
+              }
+              const pullNumber = Number(match[1]);
+              if (!Number.isSafeInteger(pullNumber)) {
+                core.warning(`Skipping ${branch}: PR number out of range.`);
+                continue;
+              }
+
+              try {
+                const { data: pr } = await github.rest.pulls.get({
+                  owner,
+                  repo,
+                  pull_number: pullNumber,
+                });
+                if (pr.state !== "closed") {
+                  core.info(`Keeping ${branch}: PR #${pullNumber} is ${pr.state}.`);
+                  continue;
+                }
+
+                core.info(`Deleting ${branch}: PR #${pullNumber} is closed.`);
+                try {
+                  await github.rest.git.deleteRef({ owner, repo, ref: `heads/${branch}` });
+                } catch (delErr) {
+                  const isMissingRef =
+                    delErr.status === 404 ||
+                    (delErr.status === 422 && /Reference does not exist/i.test(delErr.message ?? ""));
+                  if (!isMissingRef) {
+                    throw delErr;
+                  }
+                  core.info(`Ref ${branch} was already deleted.`);
+                }
+              } catch (err) {
+                if (err.status === 404) {
+                  core.warning(`Keeping ${branch}: PR #${pullNumber} not found.`);
+                  continue;
+                }
+                failedCount++;
+                core.error(`Failed processing ${branch} (PR #${pullNumber}): ${err.message}`);
+              }
+            }
+
+            if (failedCount > 0) {
+              core.setFailed(`Failed to process ${failedCount} external-ci/pr-* branch(es).`);
+            }
