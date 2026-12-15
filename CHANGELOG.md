@@ -1,0 +1,1 @@
+- Updated Emulator UI to v1.15.1.
