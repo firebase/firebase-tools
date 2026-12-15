@@ -1,1 +1,3 @@
 - Improved the error shown when deploying to a Google Cloud project that does not have Firebase enabled (#10379)
+- Updated `firebase-functions-test` to `^4.0.0` in `firebase init functions` JavaScript and TypeScript templates.
+- Updated Emulator UI to v1.15.1.
