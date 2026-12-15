@@ -1,1 +1,3 @@
 - Fixed deleting a 2nd gen auth blocking function leaving its Identity Platform trigger registered when the function had been updated since its first deploy. (#11532)
+- Updated `firebase-functions-test` to `^4.0.0` in `firebase init functions` JavaScript and TypeScript templates.
+- Updated Emulator UI to v1.15.1.

@@ -146,18 +146,24 @@ describe("commands/index", () => {
     }
   });
 
-  it("registers crashlytics:issues:update only when the crashlyticswritecli experiment is enabled", () => {
+  it("registers crashlytics:issues:update and crashlytics:notes:* only when the crashlyticswritecli experiment is enabled", () => {
     const isEnabled = sinon.stub(experiments, "isEnabled").returns(false);
-    const loadCrashlytics = () =>
+    const loadCrashlytics = (): Record<string, Record<string, unknown>> =>
       load({
         cli: new Program() as CLIClient["cli"],
         errorOut: sinon.stub(),
       }).crashlytics as Record<string, Record<string, unknown>>;
 
-    expect(loadCrashlytics().issues?.update).to.be.undefined;
+    const disabled = loadCrashlytics();
+    expect(disabled.issues?.update).to.be.undefined;
+    expect(disabled.notes).to.be.undefined;
 
     isEnabled.withArgs("crashlyticswritecli").returns(true);
-    expect(isCommandModule(loadCrashlytics().issues?.update)).to.be.true;
+    const enabled = loadCrashlytics();
+    expect(isCommandModule(enabled.issues?.update)).to.be.true;
+    for (const command of ["list", "create", "delete"]) {
+      expect(isCommandModule(enabled.notes?.[command]), `crashlytics:notes:${command}`).to.be.true;
+    }
   });
 
   it("registers developerknowledge commands", () => {
