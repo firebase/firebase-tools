@@ -94,6 +94,10 @@ export function load(client: CLIClient): CLIClient {
   client.crashlytics.issues.get = loadCommand("crashlytics-issues-get");
   if (experiments.isEnabled("crashlyticswritecli")) {
     client.crashlytics.issues.update = loadCommand("crashlytics-issues-update");
+    client.crashlytics.notes = {};
+    client.crashlytics.notes.list = loadCommand("crashlytics-notes-list");
+    client.crashlytics.notes.create = loadCommand("crashlytics-notes-create");
+    client.crashlytics.notes.delete = loadCommand("crashlytics-notes-delete");
   }
   client.crashlytics.events = {};
   client.crashlytics.events.list = loadCommand("crashlytics-events-list");
