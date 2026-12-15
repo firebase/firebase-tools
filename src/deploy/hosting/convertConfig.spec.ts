@@ -703,6 +703,40 @@ describe("convertConfig", () => {
           "that region.",
       );
     });
+    it("should point to the rewrite's region when a hand-written rewrite to a frameworks function is in the wrong region", async () => {
+      existingBackendStub.resolves(
+        backend.of({
+          id: "ssrfoo",
+          project: PROJECT_ID,
+          entryPoint: "ssrfoo",
+          runtime: "nodejs22",
+          region: "us-central1",
+          platform: "gcfv2",
+          httpsTrigger: {},
+        }),
+      );
+      await expect(
+        convertConfig(
+          { projectId: "1" },
+          {},
+          {
+            config: {
+              site: "foo",
+              source: ".",
+              frameworksBackend: { region: "us-central1" },
+              rewrites: [
+                { glob: "/api/**", function: { functionId: "ssrfoo", region: "europe-west1" } },
+              ],
+            },
+            version: "14",
+          },
+        ),
+      ).to.eventually.be.rejectedWith(
+        FirebaseError,
+        "Rewrite for function `ssrfoo` targets region `europe-west1`, but `ssrfoo` was only found " +
+          "in `us-central1`. Update the rewrite's `region` in firebase.json to that region.",
+      );
+    });
   });
 
   describe("with permissions issues", () => {

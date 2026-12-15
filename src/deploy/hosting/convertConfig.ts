@@ -11,7 +11,7 @@ import * as runTags from "../../hosting/runTags";
 import { assertExhaustive } from "../../functional";
 import * as experiments from "../../experiments";
 import { logger } from "../../logger";
-import { ssrFunctionId } from "../../frameworks/constants";
+import { DEFAULT_REGION, ssrFunctionId } from "../../frameworks/constants";
 
 /**
  * extractPattern contains the logic for extracting exactly one glob/regexp
@@ -104,10 +104,14 @@ function wrongRegionError(
 
   const target = regions.length === 1 ? "that region" : "one of these regions";
   // Web frameworks generate this rewrite from frameworksBackend.region, so it isn't in firebase.json.
-  const fix =
-    deploy.config.source && id === ssrFunctionId(deploy.config.site)
-      ? `Set \`frameworksBackend.region\` for site \`${deploy.config.site}\` in firebase.json to ${target}.`
-      : `Update the rewrite's \`region\` in firebase.json to ${target}.`;
+  // A hand-written rewrite to the same function in another region is fixed in the rewrite itself.
+  const generatedByFrameworks =
+    !!deploy.config.source &&
+    id === ssrFunctionId(deploy.config.site) &&
+    region === (deploy.config.frameworksBackend?.region ?? DEFAULT_REGION);
+  const fix = generatedByFrameworks
+    ? `Set \`frameworksBackend.region\` for site \`${deploy.config.site}\` in firebase.json to ${target}.`
+    : `Update the rewrite's \`region\` in firebase.json to ${target}.`;
 
   return new FirebaseError(
     `Rewrite for function \`${id}\` targets region \`${region}\`, ${problem} ${fix}`,
