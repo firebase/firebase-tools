@@ -1,7 +1,11 @@
 import { expect } from "chai";
 import * as sinon from "sinon";
+import * as fs from "fs";
+import * as os from "os";
+import * as path from "path";
 import * as build from "./build";
 import * as prepare from "./prepare";
+import * as params from "./params";
 import * as experiments from "../../experiments";
 import * as runtimes from "./runtimes";
 import * as backend from "./backend";
@@ -16,12 +20,21 @@ import * as serviceusage from "../../gcp/serviceusage";
 import * as prompt from "../../prompt";
 import * as iam from "../../gcp/iam";
 import * as resourcemanager from "../../gcp/resourceManager";
+import * as scheduler from "../../gcp/cloudscheduler";
 import { RuntimeDelegate } from "./runtimes";
 import { FirebaseError } from "../../error";
 import { Options } from "../../options";
 import { ValidatedConfig } from "../../functions/projectConfig";
 import { BEFORE_CREATE_EVENT, BEFORE_SIGN_IN_EVENT } from "../../functions/events/v1";
 import { latest } from "./runtimes/supported";
+import * as functionsEnv from "../../functions/env";
+import * as ensure from "./ensure";
+import * as functionsConfig from "../../functionsConfig";
+import * as args from "./args";
+import * as projectUtils from "../../projectUtils";
+import * as prepareFunctionsUpload from "./prepareFunctionsUpload";
+import * as prompts from "./prompts";
+import { DeployOptions } from "..";
 
 describe("partition env helper", () => {
   it("splits a Record into two based on which keys begin with FIREBASE_SECRET_REF", () => {
@@ -32,6 +45,113 @@ describe("partition env helper", () => {
     const { userEnvs: userEnvs, secretRefs: secretRefs } = prepare.partitionUserEnvs(input);
     expect(userEnvs).to.deep.equal({ foo: "bar" });
     expect(secretRefs).to.deep.equal({ baz: "quux" });
+  });
+});
+
+function writePackageConfig(sourceDir: string, languageVersion: string): void {
+  fs.mkdirSync(path.join(sourceDir, ".dart_tool"), { recursive: true });
+  fs.writeFileSync(
+    path.join(sourceDir, ".dart_tool", "package_config.json"),
+    JSON.stringify({
+      configVersion: 2,
+      packages: [{ name: "my_function", rootUri: "../", packageUri: "lib/", languageVersion }],
+    }),
+  );
+}
+
+describe("getExecutablePaths", () => {
+  let tmpDir: string;
+
+  beforeEach(() => {
+    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "prepare-executable-paths-"));
+  });
+
+  afterEach(() => {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  });
+
+  it("returns the dart legacy executable path by default", async () => {
+    expect(await prepare.getExecutablePaths(latest("dart"), tmpDir)).to.deep.equal(["bin/server"]);
+  });
+
+  it("returns the dart bundle executable path when the project declares native assets support", async () => {
+    writePackageConfig(tmpDir, "3.13");
+    expect(await prepare.getExecutablePaths(latest("dart"), tmpDir)).to.deep.equal([
+      "build/cli/linux_x64/bundle/bin/server",
+    ]);
+  });
+
+  it("returns no executable paths for a non-dart runtime", async () => {
+    expect(await prepare.getExecutablePaths(latest("nodejs"), tmpDir)).to.deep.equal([]);
+  });
+
+  it("returns no executable paths when the runtime is undefined", async () => {
+    expect(await prepare.getExecutablePaths(undefined, tmpDir)).to.deep.equal([]);
+  });
+});
+
+describe("stripStaleDartBuildIgnore", () => {
+  let tmpDir: string;
+
+  beforeEach(() => {
+    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "prepare-strip-ignore-"));
+  });
+
+  afterEach(() => {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  });
+
+  it("leaves a dart codebase's ignore list untouched by default (no native assets support declared)", async () => {
+    const localCfg = { source: "functions", ignore: [".dart_tool", "build"] };
+    expect(await prepare.stripStaleDartBuildIgnore(latest("dart"), tmpDir, localCfg)).to.deep.equal(
+      localCfg,
+    );
+  });
+
+  it("strips a stale 'build' entry when the project declares native assets support", async () => {
+    writePackageConfig(tmpDir, "3.13");
+    const localCfg = { source: "functions", ignore: [".dart_tool", "build"] };
+    expect(await prepare.stripStaleDartBuildIgnore(latest("dart"), tmpDir, localCfg)).to.deep.equal(
+      {
+        source: "functions",
+        ignore: [".dart_tool"],
+      },
+    );
+  });
+
+  it("strips a stale 'build/' entry when the project declares native assets support", async () => {
+    writePackageConfig(tmpDir, "3.13");
+    const localCfg = { source: "functions", ignore: [".dart_tool", "build/"] };
+    expect(await prepare.stripStaleDartBuildIgnore(latest("dart"), tmpDir, localCfg)).to.deep.equal(
+      {
+        source: "functions",
+        ignore: [".dart_tool"],
+      },
+    );
+  });
+
+  it("leaves a dart codebase's ignore list untouched when it has no stale 'build' entry", async () => {
+    writePackageConfig(tmpDir, "3.13");
+    const localCfg = { source: "functions", ignore: [".dart_tool"] };
+    expect(await prepare.stripStaleDartBuildIgnore(latest("dart"), tmpDir, localCfg)).to.deep.equal(
+      localCfg,
+    );
+  });
+
+  it("leaves a non-dart codebase's ignore list untouched", async () => {
+    writePackageConfig(tmpDir, "3.13");
+    const localCfg = { source: "functions", ignore: ["node_modules", "build"] };
+    expect(
+      await prepare.stripStaleDartBuildIgnore(latest("nodejs"), tmpDir, localCfg),
+    ).to.deep.equal(localCfg);
+  });
+
+  it("leaves a codebase with no ignore list untouched", async () => {
+    writePackageConfig(tmpDir, "3.13");
+    const localCfg: { source: string; ignore?: string[] } = { source: "functions" };
+    expect(await prepare.stripStaleDartBuildIgnore(latest("dart"), tmpDir, localCfg)).to.deep.equal(
+      localCfg,
+    );
   });
 });
 
@@ -122,7 +242,7 @@ describe("prepare", () => {
         const config: ValidatedConfig = [
           {
             kit: "my-kit",
-            sourcePackage: { name: "@firebase-functions-kits/my-kit" },
+            sourcePackage: { name: "@firebase-function-kits/my-kit" },
             source: "source",
             instances: {
               "inst-alpha": "config/inst-alpha",
@@ -155,7 +275,7 @@ describe("prepare", () => {
         const config: ValidatedConfig = [
           {
             kit: "my-kit",
-            sourcePackage: { name: "@firebase-functions-kits/my-kit" },
+            sourcePackage: { name: "@firebase-function-kits/my-kit" },
             source: "source",
             instances: {
               "inst-alpha": "config/inst-alpha",
@@ -195,6 +315,27 @@ describe("prepare", () => {
       } finally {
         experiments.setEnabled("kits", null);
       }
+    });
+
+    it("should load user envs and pass them to discoverBuild", async () => {
+      sandbox.stub(functionsEnv, "loadUserEnvs").returns({ MY_ENV_VAR: "my_val" });
+      const config: ValidatedConfig = [
+        { source: "source", codebase: "codebase", runtime: "nodejs22" },
+      ];
+      const options = {
+        config: {
+          path: (p: string) => p,
+        },
+        projectId: "project",
+      } as unknown as Options;
+      const firebaseConfig = { projectId: "project" };
+      const runtimeConfig = {};
+
+      await prepare.loadCodebases(config, options, firebaseConfig, runtimeConfig);
+
+      expect(discoverBuildStub.firstCall.args[1]).to.deep.include({
+        MY_ENV_VAR: "my_val",
+      });
     });
 
     it("should preserve runtime from codebase config", async () => {
@@ -498,6 +639,69 @@ describe("prepare", () => {
           expect(want.endpoints["onDocumentCreate"].region).to.deep.equal([expectedRegion]);
         });
       });
+
+      it("resolves region when database location is eur3 with parameterized database", async () => {
+        const want = build.of({
+          onDocumentCreate: {
+            platform: "gcfv2",
+            entryPoint: "entry",
+            project: "project",
+            runtime: latest("nodejs"),
+            eventTrigger: {
+              eventType: "google.cloud.firestore.document.v1.created",
+              eventFilters: { database: "{{ params.DATABASE }}" },
+              retry: false,
+            },
+            region: [build.REGION_TBD],
+          },
+        });
+        const have = backend.empty();
+        const paramValues = {
+          DATABASE: new params.ParamValue("custom-db", false, { string: true }),
+        };
+
+        getDatabaseStub.resolves({ locationId: "eur3" });
+
+        await prepare.resolveDefaultRegionsForBuild(want, have, paramValues);
+
+        const ep = want.endpoints["onDocumentCreate"];
+        expect(ep.region).to.deep.equal(["europe-west1"]);
+        expect(getDatabaseStub).to.have.been.calledWith("project", "custom-db");
+        expect(build.isEventTriggered(ep)).to.be.true;
+        if (build.isEventTriggered(ep)) {
+          expect(ep.eventTrigger.eventFilters).to.deep.equal({ database: "{{ params.DATABASE }}" });
+          expect(ep.eventTrigger.eventFilters?.database).to.equal("{{ params.DATABASE }}");
+        }
+      });
+
+      it("falls back to us-central1 if parameterized trigger database resolution fails", async () => {
+        const want = build.of({
+          onDocumentCreate: {
+            platform: "gcfv2",
+            entryPoint: "entry",
+            project: "project",
+            runtime: latest("nodejs"),
+            eventTrigger: {
+              eventType: "google.cloud.firestore.document.v1.created",
+              eventFilters: { database: "{{ params.UNDEFINED_DB }}" },
+              retry: false,
+            },
+            region: [build.REGION_TBD],
+          },
+        });
+        const have = backend.empty();
+
+        await prepare.resolveDefaultRegionsForBuild(want, have, {});
+
+        const ep = want.endpoints["onDocumentCreate"];
+        expect(ep.region).to.deep.equal(["us-central1"]);
+        expect(build.isEventTriggered(ep)).to.be.true;
+        if (build.isEventTriggered(ep)) {
+          expect(ep.eventTrigger.eventFilters).to.deep.equal({
+            database: "{{ params.UNDEFINED_DB }}",
+          });
+        }
+      });
     });
 
     describe("Storage event triggers", () => {
@@ -532,6 +736,40 @@ describe("prepare", () => {
 
           expect(want.endpoints["onArchive"].region).to.deep.equal([expectedRegion]);
         });
+      });
+
+      it("resolves region when bucket location is eu with parameterized bucket", async () => {
+        const want = build.of({
+          onArchive: {
+            platform: "gcfv2",
+            entryPoint: "entry",
+            project: "project",
+            runtime: latest("nodejs"),
+            eventTrigger: {
+              eventType: "google.cloud.storage.object.v1.archived",
+              eventFilters: { bucket: "{{ params.BUCKET }}" },
+              retry: false,
+            },
+            region: [build.REGION_TBD],
+          },
+        });
+        const have = backend.empty();
+        const paramValues = {
+          BUCKET: new params.ParamValue("custom-bucket", false, { string: true }),
+        };
+
+        getBucketStub.resolves({ location: "eu" });
+
+        await prepare.resolveDefaultRegionsForBuild(want, have, paramValues);
+
+        const ep = want.endpoints["onArchive"];
+        expect(ep.region).to.deep.equal(["europe-west1"]);
+        expect(getBucketStub).to.have.been.calledWith("custom-bucket");
+        expect(build.isEventTriggered(ep)).to.be.true;
+        if (build.isEventTriggered(ep)) {
+          expect(ep.eventTrigger.eventFilters).to.deep.equal({ bucket: "{{ params.BUCKET }}" });
+          expect(ep.eventTrigger.eventFilters?.bucket).to.equal("{{ params.BUCKET }}");
+        }
       });
     });
 
@@ -1077,6 +1315,145 @@ describe("prepare", () => {
     });
   });
 
+  describe("ensureScheduleRegionsSupported", () => {
+    let listLocationsStub: sinon.SinonStub;
+
+    const scheduled = (
+      id: string,
+      region: string,
+      platform: backend.FunctionsPlatform = "gcfv2",
+    ): backend.Endpoint =>
+      ({
+        ...ENDPOINT_BASE,
+        id,
+        region,
+        platform,
+        scheduleTrigger: { schedule: "every 5 minutes" },
+      }) as backend.Endpoint;
+
+    beforeEach(() => {
+      listLocationsStub = sinon
+        .stub(scheduler, "listLocations")
+        .resolves(["us-central1", "europe-west9"]);
+    });
+
+    afterEach(() => {
+      listLocationsStub.restore();
+    });
+
+    it("rejects scheduled functions in regions without Cloud Scheduler", async () => {
+      const want = backend.of(
+        scheduled("ok", "europe-west9"),
+        scheduled("north", "europe-north1"),
+        scheduled("south", "us-east5"),
+      );
+
+      await expect(prepare.ensureScheduleRegionsSupported("project", want)).to.be.rejectedWith(
+        FirebaseError,
+        "Cloud Scheduler is not available in the region of these scheduled functions: " +
+          "north(europe-north1), south(us-east5). " +
+          "Deploy them to a region that supports Cloud Scheduler: europe-west9, us-central1.",
+      );
+      expect(listLocationsStub).to.have.been.calledOnceWithExactly("project");
+    });
+
+    it("allows scheduled functions in supported regions", async () => {
+      const want = backend.of(scheduled("ok", "europe-west9"), scheduled("ok2", "us-central1"));
+
+      await expect(prepare.ensureScheduleRegionsSupported("project", want)).to.be.fulfilled;
+    });
+
+    it("ignores 1st gen scheduled functions", async () => {
+      const want = backend.of(scheduled("v1", "europe-north1", "gcfv1"));
+
+      await expect(prepare.ensureScheduleRegionsSupported("project", want)).to.be.fulfilled;
+      expect(listLocationsStub).to.not.have.been.called;
+    });
+
+    it("does not list regions when there are no scheduled functions", async () => {
+      const want = backend.of({ ...ENDPOINT, region: "europe-north1" });
+
+      await expect(prepare.ensureScheduleRegionsSupported("project", want)).to.be.fulfilled;
+      expect(listLocationsStub).to.not.have.been.called;
+    });
+
+    it("allows the deploy when no regions are listed", async () => {
+      listLocationsStub.resolves([]);
+      const want = backend.of(scheduled("north", "europe-north1"));
+
+      await expect(prepare.ensureScheduleRegionsSupported("project", want)).to.be.fulfilled;
+    });
+
+    it("allows the deploy when the regions can't be listed", async () => {
+      listLocationsStub.rejects(new FirebaseError("Permission denied.", { status: 403 }));
+      const want = backend.of(scheduled("north", "europe-north1"));
+
+      await expect(prepare.ensureScheduleRegionsSupported("project", want)).to.be.fulfilled;
+    });
+
+    describe("prepare", () => {
+      let sandbox: sinon.SinonSandbox;
+      let promptForFailurePoliciesStub: sinon.SinonStub;
+
+      beforeEach(() => {
+        sandbox = sinon.createSandbox();
+        sandbox.stub(projectUtils, "needProjectNumber").resolves("123");
+        sandbox.stub(ensureApiEnabled, "ensure").resolves();
+        sandbox
+          .stub(ensureApiEnabled, "check")
+          .callsFake((_, apiOrigin) => Promise.resolve(!apiOrigin.includes("runtimeconfig")));
+        sandbox.stub(ensure, "cloudBuildEnabled").resolves();
+        sandbox.stub(functionsConfig, "getFirebaseConfig").resolves({ projectId: "project" });
+        sandbox.stub(serviceusage, "generateServiceIdentity").resolves();
+        sandbox.stub(backend, "existingBackend").resolves(backend.empty());
+        sandbox.stub(prepareFunctionsUpload, "prepareFunctionsUpload").resolves(undefined);
+        promptForFailurePoliciesStub = sandbox.stub(prompts, "promptForFailurePolicies").resolves();
+        sandbox.stub(runtimes, "getRuntimeDelegate").resolves({
+          language: "nodejs",
+          runtime: latest("nodejs"),
+          bin: "node",
+          validate: sandbox.stub().resolves(),
+          build: sandbox.stub().resolves(),
+          watch: sandbox.stub().resolves(() => Promise.resolve()),
+          discoverBuild: sandbox.stub().resolves(
+            build.of({
+              north: {
+                platform: "gcfv2",
+                region: ["europe-north1"],
+                entryPoint: "north",
+                project: "project",
+                runtime: latest("nodejs"),
+                scheduleTrigger: { schedule: "every 5 minutes" },
+              },
+            }),
+          ),
+        });
+      });
+
+      afterEach(() => {
+        sandbox.restore();
+      });
+
+      it("rejects a deploy of a scheduled function in a region without Cloud Scheduler", async () => {
+        const options = {
+          config: {
+            src: { functions: { source: "functions" } },
+            path: (p: string) => p,
+            projectDir: "/project",
+          },
+          projectId: "project",
+          nonInteractive: true,
+        } as unknown as DeployOptions;
+
+        await expect(
+          prepare.prepare({ projectId: "project" } as args.Context, options, {} as args.Payload),
+        ).to.be.rejectedWith(FirebaseError, "north(europe-north1)");
+        expect(listLocationsStub).to.have.been.calledOnceWithExactly("project");
+        expect(promptForFailurePoliciesStub).to.not.have.been.called;
+      });
+    });
+  });
+
   describe("warnIfNewGenkitFunctionIsMissingSecrets", () => {
     const nonGenkitEndpoint: backend.Endpoint = {
       id: "nonGenkit",
@@ -1351,6 +1728,7 @@ describe("prepare", () => {
 
   describe("discoverSecurityDetails", () => {
     let testIamPermissionsStub: sinon.SinonStub;
+    let checkApiStub: sinon.SinonStub;
 
     beforeEach(() => {
       testIamPermissionsStub = sinon
@@ -1358,6 +1736,7 @@ describe("prepare", () => {
         .resolves({ passed: true } as any);
       sinon.stub(iam, "generateManagedServiceAccountName").resolves("firebase-fn-123");
       sinon.stub(resourcemanager, "getServiceAccountRoles").resolves([]);
+      checkApiStub = sinon.stub(ensureApiEnabled, "check").resolves(true);
     });
 
     afterEach(() => {
@@ -1380,6 +1759,30 @@ describe("prepare", () => {
       expect(e.labels?.["firebase-declarative-security-etag"]).to.equal(result.newEtag);
     });
 
+    it("should skip permission checks when haveRolesEtag matches newEtag", async () => {
+      const etag = iam.computeRolesEtag(["roles/viewer"]);
+      const e: backend.Endpoint = {
+        ...ENDPOINT,
+        serviceAccount: "firebase-fn-123@project.iam.gserviceaccount.com",
+        labels: {
+          "firebase-declarative-security-etag": etag,
+        },
+      };
+      const want = backend.of(e);
+      want.requiredRoles = ["roles/viewer"];
+      const have = backend.of({
+        ...e,
+        labels: { ...e.labels },
+      });
+
+      testIamPermissionsStub.rejects(new Error("Should not be called"));
+      const result = await prepare.discoverSecurityDetails("default", want, have, "project");
+
+      expect(result.haveRolesEtag).to.equal(etag);
+      expect(result.newEtag).to.equal(etag);
+      expect(testIamPermissionsStub).to.not.have.been.called;
+    });
+
     it("should reset endpoints to default service account when unenrolling (opting out)", async () => {
       const e: backend.Endpoint = {
         ...ENDPOINT,
@@ -1400,6 +1803,37 @@ describe("prepare", () => {
       expect(result.haveRolesEtag).to.equal("salt-etag");
       expect(e.serviceAccount).to.be.null;
       expect(e.labels?.["firebase-declarative-security-etag"]).to.be.undefined;
+    });
+
+    it("should return existingManagedSA without checking permissions when wantBackend is empty", async () => {
+      testIamPermissionsStub.rejects(new Error("Should not be called"));
+      const want = backend.empty();
+      want.requiredRoles = ["roles/viewer"];
+      const have = backend.of({
+        ...ENDPOINT,
+        serviceAccount: "firebase-fn-123@project.iam.gserviceaccount.com",
+        labels: {
+          "firebase-declarative-security-etag": "salt-etag",
+        },
+      });
+
+      const result = await prepare.discoverSecurityDetails("default", want, have, "project");
+
+      expect(result.existingManagedSA).to.equal("firebase-fn-123@project.iam.gserviceaccount.com");
+      expect(result.haveRolesEtag).to.equal("salt-etag");
+      expect(testIamPermissionsStub).to.not.have.been.called;
+    });
+
+    it("should return empty security object and not create SA when both want and have backends are empty", async () => {
+      testIamPermissionsStub.rejects(new Error("Should not be called"));
+      const want = backend.empty();
+      want.requiredRoles = ["roles/viewer"];
+      const have = backend.empty();
+
+      const result = await prepare.discoverSecurityDetails("default", want, have, "project");
+
+      expect(result).to.deep.equal({});
+      expect(testIamPermissionsStub).to.not.have.been.called;
     });
 
     it("should keep explicit custom service accounts and not reset to default when unenrolling from declarative security", async () => {
@@ -1507,6 +1941,236 @@ describe("prepare", () => {
         FirebaseError,
         /To ensure a whole codebase is migrated cleanly, you may not deploy only part of a codebase when opting into or out of declarative security/,
       );
+    });
+
+    describe("API enablement checks", () => {
+      it("should throw actionable error when both iam and cloudresourcemanager APIs are disabled", async () => {
+        checkApiStub.resolves(false);
+
+        const e: backend.Endpoint = { ...ENDPOINT };
+        const want = backend.of(e);
+        want.requiredRoles = ["roles/viewer"];
+        const have = backend.empty();
+
+        let error: FirebaseError | undefined;
+        try {
+          await prepare.discoverSecurityDetails("default", want, have, "test-project");
+        } catch (err) {
+          if (err instanceof FirebaseError) {
+            error = err;
+          }
+        }
+
+        expect(error).to.be.instanceOf(FirebaseError);
+        expect(error?.message).to.include("iam.googleapis.com");
+        expect(error?.message).to.include("cloudresourcemanager.googleapis.com");
+        expect(error?.message).to.include(
+          "gcloud services enable iam.googleapis.com cloudresourcemanager.googleapis.com --project test-project",
+        );
+        expect(testIamPermissionsStub).to.not.have.been.called;
+      });
+
+      it("should throw actionable error when only iam API is disabled", async () => {
+        checkApiStub.withArgs("test-project", "iam.googleapis.com").resolves(false);
+
+        const e: backend.Endpoint = { ...ENDPOINT };
+        const want = backend.of(e);
+        want.requiredRoles = ["roles/viewer"];
+        const have = backend.empty();
+
+        let error: FirebaseError | undefined;
+        try {
+          await prepare.discoverSecurityDetails("default", want, have, "test-project");
+        } catch (err) {
+          if (err instanceof FirebaseError) {
+            error = err;
+          }
+        }
+
+        expect(error).to.be.instanceOf(FirebaseError);
+        expect(error?.message).to.include("iam.googleapis.com");
+        expect(error?.message).to.not.include("cloudresourcemanager.googleapis.com");
+        expect(error?.message).to.include(
+          "gcloud services enable iam.googleapis.com --project test-project",
+        );
+      });
+
+      it("should throw actionable error when only cloudresourcemanager API is disabled", async () => {
+        checkApiStub
+          .withArgs("test-project", "cloudresourcemanager.googleapis.com")
+          .resolves(false);
+
+        const e: backend.Endpoint = { ...ENDPOINT };
+        const want = backend.of(e);
+        want.requiredRoles = ["roles/viewer"];
+        const have = backend.empty();
+
+        let error: FirebaseError | undefined;
+        try {
+          await prepare.discoverSecurityDetails("default", want, have, "test-project");
+        } catch (err) {
+          if (err instanceof FirebaseError) {
+            error = err;
+          }
+        }
+
+        expect(error).to.be.instanceOf(FirebaseError);
+        expect(error?.message).to.include("cloudresourcemanager.googleapis.com");
+        expect(error?.message).to.not.include("iam.googleapis.com");
+        expect(error?.message).to.include(
+          "gcloud services enable cloudresourcemanager.googleapis.com --project test-project",
+        );
+      });
+
+      it("should not check security APIs when codebase does not use declarative security", async () => {
+        const e: backend.Endpoint = { ...ENDPOINT };
+        const want = backend.of(e);
+        const have = backend.empty();
+
+        await prepare.discoverSecurityDetails("default", want, have, "test-project");
+
+        expect(checkApiStub).to.not.have.been.calledWith("test-project", "iam.googleapis.com");
+        expect(checkApiStub).to.not.have.been.calledWith(
+          "test-project",
+          "cloudresourcemanager.googleapis.com",
+        );
+      });
+
+      it("should not block deployment if caller lacks permission to check API enablement", async () => {
+        checkApiStub.rejects(
+          new FirebaseError("HTTP Error: 403, PERMISSION_DENIED on serviceusage.services.get", {
+            status: 403,
+          }),
+        );
+
+        const e: backend.Endpoint = { ...ENDPOINT };
+        const want = backend.of(e);
+        want.requiredRoles = ["roles/viewer"];
+        const have = backend.empty();
+
+        const result = await prepare.discoverSecurityDetails("default", want, have, "test-project");
+        expect(result.managedSA).to.equal("firebase-fn-123@test-project.iam.gserviceaccount.com");
+      });
+
+      it("should rethrow unexpected non-permission errors when checking API enablement", async () => {
+        checkApiStub.rejects(new Error("Network timeout"));
+
+        const e: backend.Endpoint = { ...ENDPOINT };
+        const want = backend.of(e);
+        want.requiredRoles = ["roles/viewer"];
+        const have = backend.empty();
+
+        await expect(
+          prepare.discoverSecurityDetails("default", want, have, "test-project"),
+        ).to.be.rejectedWith(Error, "Network timeout");
+      });
+
+      it("should not block unenrollment even if security APIs are disabled", async () => {
+        checkApiStub.resolves(false);
+
+        const e: backend.Endpoint = {
+          ...ENDPOINT,
+          serviceAccount: "firebase-fn-123@project.iam.gserviceaccount.com",
+          labels: {
+            "firebase-declarative-security-etag": "salt-etag",
+          },
+        };
+        const want = backend.of(e);
+        const have = backend.of({
+          ...e,
+          labels: { ...e.labels },
+        });
+
+        const result = await prepare.discoverSecurityDetails("default", want, have, "project");
+        expect(result.existingManagedSA).to.equal(
+          "firebase-fn-123@project.iam.gserviceaccount.com",
+        );
+        expect(e.serviceAccount).to.be.null;
+      });
+    });
+  });
+
+  describe("writeResolvedSecretRefs gating", () => {
+    let sandbox: sinon.SinonSandbox;
+    let writeResolvedSecretRefsStub: sinon.SinonStub;
+
+    beforeEach(() => {
+      sandbox = sinon.createSandbox();
+      sandbox.stub(ensureApiEnabled, "ensure").resolves();
+      sandbox.stub(ensureApiEnabled, "check").resolves(false);
+      sandbox.stub(ensure, "cloudBuildEnabled").resolves();
+      sandbox.stub(functionsConfig, "getFirebaseConfig").resolves({ projectId: "test-project" });
+      sandbox.stub(backend, "existingBackend").resolves(backend.empty());
+      sandbox.stub(backend, "checkAvailability").resolves();
+      sandbox.stub(runtimes, "getRuntimeDelegate").resolves({
+        language: "nodejs",
+        runtime: latest("nodejs"),
+        bin: "node",
+        validate: sandbox.stub().resolves(),
+        build: sandbox.stub().resolves(),
+        watch: sandbox.stub().resolves(() => Promise.resolve()),
+        discoverBuild: sandbox.stub().resolves(build.empty()),
+      });
+      sandbox.stub(functionsEnv, "loadUserEnvs").returns({});
+      sandbox.stub(functionsEnv, "writeResolvedParams");
+      writeResolvedSecretRefsStub = sandbox.stub(functionsEnv, "writeResolvedSecretRefs");
+      sandbox.stub(functionsEnv, "hasUserEnvs").returns(false);
+      sandbox.stub(build, "resolveBackend").resolves({
+        backend: backend.empty(),
+        envs: {},
+        secretRefs: { MY_SECRET: "MY_SECRET:latest" },
+      });
+    });
+
+    afterEach(() => {
+      experiments.setEnabled("secretEnvParams", null);
+      experiments.setEnabled("writeDefaultSecretBindings", null);
+      sandbox.restore();
+    });
+
+    function createDeployOptions(): Options {
+      return {
+        project: "test-project",
+        projectNumber: "123456789",
+        config: {
+          src: {
+            functions: [{ source: "functions", codebase: "default" }],
+          },
+          path: (p: string) => `/mock/project/${p}`,
+          projectDir: "/mock/project",
+        },
+      } as unknown as Options;
+    }
+
+    it("writes resolved secret refs when both secretEnvParams and writeDefaultSecretBindings are enabled", async () => {
+      experiments.setEnabled("secretEnvParams", true);
+      experiments.setEnabled("writeDefaultSecretBindings", true);
+
+      await prepare.prepare({} as args.Context, createDeployOptions(), {} as args.Payload);
+
+      expect(writeResolvedSecretRefsStub).to.have.been.calledOnceWith(
+        { MY_SECRET: "MY_SECRET:latest" },
+        {},
+        sinon.match.object,
+      );
+    });
+
+    it("does not write resolved secret refs when writeDefaultSecretBindings is disabled", async () => {
+      experiments.setEnabled("secretEnvParams", true);
+      experiments.setEnabled("writeDefaultSecretBindings", false);
+
+      await prepare.prepare({} as args.Context, createDeployOptions(), {} as args.Payload);
+
+      expect(writeResolvedSecretRefsStub).to.not.have.been.called;
+    });
+
+    it("does not write resolved secret refs when secretEnvParams is disabled", async () => {
+      experiments.setEnabled("secretEnvParams", false);
+      experiments.setEnabled("writeDefaultSecretBindings", true);
+
+      await prepare.prepare({} as args.Context, createDeployOptions(), {} as args.Payload);
+
+      expect(writeResolvedSecretRefsStub).to.not.have.been.called;
     });
   });
 });

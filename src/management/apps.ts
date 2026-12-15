@@ -85,6 +85,12 @@ export async function getPlatform(appDir: string, config: Config) {
 Please follow the link below to set up firebase for your Flutter app:
 https://firebase.google.com/docs/flutter/setup
     `);
+  } else if (targetPlatform === Platform.UNITY) {
+    logWarning(`Detected ${targetPlatform} app in directory ${appDir}`);
+    throw new FirebaseError(`Unity is not supported by apps:configure.
+Please follow the link below to set up firebase for your Unity app:
+https://firebase.google.com/docs/unity/setup
+    `);
   } else {
     logSuccess(`Detected ${targetPlatform} app in directory ${appDir}`);
   }
@@ -187,14 +193,16 @@ export async function getSdkOutputPath(
   config: AppsInitOptions,
 ): Promise<string> {
   switch (platform) {
-    case AppPlatform.ANDROID:
+    case AppPlatform.ANDROID: {
       const androidPath = await findIntelligentPathForAndroid(appDir, config);
       return path.join(androidPath, "google-services.json");
+    }
     case AppPlatform.WEB:
       return path.join(appDir, "firebase-js-config.json");
-    case AppPlatform.IOS:
+    case AppPlatform.IOS: {
       const iosPath = await findIntelligentPathForIOS(appDir, config);
       return path.join(iosPath, "GoogleService-Info.plist");
+    }
   }
   throw new FirebaseError("Platform " + platform.toString() + " is not supported yet.");
 }

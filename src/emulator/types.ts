@@ -1,5 +1,6 @@
 import { ChildProcess } from "child_process";
-import { EventEmitter } from "events";
+
+import { getErrStack } from "../error";
 
 export enum Emulators {
   AUTH = "auth",
@@ -36,12 +37,6 @@ export const DOWNLOADABLE_EMULATORS = [
   Emulators.DATACONNECT,
 ];
 
-export type ImportExportEmulators =
-  | Emulators.FIRESTORE
-  | Emulators.DATABASE
-  | Emulators.AUTH
-  | Emulators.STORAGE
-  | Emulators.DATACONNECT;
 export const IMPORT_EXPORT_EMULATORS = [
   Emulators.FIRESTORE,
   Emulators.DATABASE,
@@ -175,6 +170,7 @@ export interface EmulatorDownloadOptions {
   remoteUrl: string;
   expectedSize: number;
   expectedChecksum: string;
+  expectedChecksumSHA256: string;
   namePrefix: string;
   skipChecksumAndSize?: boolean;
   skipCache?: boolean;
@@ -185,7 +181,7 @@ export interface EmulatorUpdateDetails {
   version: string;
   expectedSize: number;
   expectedChecksum: string;
-  expectedChecksumSHA256: string; // TODO: Use this for validation within the CLI as well.
+  expectedChecksumSHA256: string;
   remoteUrl: string;
   downloadPathRelativeToCacheDir: string;
   binaryPathRelativeToCacheDir?: string;
@@ -256,29 +252,6 @@ export class EmulatorLog {
     });
   }
 
-  static waitForLog(
-    emitter: EventEmitter,
-    level: string,
-    type: string,
-    filter?: (el: EmulatorLog) => boolean,
-  ): Promise<EmulatorLog> {
-    return new Promise((resolve) => {
-      const listener = (el: EmulatorLog) => {
-        const levelTypeMatch = el.level === level && el.type === type;
-        let filterMatch = true;
-        if (filter) {
-          filterMatch = filter(el);
-        }
-
-        if (levelTypeMatch && filterMatch) {
-          emitter.removeListener("log", listener);
-          resolve(el);
-        }
-      };
-      emitter.on("log", listener);
-    });
-  }
-
   static fromJSON(json: string): EmulatorLog {
     let parsedLog;
     let isNotJSON = false;
@@ -327,11 +300,13 @@ export class EmulatorLog {
   }
 
   toString(): string {
-    return this.toStringCore(false);
-  }
-
-  toPrettyString(): string {
-    return this.toStringCore(true);
+    return JSON.stringify({
+      timestamp: this.timestamp,
+      level: this.level,
+      text: this.text,
+      data: this.data,
+      type: this.type,
+    });
   }
 
   /**
@@ -357,12 +332,15 @@ export class EmulatorLog {
 
     EmulatorLog.WAITING_FOR_FLUSH = true;
     if (process.send) {
-      // For some reason our node.d.ts file does not include the version of subprocess.send() with a callback
-      // but the node docs assert that it has an optional callback.
       // https://nodejs.org/api/child_process.html#child_process_subprocess_send_message_sendhandle_options_callback
-      (process.send as any)(nextMsg, undefined, {}, (err: any) => {
+      process.send(nextMsg, undefined, {}, (err: Error | null) => {
         if (err) {
-          process.stderr.write(err);
+          // process.send() hands the callback an Error object, which stream.write()
+          // rejects -- writing it directly throws and destroys the original error.
+          process.stderr.write(`${getErrStack(err)}\n`);
+          // Clear the buffer to prevent flooding stderr with duplicate stack traces
+          // for subsequent messages when the IPC channel is permanently broken.
+          EmulatorLog.LOG_BUFFER = [];
         }
 
         EmulatorLog.WAITING_FOR_FLUSH = EmulatorLog.LOG_BUFFER.length > 0;
@@ -373,20 +351,6 @@ export class EmulatorLog {
         "subprocess.send() is undefined, cannot communicate with Functions Runtime.",
       );
     }
-  }
-
-  private toStringCore(pretty = false): string {
-    return JSON.stringify(
-      {
-        timestamp: this.timestamp,
-        level: this.level,
-        text: this.text,
-        data: this.data,
-        type: this.type,
-      },
-      undefined,
-      pretty ? 2 : 0,
-    );
   }
 }
 

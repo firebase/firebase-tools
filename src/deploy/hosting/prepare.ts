@@ -114,6 +114,8 @@ export async function prepare(
     return Promise.resolve();
   }
 
+  await api.ensureApiEnabled(context.projectId);
+
   const versions = await Promise.all(
     configs.map(async (config) => {
       // Get the site to confirm that it exists on this project
@@ -152,7 +154,7 @@ export async function prepare(
         trackGA4("hosting_version", {
           framework: config.webFramework || "classic",
         }),
-        api.createVersion(config.site, version),
+        api.createVersion(context.projectId, config.site, version),
       ]);
       return versionName;
     }),

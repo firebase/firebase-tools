@@ -10,6 +10,8 @@ import * as lifecycle from "../deploy/functions/release/lifecycle";
 import { FirebaseError } from "../error";
 import { Options } from "../options";
 import * as requirePermissions from "../requirePermissions";
+import * as experiments from "../experiments";
+import * as ensureApiEnabled from "../ensureApiEnabled";
 
 describe("functions:lifecycle commands", () => {
   let sandbox: sinon.SinonSandbox;
@@ -36,6 +38,7 @@ describe("functions:lifecycle commands", () => {
   });
 
   afterEach(() => {
+    experiments.setEnabled("kits", null);
     sandbox.restore();
   });
 
@@ -43,7 +46,7 @@ describe("functions:lifecycle commands", () => {
     it("should throw FirebaseError if codebase is not defined in firebase.json", async () => {
       await expect(loadCodebaseBuild("non-existent", options)).to.be.rejectedWith(
         FirebaseError,
-        'Codebase "non-existent" is not defined in firebase.json.',
+        "No functions config found for codebase or kit instance non-existent",
       );
     });
 
@@ -60,12 +63,60 @@ describe("functions:lifecycle commands", () => {
           },
         },
       };
-      sandbox.stub(prepare, "loadCodebases").resolves({
+      const loadCodebasesStub = sandbox.stub(prepare, "loadCodebases").resolves({
         "my-codebase": mockBuild,
       });
 
       const build = await loadCodebaseBuild("my-codebase", options);
       expect(build).to.deep.equal(mockBuild);
+      expect(loadCodebasesStub).to.have.been.calledOnceWithExactly(
+        sinon.match.array,
+        options,
+        sinon.match.object,
+        sinon.match.object,
+        [{ codebase: "my-codebase" }],
+      );
+    });
+
+    it("should load function kit instance build without checking runtime config", async () => {
+      experiments.setEnabled("kits", true);
+      options.config.src.functions = [
+        { codebase: "my-codebase", source: "functions" },
+        {
+          kit: "my-kit",
+          source: "kits/my-kit",
+          instances: {
+            inst1: "configs/inst1",
+          },
+        },
+      ];
+      const mockBuild = {
+        requiredAPIs: [],
+        endpoints: {},
+        params: [],
+        lifecycleHooks: {
+          afterFirstDeploy: {
+            task: {
+              function: "kit-inst1-myTask",
+            },
+          },
+        },
+      };
+      const ensureCheckStub = sandbox.stub(ensureApiEnabled, "check");
+      const loadCodebasesStub = sandbox.stub(prepare, "loadCodebases").resolves({
+        inst1: mockBuild,
+      });
+
+      const build = await loadCodebaseBuild("inst1", options);
+      expect(build).to.deep.equal(mockBuild);
+      expect(ensureCheckStub).to.not.have.been.called;
+      expect(loadCodebasesStub).to.have.been.calledOnceWithExactly(
+        sinon.match.array,
+        options,
+        sinon.match.object,
+        sinon.match.object,
+        [{ codebase: "inst1" }],
+      );
     });
   });
 
@@ -78,10 +129,14 @@ describe("functions:lifecycle commands", () => {
       };
       const mockBackend = backend.empty();
 
-      await expect(lifecycle.executeHook("afterFirstDeploy", hook, mockBackend)).to.be.rejectedWith(
-        FirebaseError,
-        'Lifecycle hook action type "call" is not supported.',
-      );
+      await expect(
+        lifecycle.executeHook({
+          event: "afterFirstDeploy",
+          hook,
+          backendSpec: mockBackend,
+          codebase: "my-codebase",
+        }),
+      ).to.be.rejectedWith(FirebaseError, 'Lifecycle hook action type "call" is not supported.');
     });
   });
 
@@ -158,26 +213,188 @@ describe("functions:lifecycle commands", () => {
         );
       });
 
-      it("should execute hook successfully", async () => {
+      it("should execute hook successfully with endpoints scoped to the codebase", async () => {
         const mockHook = { task: { function: "myTask" } };
+        const sameCodebaseEp: backend.Endpoint = {
+          id: "myTask",
+          project: "test-project",
+          region: "us-central1",
+          entryPoint: "myTask",
+          platform: "gcfv2",
+          runtime: "nodejs20",
+          codebase: "my-codebase",
+          taskQueueTrigger: {},
+        };
+        const otherCodebaseEp: backend.Endpoint = {
+          ...sameCodebaseEp,
+          id: "otherTask",
+          entryPoint: "otherTask",
+          codebase: "other-codebase",
+        };
+        const undeclaredSameCodebaseEp: backend.Endpoint = {
+          ...sameCodebaseEp,
+          id: "staleTask",
+          entryPoint: "staleTask",
+          codebase: "my-codebase",
+        };
         loadCodebaseBuildStub.resolves({
+          endpoints: { myTask: {} },
           lifecycleHooks: {
             afterFirstDeploy: mockHook,
           },
         });
 
-        const mockExistingBackend = backend.empty();
+        const mockExistingBackend = backend.of(
+          sameCodebaseEp,
+          otherCodebaseEp,
+          undeclaredSameCodebaseEp,
+        );
         sandbox.stub(backend, "existingBackend").resolves(mockExistingBackend);
         const executeHookStub = sandbox.stub(lifecycle, "executeHook").resolves();
 
         const { command: runCommand } = require("./functions-lifecycle-run");
         await runCommand.runner()("afterFirstDeploy", "my-codebase", options);
 
-        expect(executeHookStub).to.have.been.calledWith(
-          "afterFirstDeploy",
-          mockHook,
-          mockExistingBackend,
+        expect(executeHookStub).to.have.been.calledOnceWithExactly({
+          event: "afterFirstDeploy",
+          hook: mockHook,
+          backendSpec: backend.of(sameCodebaseEp),
+          codebase: "my-codebase",
+        });
+      });
+
+      it("should reject hook targeting an endpoint from another codebase", async () => {
+        const mockHook = { task: { function: "otherTask" } };
+        const otherCodebaseEp: backend.Endpoint = {
+          id: "otherTask",
+          project: "test-project",
+          region: "us-central1",
+          entryPoint: "otherTask",
+          platform: "gcfv2",
+          runtime: "nodejs20",
+          codebase: "other-codebase",
+          taskQueueTrigger: {},
+          uri: "https://us-central1-test-project.cloudfunctions.net/otherTask",
+        };
+        loadCodebaseBuildStub.resolves({
+          endpoints: { otherTask: {} },
+          lifecycleHooks: {
+            afterFirstDeploy: mockHook,
+          },
+        });
+
+        sandbox.stub(backend, "existingBackend").resolves(backend.of(otherCodebaseEp));
+
+        const { command: runCommand } = require("./functions-lifecycle-run");
+        await expect(
+          runCommand.runner()("afterFirstDeploy", "my-codebase", options),
+        ).to.be.rejectedWith(
+          FirebaseError,
+          'Target endpoint "otherTask" not found in codebase "my-codebase" for lifecycle hook. ' +
+            'Ensure the function is defined and deployed in codebase "my-codebase" (firebase deploy --only functions:my-codebase).',
         );
+      });
+
+      it("should exclude unlabeled endpoints when running for a non-default codebase", async () => {
+        const mockHook = { task: { function: "unlabeledTask" } };
+        const unlabeledEp: backend.Endpoint = {
+          id: "unlabeledTask",
+          project: "test-project",
+          region: "us-central1",
+          entryPoint: "unlabeledTask",
+          platform: "gcfv2",
+          runtime: "nodejs20",
+          taskQueueTrigger: {},
+          uri: "https://us-central1-test-project.cloudfunctions.net/unlabeledTask",
+        };
+        loadCodebaseBuildStub.resolves({
+          endpoints: { unlabeledTask: {} },
+          lifecycleHooks: {
+            afterFirstDeploy: mockHook,
+          },
+        });
+
+        sandbox.stub(backend, "existingBackend").resolves(backend.of(unlabeledEp));
+
+        const { command: runCommand } = require("./functions-lifecycle-run");
+        await expect(
+          runCommand.runner()("afterFirstDeploy", "my-codebase", options),
+        ).to.be.rejectedWith(
+          FirebaseError,
+          'Target endpoint "unlabeledTask" not found in codebase "my-codebase" for lifecycle hook. ' +
+            'Ensure the function is defined and deployed in codebase "my-codebase" (firebase deploy --only functions:my-codebase).',
+        );
+      });
+
+      it("should reject hook when codebase build declares no endpoints", async () => {
+        const mockHook = { task: { function: "myTask" } };
+        const sameCodebaseEp: backend.Endpoint = {
+          id: "myTask",
+          project: "test-project",
+          region: "us-central1",
+          entryPoint: "myTask",
+          platform: "gcfv2",
+          runtime: "nodejs20",
+          codebase: "my-codebase",
+          taskQueueTrigger: {},
+          uri: "https://us-central1-test-project.cloudfunctions.net/myTask",
+        };
+        loadCodebaseBuildStub.resolves({
+          endpoints: {},
+          lifecycleHooks: {
+            afterFirstDeploy: mockHook,
+          },
+        });
+
+        sandbox.stub(backend, "existingBackend").resolves(backend.of(sameCodebaseEp));
+
+        const { command: runCommand } = require("./functions-lifecycle-run");
+        await expect(
+          runCommand.runner()("afterFirstDeploy", "my-codebase", options),
+        ).to.be.rejectedWith(
+          FirebaseError,
+          'Target endpoint "myTask" not found in codebase "my-codebase" for lifecycle hook. ' +
+            'Ensure the function is defined and deployed in codebase "my-codebase" (firebase deploy --only functions:my-codebase).',
+        );
+      });
+
+      it("should include endpoints without codebase label when running for default codebase", async () => {
+        const mockHook = { task: { function: "defaultTask" } };
+        const unlabeledEp: backend.Endpoint = {
+          id: "defaultTask",
+          project: "test-project",
+          region: "us-central1",
+          entryPoint: "defaultTask",
+          platform: "gcfv2",
+          runtime: "nodejs20",
+          taskQueueTrigger: {},
+        };
+        const undeclaredUnlabeledEp: backend.Endpoint = {
+          ...unlabeledEp,
+          id: "externalTask",
+          entryPoint: "externalTask",
+        };
+        loadCodebaseBuildStub.resolves({
+          endpoints: { defaultTask: {} },
+          lifecycleHooks: {
+            afterFirstDeploy: mockHook,
+          },
+        });
+
+        sandbox
+          .stub(backend, "existingBackend")
+          .resolves(backend.of(unlabeledEp, undeclaredUnlabeledEp));
+        const executeHookStub = sandbox.stub(lifecycle, "executeHook").resolves();
+
+        const { command: runCommand } = require("./functions-lifecycle-run");
+        await runCommand.runner()("afterFirstDeploy", "default", options);
+
+        expect(executeHookStub).to.have.been.calledOnceWithExactly({
+          event: "afterFirstDeploy",
+          hook: mockHook,
+          backendSpec: backend.of(unlabeledEp),
+          codebase: "default",
+        });
       });
     });
   });

@@ -534,7 +534,10 @@ describe("validate", () => {
           },
         };
         expect(() => validate.endpointsAreValid(want)).to.throw(
-          /Target endpoint "nonexistent" not found in backend for lifecycle hook "afterFirstDeploy"/,
+          /Target endpoint "nonexistent" not found in codebase "default" for lifecycle hook "afterFirstDeploy"/,
+        );
+        expect(() => validate.endpointsAreValid(want, "my-codebase")).to.throw(
+          /Target endpoint "nonexistent" not found in codebase "my-codebase" for lifecycle hook "afterFirstDeploy"/,
         );
       });
 
@@ -602,7 +605,7 @@ describe("validate", () => {
         want.lifecycleHooks = {
           afterFirstDeploy: {
             http: {
-              url: "https://example.com/hook",
+              function: "myfunc",
             },
           },
         };
@@ -610,6 +613,64 @@ describe("validate", () => {
           /Lifecycle hook action type "http" is not supported in the CLI yet./,
         );
       });
+    });
+  });
+
+  describe("noGenerationDowngrades", () => {
+    const ENDPOINT_BASE: backend.Endpoint = {
+      platform: "gcfv1",
+      id: "id",
+      region: "us-east1",
+      project: "project",
+      entryPoint: "func",
+      runtime: "nodejs16",
+      httpsTrigger: {},
+    };
+
+    it("rejects downgrading an existing gcfv2 function to gcfv1", () => {
+      const want = { default: backend.of(ENDPOINT_BASE) };
+      const have = backend.of({ ...ENDPOINT_BASE, platform: "gcfv2", cpu: 1 });
+
+      expect(() => validate.noGenerationDowngrades(want, have)).to.throw(
+        /cannot be downgraded from GCFv2 to GCFv1/,
+      );
+    });
+
+    it("rejects redeploying an existing Cloud Run service as gcfv1", () => {
+      const want = { default: backend.of(ENDPOINT_BASE) };
+      const have = backend.of({ ...ENDPOINT_BASE, platform: "run", cpu: 1 });
+
+      expect(() => validate.noGenerationDowngrades(want, have)).to.throw(
+        /cannot be downgraded from Cloud Run to GCFv1/,
+      );
+    });
+
+    it("reports every downgraded function, not just the first", () => {
+      const want = {
+        one: backend.of({ ...ENDPOINT_BASE, id: "a" }),
+        two: backend.of({ ...ENDPOINT_BASE, id: "b" }),
+      };
+      const have = backend.of(
+        { ...ENDPOINT_BASE, id: "a", platform: "gcfv2" },
+        { ...ENDPOINT_BASE, id: "b", platform: "run" },
+      );
+
+      let err: unknown;
+      try {
+        validate.noGenerationDowngrades(want, have);
+      } catch (e: unknown) {
+        err = e;
+      }
+
+      expect(err).to.be.instanceOf(FirebaseError);
+      expect((err as FirebaseError).message).to.match(/a\(us-east1\)[\s\S]*GCFv2/);
+      expect((err as FirebaseError).message).to.match(/b\(us-east1\)[\s\S]*Cloud Run/);
+    });
+
+    it("allows a gcfv1 function that does not exist yet", () => {
+      const want = { default: backend.of(ENDPOINT_BASE) };
+
+      expect(() => validate.noGenerationDowngrades(want, backend.empty())).to.not.throw();
     });
   });
 
@@ -709,19 +770,19 @@ describe("validate", () => {
       secretVersionStub.restore();
     });
 
-    it("passes validation with empty backend", () => {
-      expect(validate.secretsAreValid(project, backend.empty())).to.not.be.rejected;
+    it("passes validation with empty backend", async () => {
+      await expect(validate.secretsAreValid(project, backend.empty())).to.not.be.rejected;
     });
 
-    it("passes validation with no secret env vars", () => {
+    it("passes validation with no secret env vars", async () => {
       const b = backend.of({
         ...ENDPOINT,
         platform: "gcfv2",
       });
-      expect(validate.secretsAreValid(project, b)).to.not.be.rejected;
+      await expect(validate.secretsAreValid(project, b)).to.not.be.rejected;
     });
 
-    it("fails validation given non-existent secret version", () => {
+    it("fails validation given non-existent secret version", async () => {
       secretVersionStub.rejects({ reason: "Secret version does not exist" });
 
       const b = backend.of({
@@ -735,13 +796,13 @@ describe("validate", () => {
           },
         ],
       });
-      expect(validate.secretsAreValid(project, b)).to.be.rejectedWith(
+      await expect(validate.secretsAreValid(project, b)).to.be.rejectedWith(
         FirebaseError,
         /Failed to validate secret version/,
       );
     });
 
-    it("fails validation given non-existent secret version", () => {
+    it("fails validation given non-existent secret version", async () => {
       secretVersionStub.rejects({ reason: "Secret version does not exist" });
 
       const b = backend.of({
@@ -755,13 +816,13 @@ describe("validate", () => {
           },
         ],
       });
-      expect(validate.secretsAreValid(project, b)).to.be.rejectedWith(
+      await expect(validate.secretsAreValid(project, b)).to.be.rejectedWith(
         FirebaseError,
         /Failed to validate secret versions/,
       );
     });
 
-    it("fails validation given disabled secret version", () => {
+    it("fails validation given disabled secret version", async () => {
       secretVersionStub.resolves({
         secret,
         versionId: "1",
@@ -779,7 +840,7 @@ describe("validate", () => {
           },
         ],
       });
-      expect(validate.secretsAreValid(project, b)).to.be.rejectedWith(
+      await expect(validate.secretsAreValid(project, b)).to.be.rejectedWith(
         FirebaseError,
         /Failed to validate secret versions/,
       );

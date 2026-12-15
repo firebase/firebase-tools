@@ -2,6 +2,7 @@ import { expect } from "chai";
 import nock from "../test/helpers/nock";
 
 import { resourceManagerOrigin } from "../api";
+import { FirebaseError } from "../error";
 import * as iam from "./iam";
 
 const BINDING = {
@@ -10,6 +11,10 @@ const BINDING = {
 };
 
 describe("iam", () => {
+  afterEach(() => {
+    nock.cleanAll();
+  });
+
   describe("mergeBindings", () => {
     it("should not update the policy when the bindings are present", () => {
       const policy = {
@@ -53,6 +58,67 @@ describe("iam", () => {
 
       expect(updated).to.be.true;
       expect(policy.bindings).to.deep.equal([BINDING]);
+    });
+
+    it("should initialize bindings when policy.bindings is undefined", () => {
+      const policy = {
+        etag: "etag",
+        version: 3,
+      } as unknown as iam.Policy;
+
+      const updated = iam.mergeBindings(policy, [BINDING]);
+
+      expect(updated).to.be.true;
+      expect(policy.bindings).to.deep.equal([BINDING]);
+    });
+
+    it("should not merge an unconditional binding into an existing conditional binding", () => {
+      const conditionalBinding: iam.Binding = {
+        role: "some/role",
+        members: ["conditionaluser"],
+        condition: {
+          title: "temporary",
+          expression: "request.time < timestamp('2030-01-01T00:00:00Z')",
+        },
+      };
+      const policy: iam.Policy = {
+        etag: "etag",
+        version: 3,
+        bindings: [conditionalBinding],
+      };
+
+      const updated = iam.mergeBindings(policy, [
+        { role: "some/role", members: ["unconditionaluser"] },
+      ]);
+
+      expect(updated).to.be.true;
+      expect(policy.bindings).to.deep.equal([
+        conditionalBinding,
+        { role: "some/role", members: ["unconditionaluser"] },
+      ]);
+    });
+  });
+
+  describe("isRetryableIamError", () => {
+    it("should return true for HTTP 409 conflict errors", () => {
+      const err = new FirebaseError("Conflict", { status: 409 });
+      expect(iam.isRetryableIamError(err)).to.be.true;
+    });
+
+    it("should return true for HTTP 400 service account replication lag errors", () => {
+      const err = new FirebaseError(
+        "Service account service-123@gcp-sa-crashlytics.iam.gserviceaccount.com does not exist.",
+        { status: 400 },
+      );
+      expect(iam.isRetryableIamError(err)).to.be.true;
+    });
+
+    it("should return false for non-retryable 400, 403, or 500 errors", () => {
+      expect(iam.isRetryableIamError(new FirebaseError("Role does not exist.", { status: 400 }))).to
+        .be.false;
+      expect(iam.isRetryableIamError(new FirebaseError("Forbidden", { status: 403 }))).to.be.false;
+      expect(iam.isRetryableIamError(new FirebaseError("Server Error", { status: 500 }))).to.be
+        .false;
     });
   });
 
@@ -106,10 +172,6 @@ describe("iam", () => {
     const EMAIL = `${ACCOUNT_ID}@${PROJECT_ID}.iam.gserviceaccount.com`;
     const DISPLAY_NAME = "Test Account";
     const DESCRIPTION = "Test Description";
-
-    afterEach(() => {
-      nock.cleanAll();
-    });
 
     describe("createServiceAccount", () => {
       it("should create a service account", async () => {
@@ -276,6 +338,32 @@ describe("iam", () => {
         const name = await iam.generateManagedServiceAccountName(PROJECT_ID, "firebase-fn");
         expect(name).to.match(/^firebase-fn-\d{10}$/);
         expect(nock.isDone()).to.be.true;
+      });
+    });
+
+    describe("computeRolesEtag", () => {
+      it("should return a 32-character base38 hash starting with [a-z]", () => {
+        const etag = iam.computeRolesEtag(["roles/viewer"]);
+        expect(etag).to.have.lengthOf(32);
+        expect(etag).to.match(/^[a-z][a-z0-9_-]{31}$/);
+      });
+
+      it("should be deterministic regardless of role order", () => {
+        const etag1 = iam.computeRolesEtag(["roles/viewer", "roles/editor"]);
+        const etag2 = iam.computeRolesEtag(["roles/editor", "roles/viewer"]);
+        expect(etag1).to.equal(etag2);
+      });
+
+      it("should be deterministic regardless of duplicate roles", () => {
+        const etag1 = iam.computeRolesEtag(["roles/viewer"]);
+        const etag2 = iam.computeRolesEtag(["roles/viewer", "roles/viewer"]);
+        expect(etag1).to.equal(etag2);
+      });
+
+      it("should produce different etags for different role sets", () => {
+        const etag1 = iam.computeRolesEtag(["roles/viewer"]);
+        const etag2 = iam.computeRolesEtag(["roles/editor"]);
+        expect(etag1).to.not.equal(etag2);
       });
     });
   });

@@ -2,17 +2,12 @@ import { resourceManagerOrigin, iamOrigin } from "../api";
 import { logger } from "../logger";
 import { Client } from "../apiv2";
 import * as utils from "../utils";
-import { FirebaseError, getErrStatus } from "../error";
+import { FirebaseError, getErrMsg, getErrStatus } from "../error";
 // Note: build configuration does not support synthetic default imports for JSON files at runtime.
 import * as knownRoles from "./knownRoles.json";
 import * as crypto from "crypto";
 
 const apiClient = new Client({ urlPrefix: iamOrigin(), apiVersion: "v1" });
-
-/** Returns the default cloud build service agent */
-export function getDefaultCloudBuildServiceAgent(projectNumber: string): string {
-  return `${projectNumber}@cloudbuild.gserviceaccount.com`;
-}
 
 // IAM Policy
 // https://cloud.google.com/resource-manager/reference/rest/Shared.Types/Policy
@@ -233,11 +228,31 @@ export async function testIamPermissions(
   );
 }
 
+/**
+ * Determines whether an IAM policy modification error is transient and safe to retry
+ * (HTTP 409 concurrent policy etag conflict, or HTTP 400 service account replication lag).
+ */
+export function isRetryableIamError(err: unknown): boolean {
+  const status = getErrStatus(err);
+  if (status === 409) {
+    return true;
+  }
+  const msg = getErrMsg(err).toLowerCase();
+  const hasSa = msg.includes("service account") || msg.includes("serviceaccount");
+  if (status === 400 && hasSa && msg.includes("does not exist")) {
+    return true;
+  }
+  return false;
+}
+
 /** Helper to merge all required bindings into the IAM policy, returns boolean if the policy has been updated */
 export function mergeBindings(policy: Policy, requiredBindings: Binding[]): boolean {
   let updated = false;
+  policy.bindings = policy.bindings || [];
   for (const requiredBinding of requiredBindings) {
-    const match = policy.bindings.find((b) => b.role === requiredBinding.role);
+    const match = policy.bindings.find(
+      (b) => b.role === requiredBinding.role && !b.condition && !requiredBinding.condition,
+    );
     if (!match) {
       updated = true;
       policy.bindings.push(requiredBinding);
@@ -329,24 +344,15 @@ export async function generateManagedServiceAccountName(
   throw new FirebaseError("Failed to generate a unique service account name after 10 attempts.");
 }
 
-/** Computes a base38 label etag formatted as <random 10 char salt>-<base38 hash>. */
-export function computeRolesEtag(roles: string[], existingSalt?: string): string {
+/** Computes a deterministic base38 label etag from required roles, starting with [a-z]. */
+export function computeRolesEtag(roles: string[]): string {
+  const ALPHA_CHARS = "abcdefghijklmnopqrstuvwxyz";
   const BASE38_CHARS = "abcdefghijklmnopqrstuvwxyz0123456789-_";
-  let salt = existingSalt;
-  if (!salt) {
-    salt = String.fromCharCode(97 + Math.floor(Math.random() * 26)); // a-z
-    for (let i = 0; i < 9; i++) {
-      salt += BASE38_CHARS[Math.floor(Math.random() * 38)];
-    }
+  const sorted = Array.from(new Set(roles)).sort();
+  const hashBuffer = crypto.createHash("sha256").update(sorted.join(",")).digest();
+  let hashStr = ALPHA_CHARS[hashBuffer[0] % ALPHA_CHARS.length];
+  for (let i = 1; i < hashBuffer.length; i++) {
+    hashStr += BASE38_CHARS[hashBuffer[i] % BASE38_CHARS.length];
   }
-  const sorted = Array.from(roles).sort();
-  const hashBuffer = crypto
-    .createHash("sha256")
-    .update(salt + sorted.join(","))
-    .digest();
-  let hashStr = "";
-  for (const byte of hashBuffer) {
-    hashStr += BASE38_CHARS[byte % 38];
-  }
-  return `${salt}-${hashStr.substring(0, 52)}`;
+  return hashStr;
 }

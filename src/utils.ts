@@ -21,7 +21,6 @@ import { logger, LogLevel } from "./logger";
 import { LogDataOrUndefined } from "./emulator/loggingEmulator";
 import { input, password } from "./prompt";
 import { readTemplateSync } from "./templates";
-import { isVSCodeExtension } from "./vsCodeUtils";
 import { Config } from "./config";
 import { dirExistsSync, fileExistsSync } from "./fsutils";
 import { platform } from "node:os";
@@ -33,7 +32,6 @@ const ERROR_CHAR = IS_WINDOWS ? "!!" : "⬢";
 const THIRTY_DAYS_IN_MILLISECONDS = 30 * 24 * 60 * 60 * 1000;
 
 export const envOverrides: string[] = [];
-export const vscodeEnvVars: { [key: string]: string } = {};
 /**
  * Create a Firebase Console URL for the specified path and project.
  */
@@ -57,15 +55,6 @@ export function getInheritedOption(options: any, key: string): any {
 }
 
 /**
- * Sets the VSCode environment variables to be used by the CLI when called by VSCode
- * @param envVar name of the environment variable
- * @param value value of the environment variable
- */
-export function setVSCodeEnvVars(envVar: string, value: string) {
-  vscodeEnvVars[envVar] = value;
-}
-
-/**
  * Override a value with supplied environment variable if present. A function
  * that returns the environment variable in an acceptable format can be
  * proivded. If it throws an error, the default value will be used.
@@ -75,8 +64,7 @@ export function envOverride(
   value: string,
   coerce?: (value: string, defaultValue: string) => any,
 ): string {
-  const currentEnvValue =
-    isVSCodeExtension() && vscodeEnvVars[envname] ? vscodeEnvVars[envname] : process.env[envname];
+  const currentEnvValue = process.env[envname];
   if (currentEnvValue && currentEnvValue.length) {
     envOverrides.push(envname);
     if (coerce) {
@@ -404,12 +392,14 @@ export async function promiseWhile<T>(
         if (check(res)) {
           return resolve(res);
         }
-        setTimeout(run, interval);
+        // run catches all errors and routes them to promiseReject
+        setTimeout(() => void run(), interval);
       } catch (err: unknown) {
         return promiseReject(err);
       }
     };
-    run();
+    // run catches all errors and routes them to promiseReject
+    void run();
   });
 }
 
@@ -484,6 +474,59 @@ export async function promiseWithSpinner<T>(action: () => Promise<T>, message: s
 /** Creates a promise that resolves after a given timeout. await to "sleep". */
 export function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+/** Calculates the exponential backoff delay in milliseconds. */
+export function timeToWait(retryNumber: number, delay: number, maxDelay: number): number {
+  return Math.min(delay * Math.pow(2, retryNumber), maxDelay);
+}
+
+/** Creates a promise to wait for the nth exponential backoff delay. */
+export function backoff(retryNumber: number, delay: number, maxDelay: number): Promise<void> {
+  return sleep(timeToWait(retryNumber, delay, maxDelay));
+}
+
+export interface RetryWithBackoffOptions {
+  /**
+   * Predicate determining whether an error is retryable. Required so callers
+   * explicitly define expected transient error conditions rather than blindly retrying fatal errors.
+   */
+  retryPredicate: (err: unknown) => boolean;
+  /** Maximum number of retry attempts before giving up. Default: 0 (matches Throttler). */
+  retries?: number;
+  /** Initial delay in milliseconds for the first retry backoff. Default: 200ms (matches Throttler). */
+  delay?: number;
+  /** Maximum delay cap in milliseconds for any single backoff sleep. Default: 60000ms (matches Throttler). */
+  maxDelay?: number;
+}
+
+/**
+ * Runs an asynchronous operation and retries it with exponential backoff when errors match `retryPredicate`.
+ *
+ * Timing defaults:
+ * - `delay`: 200ms (matches Throttler).
+ * - `maxDelay`: 60000ms (matches Throttler).
+ * - `retries`: 0 (matches Throttler).
+ */
+export async function retryWithBackoff<T>(
+  fn: () => Promise<T>,
+  options: RetryWithBackoffOptions,
+): Promise<T> {
+  const retries = options.retries ?? 0;
+  const delay = options.delay ?? 200;
+  const maxDelay = options.maxDelay ?? 60000;
+
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await fn();
+    } catch (err: unknown) {
+      if (attempt < retries && options.retryPredicate(err)) {
+        await backoff(attempt, delay, maxDelay);
+        continue;
+      }
+      throw err;
+    }
+  }
 }
 
 /**
@@ -896,27 +939,6 @@ export function readSecretValue(prompt: string, dataFile?: string): Promise<stri
 }
 
 /**
- * Updates or creates a .gitignore file with the given entries in the given path
- */
-export function updateOrCreateGitignore(dirPath: string, entries: string[]) {
-  const gitignorePath = path.join(dirPath, ".gitignore");
-
-  if (!fs.existsSync(gitignorePath)) {
-    fs.writeFileSync(gitignorePath, entries.join("\n"));
-    return;
-  }
-
-  let content = fs.readFileSync(gitignorePath, "utf-8");
-  for (const entry of entries) {
-    if (!content.includes(entry)) {
-      content += `\n${entry}\n`;
-    }
-  }
-
-  fs.writeFileSync(gitignorePath, content);
-}
-
-/**
  * Prompts for a directory name, and reprompts if that path does not exist
  * N.B. Moved from the original prompt library to this file because it brings in a lot of
  * dependencies. Moved to "utils" because this file arleady brings in the world.
@@ -1111,7 +1133,7 @@ export function formatFilesize(bytes: number, decimals = 2): string {
   const dm = decimals < 0 ? 0 : decimals;
   const sizes = ["Bytes", "KB", "MB", "GB", "TB", "PB", "EB", "ZB", "YB"];
   const i = Math.min(Math.floor(Math.log(bytes) / Math.log(k)), sizes.length - 1);
-  return parseFloat((bytes / Math.pow(k, i)).toFixed(dm)) + " " + sizes[i];
+  return `${parseFloat((bytes / Math.pow(k, i)).toFixed(dm))} ${sizes[i]}`;
 }
 
 export type Limit = <T>(fn: () => Promise<T>) => Promise<T>;

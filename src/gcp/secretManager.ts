@@ -16,7 +16,7 @@ const SECRET_NAME_REGEX = new RegExp(
 );
 
 // Matches projects/{PROJECT}/secrets/{SECRET}/versions/{latest|VERSION}
-const SECRET_VERSION_NAME_REGEX = new RegExp(
+export const SECRET_VERSION_NAME_REGEX = new RegExp(
   SECRET_NAME_REGEX.source + "\\/versions\\/" + "(?<version>latest|[0-9]+)",
 );
 
@@ -40,7 +40,7 @@ export interface WireSecret {
 type SecretVersionState = "STATE_UNSPECIFIED" | "ENABLED" | "DISABLED" | "DESTROYED";
 
 export interface Replication {
-  automatic?: {};
+  automatic?: Record<string, unknown>;
   userManaged?: {
     replicas: Array<{
       location: string;
@@ -220,6 +220,7 @@ export async function accessSecretVersion(
 ): Promise<string> {
   const res = await client.get<AccessSecretVersionResponse>(
     `projects/${projectId}/secrets/${name}/versions/${version}:access`,
+    { skipLog: { resBody: true } },
   );
   return Buffer.from(res.body.payload.data, "base64").toString();
 }
@@ -381,6 +382,7 @@ export async function addVersion(
         data: Buffer.from(payloadData).toString("base64"),
       },
     },
+    { skipLog: { body: true } },
   );
   return {
     ...parseSecretVersionResourceName(res.body.name),

@@ -9,8 +9,7 @@ import { logWarning } from "../utils";
 import { getService } from "../appcheck/api";
 import { Service } from "../appcheck/types";
 import {
-  AI_LOGIC_APP_CHECK_DOCS,
-  AI_LOGIC_ENFORCEMENT_DATE,
+  aiLogicNotEnforcedWarning,
   aliasForServiceId,
   displayNameForServiceId,
   formatEnforcementMode,
@@ -54,9 +53,7 @@ For example:
     logger.info(`Last updated:       ${formatUpdateTime(result.updateTime)}`);
 
     if (isMandatoryFrom(serviceId) && result.enforcementMode !== "ENFORCED") {
-      logWarning(
-        `Starting ${AI_LOGIC_ENFORCEMENT_DATE}, Firebase will automatically enforce App Check for all Gemini API requests via Firebase AI Logic, and App Check cannot be un-enforced for AI Logic. Implement App Check before this date to avoid service interruptions: ${AI_LOGIC_APP_CHECK_DOCS}`,
-      );
+      logWarning(aiLogicNotEnforcedWarning());
     }
 
     return result;
