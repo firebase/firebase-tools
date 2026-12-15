@@ -1,3 +1,4 @@
+import * as clc from "colorette";
 import { ensure } from "../ensureApiEnabled";
 import { FirebaseError, getErrMsg } from "../error";
 import * as experiments from "../experiments";
@@ -20,6 +21,17 @@ export const CRASHLYTICS_SERVICE = "firebasecrashlytics.googleapis.com";
 export const CLIENT_TELEMETRY_SERVICE = "clienttelemetry.googleapis.com";
 export const API_KEYS_SERVICE = "apikeys.googleapis.com";
 export const CLOUD_MONITORING_SERVICE = "monitoring.googleapis.com";
+export const CLOUD_TRACE_SERVICE = "cloudtrace.googleapis.com";
+
+export const CRASHLYTICS_WEB_DOCS_URL =
+  "https://firebase.google.com/docs/crashlytics/web/get-started#add-sdk";
+export const CRASHLYTICS_WEB_BREADCRUMBS_DOCS_URL =
+  "https://github.com/firebase/firebase-js-sdk/blob/main/packages/crashlytics/docs/ADD_BREADCRUMBS.md";
+export const CLOUD_OBSERVABILITY_PRICING_URL =
+  "https://cloud.google.com/products/observability/pricing";
+export const CLOUD_STORAGE_PRICING_URL = "https://cloud.google.com/storage/pricing";
+export const CRASHLYTICS_AGENT_SKILL_COMMAND =
+  "npx skills add firebase/agent-skills --skill firebase-crashlytics";
 
 export interface SetupWebResult {
   config: TelemetryConfig;
@@ -46,6 +58,84 @@ async function resolveAuthenticatedUserEmail(
   }
 }
 
+function logServicePricingDisclosure(breadcrumbsEnabled: boolean): void {
+  const observabilityServices = breadcrumbsEnabled
+    ? "Cloud Logging (crash & telemetry storage) and Cloud Trace (Breadcrumbs)"
+    : "Cloud Logging (crash & telemetry storage)";
+  const lines: readonly string[] = [
+    `  - ${observabilityServices}: ${CLOUD_OBSERVABILITY_PRICING_URL}`,
+    `  - Cloud Storage (source maps): ${CLOUD_STORAGE_PRICING_URL}`,
+  ];
+  logLabeledBullet(
+    "crashlytics",
+    "Crashlytics for Web uses Google Cloud services on the Blaze plan (free tiers may apply):",
+  );
+  logger.info(lines.join("\n"));
+}
+
+function logSetupNextSteps(breadcrumbsEnabled: boolean): void {
+  const lines: readonly string[] = [
+    "",
+    clc.bold("Next steps:"),
+    `  - Follow the setup guide to initialize the Crashlytics Web SDK (including framework router tracking): ${CRASHLYTICS_WEB_DOCS_URL}`,
+    ...(breadcrumbsEnabled
+      ? [`  - Enable Logs & Breadcrumbs in your web app: ${CRASHLYTICS_WEB_BREADCRUMBS_DOCS_URL}`]
+      : []),
+    `  - Using an AI coding agent? Install the Firebase Crashlytics skill: ${CRASHLYTICS_AGENT_SKILL_COMMAND}`,
+  ];
+  logger.info(lines.join("\n"));
+}
+
+async function maybeConfigureEmailAlerts(
+  projectId: string,
+  appId: string,
+  options: SetupWebOptions,
+): Promise<AlertPolicy[] | undefined> {
+  if (options.nonInteractive) {
+    return undefined;
+  }
+
+  const userEmail = await resolveAuthenticatedUserEmail(options);
+  if (!userEmail) {
+    logLabeledWarning(
+      "crashlytics",
+      "Unable to determine authenticated user email for alert setup. You can configure alerts later in the Firebase Console.",
+    );
+    return undefined;
+  }
+
+  const selectedAlerts = await checkbox<AlertType>({
+    message: "Which email alerts would you like to enable? (Optional)",
+    choices: [
+      {
+        name: "New issues (Notify when a new issue is detected)",
+        value: AlertType.ALERT_TYPE_NEW_ISSUE,
+        checked: true,
+      },
+      {
+        name: "Regressed issues (Notify when a closed issue reoccurs)",
+        value: AlertType.ALERT_TYPE_REGRESSED_ISSUE,
+        checked: true,
+      },
+    ],
+  });
+
+  if (selectedAlerts.length === 0) {
+    return undefined;
+  }
+
+  logLabeledBullet("crashlytics", `Setting up Crashlytics email alerts for ${userEmail}...`);
+  try {
+    await ensure(projectId, CLOUD_MONITORING_SERVICE, "crashlytics", false);
+    const alertPolicies = await enableAlerts(projectId, appId, selectedAlerts, userEmail);
+    logLabeledSuccess("crashlytics", "Crashlytics email alerts configured successfully.");
+    return alertPolicies;
+  } catch (err: unknown) {
+    logLabeledWarning("crashlytics", getErrMsg(err));
+    return undefined;
+  }
+}
+
 /**
  * Onboards a Firebase Web App to Crashlytics by enabling required APIs,
  * provisioning Cloud Trace storage, creating a Telemetry Config, and optionally configuring Crashlytics email alerts.
@@ -55,6 +145,9 @@ export async function setupCrashlyticsWeb(
   appId: string,
   options: SetupWebOptions = {},
 ): Promise<SetupWebResult> {
+  const breadcrumbsEnabled = experiments.isEnabled("crashlyticsWebBreadcrumbs");
+  logServicePricingDisclosure(breadcrumbsEnabled);
+
   const billingEnabled = await checkBillingEnabled(projectId);
   if (!billingEnabled && options.nonInteractive) {
     throw new FirebaseError(
@@ -72,8 +165,8 @@ export async function setupCrashlyticsWeb(
     ensure(projectId, CRASHLYTICS_SERVICE, "crashlytics", false),
     ensure(projectId, CLIENT_TELEMETRY_SERVICE, "crashlytics", false),
   ];
-  if (experiments.isEnabled("crashlyticsWebBreadcrumbs")) {
-    requiredApis.push(ensure(projectId, "cloudtrace.googleapis.com", "crashlytics", false));
+  if (breadcrumbsEnabled) {
+    requiredApis.push(ensure(projectId, CLOUD_TRACE_SERVICE, "crashlytics", false));
   }
   await Promise.all(requiredApis);
   logLabeledSuccess("crashlytics", "Telemetry APIs enabled.");
@@ -102,7 +195,7 @@ export async function setupCrashlyticsWeb(
     );
   }
 
-  if (experiments.isEnabled("crashlyticsWebBreadcrumbs")) {
+  if (breadcrumbsEnabled) {
     logLabeledBullet("crashlytics", "Provisioning Cloud Trace storage...");
     try {
       await provisionTraceStorage(projectId);
@@ -116,47 +209,7 @@ export async function setupCrashlyticsWeb(
   const config = await createOrUpdateTelemetryConfig(projectId, appId, 1, options.location);
   logLabeledSuccess("crashlytics", "Crashlytics telemetry configured successfully.");
 
-  if (options.nonInteractive) {
-    return { config };
-  }
-
-  const userEmail = await resolveAuthenticatedUserEmail(options);
-  if (!userEmail) {
-    logLabeledWarning(
-      "crashlytics",
-      "Unable to determine authenticated user email for alert setup. You can configure alerts later in the Firebase Console.",
-    );
-    return { config };
-  }
-
-  const selectedAlerts = await checkbox<AlertType>({
-    message: "Which email alerts would you like to enable? (Optional)",
-    choices: [
-      {
-        name: "New issues (Notify when a new issue is detected)",
-        value: AlertType.ALERT_TYPE_NEW_ISSUE,
-        checked: true,
-      },
-      {
-        name: "Regressed issues (Notify when a closed issue reoccurs)",
-        value: AlertType.ALERT_TYPE_REGRESSED_ISSUE,
-        checked: true,
-      },
-    ],
-  });
-
-  if (selectedAlerts.length === 0) {
-    return { config };
-  }
-
-  logLabeledBullet("crashlytics", `Setting up Crashlytics email alerts for ${userEmail}...`);
-  try {
-    await ensure(projectId, CLOUD_MONITORING_SERVICE, "crashlytics", false);
-    const alertPolicies = await enableAlerts(projectId, appId, selectedAlerts, userEmail);
-    logLabeledSuccess("crashlytics", "Crashlytics email alerts configured successfully.");
-    return { config, alertPolicies };
-  } catch (err: unknown) {
-    logLabeledWarning("crashlytics", getErrMsg(err));
-    return { config };
-  }
+  const alertPolicies = await maybeConfigureEmailAlerts(projectId, appId, options);
+  logSetupNextSteps(breadcrumbsEnabled);
+  return alertPolicies !== undefined ? { config, alertPolicies } : { config };
 }

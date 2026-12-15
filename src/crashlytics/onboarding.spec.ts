@@ -1,5 +1,6 @@
 import { expect } from "chai";
 import * as sinon from "sinon";
+import { stripVTControlCharacters } from "util";
 import nock from "../test/helpers/nock";
 
 import * as onboarding from "./onboarding";
@@ -14,6 +15,7 @@ import * as prompt from "../prompt";
 import * as requireAuth from "../requireAuth";
 import * as cloudtrace from "../gcp/cloudtrace";
 import * as utils from "../utils";
+import { logger } from "../logger";
 import { FirebaseError } from "../error";
 import { AlertType } from "./types";
 
@@ -24,8 +26,10 @@ describe("onboarding", () => {
   let checkBillingStub: sinon.SinonStub;
   let getAppConfigStub: sinon.SinonStub;
   let updateAppApiKeyRestrictionStub: sinon.SinonStub;
+  let logLabeledBulletStub: sinon.SinonStub;
   let logLabeledWarningStub: sinon.SinonStub;
   let logLabeledSuccessStub: sinon.SinonStub;
+  let loggerInfoStub: sinon.SinonStub;
   let checkboxStub: sinon.SinonStub;
   let enableAlertsStub: sinon.SinonStub;
   let requireAuthStub: sinon.SinonStub;
@@ -46,8 +50,10 @@ describe("onboarding", () => {
       apiKey: "fake-api-key-123",
     });
     updateAppApiKeyRestrictionStub = sinon.stub(apikeys, "updateAppApiKeyRestriction").resolves();
+    logLabeledBulletStub = sinon.stub(utils, "logLabeledBullet");
     logLabeledWarningStub = sinon.stub(utils, "logLabeledWarning");
     logLabeledSuccessStub = sinon.stub(utils, "logLabeledSuccess");
+    loggerInfoStub = sinon.stub(logger, "info");
     checkboxStub = sinon
       .stub(prompt, "checkbox")
       .resolves([AlertType.ALERT_TYPE_NEW_ISSUE, AlertType.ALERT_TYPE_REGRESSED_ISSUE]);
@@ -394,5 +400,72 @@ describe("onboarding", () => {
       1,
       "us-central1",
     );
+  });
+
+  const expectedDisclosureWithBreadcrumbs = [
+    `  - Cloud Logging (crash & telemetry storage) and Cloud Trace (Breadcrumbs): ${onboarding.CLOUD_OBSERVABILITY_PRICING_URL}`,
+    `  - Cloud Storage (source maps): ${onboarding.CLOUD_STORAGE_PRICING_URL}`,
+  ].join("\n");
+
+  const expectedNextStepsWithBreadcrumbs = [
+    "",
+    "Next steps:",
+    `  - Follow the setup guide to initialize the Crashlytics Web SDK (including framework router tracking): ${onboarding.CRASHLYTICS_WEB_DOCS_URL}`,
+    `  - Enable Logs & Breadcrumbs in your web app: ${onboarding.CRASHLYTICS_WEB_BREADCRUMBS_DOCS_URL}`,
+    `  - Using an AI coding agent? Install the Firebase Crashlytics skill: ${onboarding.CRASHLYTICS_AGENT_SKILL_COMMAND}`,
+  ].join("\n");
+
+  const expectedDisclosureWithoutBreadcrumbs = [
+    `  - Cloud Logging (crash & telemetry storage): ${onboarding.CLOUD_OBSERVABILITY_PRICING_URL}`,
+    `  - Cloud Storage (source maps): ${onboarding.CLOUD_STORAGE_PRICING_URL}`,
+  ].join("\n");
+
+  const expectedNextStepsWithoutBreadcrumbs = [
+    "",
+    "Next steps:",
+    `  - Follow the setup guide to initialize the Crashlytics Web SDK (including framework router tracking): ${onboarding.CRASHLYTICS_WEB_DOCS_URL}`,
+    `  - Using an AI coding agent? Install the Firebase Crashlytics skill: ${onboarding.CRASHLYTICS_AGENT_SKILL_COMMAND}`,
+  ].join("\n");
+
+  function loggedInfoOutput(): string {
+    return stripVTControlCharacters(
+      loggerInfoStub
+        .getCalls()
+        .map((call) => call.args.map(String).join(" "))
+        .join("\n"),
+    );
+  }
+
+  it("should disclose GCP services and pricing links before billing checks and print Breadcrumbs next steps when crashlyticsWebBreadcrumbs is enabled", async () => {
+    await onboarding.setupCrashlyticsWeb("test-project", "1:123:web:456");
+
+    expect(logLabeledBulletStub).to.have.been.calledWith(
+      "crashlytics",
+      "Crashlytics for Web uses Google Cloud services on the Blaze plan (free tiers may apply):",
+    );
+    expect(logLabeledBulletStub.firstCall.calledBefore(checkBillingStub.firstCall)).to.be.true;
+    expect(loggedInfoOutput()).to.equal(
+      `${expectedDisclosureWithBreadcrumbs}\n${expectedNextStepsWithBreadcrumbs}`,
+    );
+  });
+
+  it("should omit Cloud Trace and Breadcrumbs from disclosure and next steps when crashlyticsWebBreadcrumbs is disabled", async () => {
+    isEnabledStub.withArgs("crashlyticsWebBreadcrumbs").returns(false);
+
+    await onboarding.setupCrashlyticsWeb("test-project", "1:123:web:456");
+
+    expect(loggedInfoOutput()).to.equal(
+      `${expectedDisclosureWithoutBreadcrumbs}\n${expectedNextStepsWithoutBreadcrumbs}`,
+    );
+  });
+
+  it("should still disclose services but skip next steps when setup fails before completion", async () => {
+    checkBillingStub.resolves(false);
+
+    await expect(
+      onboarding.setupCrashlyticsWeb("test-project", "1:123:web:456", { nonInteractive: true }),
+    ).to.be.rejectedWith(FirebaseError);
+
+    expect(loggedInfoOutput()).to.equal(expectedDisclosureWithBreadcrumbs);
   });
 });
