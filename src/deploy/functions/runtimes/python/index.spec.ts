@@ -116,7 +116,7 @@ describe("PythonDelegate", () => {
       expect(message).to.include('"runtime": "python311"');
     });
 
-    it("uses the py launcher and Scripts directory on windows", () => {
+    it("on windows, does not depend on the py launcher or on && and uses the Scripts directory", () => {
       const message = python.buildVersionMismatchMessage(
         "python312",
         "3.11",
@@ -127,8 +127,11 @@ describe("PythonDelegate", () => {
       );
 
       expect(message).to.include(
-        "'py -3.12 -m venv --clear venv && venv\\Scripts\\python -m pip install -r requirements.txt'",
+        "run 'python -m venv --clear venv' using a Python 3.12 interpreter " +
+          "(or 'py -3.12 -m venv --clear venv' if the Python launcher is installed), " +
+          "then 'venv\\Scripts\\python -m pip install -r requirements.txt', in",
       );
+      expect(message).not.to.include("&&");
     });
 
     it("omits the runtime suggestion when the venv's python version isn't a supported runtime", () => {

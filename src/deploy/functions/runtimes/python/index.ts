@@ -124,14 +124,18 @@ export function buildVersionMismatchMessage(
   platform: NodeJS.Platform = process.platform,
   now: Date = new Date(),
 ): string {
-  const recreateCmd =
+  // Windows: the py launcher is optional (absent for Store, MSYS2 and conda installs), and
+  // Windows PowerShell 5.1 has no `&&`, so the two steps are given separately.
+  const recreateInstruction =
     platform === "win32"
-      ? `py -${expected} -m venv --clear ${DEFAULT_VENV_DIR} && ${DEFAULT_VENV_DIR}\\Scripts\\python -m pip install -r requirements.txt`
-      : `python${expected} -m venv --clear ${DEFAULT_VENV_DIR} && ${DEFAULT_VENV_DIR}/bin/python -m pip install -r requirements.txt`;
+      ? `run 'python -m venv --clear ${DEFAULT_VENV_DIR}' using a Python ${expected} interpreter ` +
+        `(or 'py -${expected} -m venv --clear ${DEFAULT_VENV_DIR}' if the Python launcher is installed), ` +
+        `then '${DEFAULT_VENV_DIR}\\Scripts\\python -m pip install -r requirements.txt',`
+      : `run 'python${expected} -m venv --clear ${DEFAULT_VENV_DIR} && ${DEFAULT_VENV_DIR}/bin/python -m pip install -r requirements.txt'`;
   const message =
     `Python version mismatch: the virtual environment at "${path.join(sourceDir, DEFAULT_VENV_DIR)}" ` +
     `was created with Python ${actual}, but the functions runtime is Python ${expected} ("${runtime}"). ` +
-    `To recreate it, run '${recreateCmd}' in "${sourceDir}"`;
+    `To recreate it, ${recreateInstruction} in "${sourceDir}"`;
   const actualRuntime = `python${actual.replace(".", "")}`;
   if (
     supported.isRuntime(actualRuntime) &&
