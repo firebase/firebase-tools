@@ -11,3 +11,4 @@
 - [BREAKING] Removed the Extensions option from `firebase init`.
 - Deprecated Firebase Extensions (`ext` and `ext:*`) CLI commands and graduated extension deprecation warnings out of experiments.
 - Removed the `rtdbmanagement` experiment flag; `database:instances:list` now always outputs instances in a table format.
+- [BREAKING] Removed support for deprecated top-level `firebase` and `rules` keys in `firebase.json`. Use `.firebaserc` (`firebase use --add`) for project selection and `database.rules` for Realtime Database rules.
