@@ -129,6 +129,8 @@ steps:
         fi
         if [ "${_USE_OSS_GATE}" = "true" ]; then
           ARGS+=("--use-oss-gate")
+        else
+          ARGS+=("--no-use-oss-gate")
         fi
         if [ "${_VERSION}" == "preview" ]; then
           ./scripts/publish.sh "$${ARGS[@]}"
@@ -271,7 +273,7 @@ options:
 substitutions:
   _VERSION: ""
   _BRANCH: ""
-  _USE_OSS_GATE: "false"
+  _USE_OSS_GATE: "true"
   _KEY_RING: "cloud-build-ring"
   _KEY_NAME: "publish"
   _REPOSITORY_ORG: "firebase"
