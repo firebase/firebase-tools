@@ -60,19 +60,17 @@ async function resolveAuthenticatedUserEmail(
 }
 
 function logServiceAndFreeTierDisclosure(breadcrumbsEnabled: boolean): void {
-  const serviceLines: readonly string[] = [
-    CLOUD_LOGGING_FREE_TIER,
-    ...(breadcrumbsEnabled ? [CLOUD_TRACE_FREE_TIER] : []),
-    CLOUD_STORAGE_FREE_TIER,
+  const lines: readonly string[] = [
+    `  - ${CLOUD_LOGGING_FREE_TIER}`,
+    ...(breadcrumbsEnabled ? [`  - ${CLOUD_TRACE_FREE_TIER}`] : []),
+    `  - ${CLOUD_STORAGE_FREE_TIER}`,
+    `  Pricing details: ${GCP_PRICING_URL}`,
   ];
   logLabeledBullet(
     "crashlytics",
     "Crashlytics for Web uses Google Cloud services on the Blaze plan (free tiers apply):",
   );
-  for (const line of serviceLines) {
-    logger.info(`  - ${line}`);
-  }
-  logger.info(`  Pricing details: ${GCP_PRICING_URL}`);
+  logger.info(lines.join("\n"));
 }
 
 function logSetupNextSteps(breadcrumbsEnabled: boolean): void {
@@ -101,9 +99,7 @@ function logSetupNextSteps(breadcrumbsEnabled: boolean): void {
     `       ${CRASHLYTICS_AGENT_SKILL_COMMAND}`,
     `     Then ask: ${agentPrompt}`,
   ];
-  for (const line of lines) {
-    logger.info(line);
-  }
+  logger.info(lines.join("\n"));
 }
 
 async function maybeConfigureEmailAlerts(
