@@ -11,4 +11,3 @@
 - [BREAKING] Removed the Extensions option from `firebase init`.
 - Deprecated Firebase Extensions (`ext` and `ext:*`) CLI commands and graduated extension deprecation warnings out of experiments.
 - Removed the `rtdbmanagement` experiment flag; `database:instances:list` now always outputs instances in a table format.
-- [BREAKING] Removed the deprecated `--location` flag from `apphosting:builds:create`, `apphosting:builds:get`, and `apphosting:rollouts:list`.
