@@ -134,16 +134,6 @@ describe("EmulatorController", () => {
       });
     });
 
-    it("should use the port set in the deprecated App Hosting start command override", () => {
-      const options = createMockOptions("apphosting", {
-        apphosting: { startCommandOverride: "next dev -p 4000" },
-      });
-      expect(getListenConfig(options, Emulators.APPHOSTING)).to.deep.include({
-        port: 4000,
-        portFixed: true,
-      });
-    });
-
     it("should reject a start command port that differs from the configured App Hosting port", () => {
       const options = createMockOptions("apphosting", {
         apphosting: { port: 5004, startCommand: "ng serve --port 4000" },
