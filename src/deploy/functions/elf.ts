@@ -113,7 +113,7 @@ export async function assertExecutableCanRunOnCloudRun(
   }
   throw new FirebaseError(
     `The Dart executable ${relPath} cannot run on Cloud Run. It requires the program loader ` +
-      `${result.interpreter}, which does not exist there. Build with the official Dart SDK, ` +
-      `then deploy again. On NixOS, enable programs.nix-ld so the official SDK can run locally.`,
+      `${result.interpreter}, which does not exist there. Make sure "dart" on your PATH is the official ` +
+      `Dart SDK, then deploy again. On NixOS, enable programs.nix-ld so the official SDK can run locally.`,
   );
 }
