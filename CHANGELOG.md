@@ -1,1 +1,3 @@
 - Fixed the Functions emulator with `--inspect-functions` sometimes running the previously called function.
+- Updated `firebase-functions-test` to `^4.0.0` in `firebase init functions` JavaScript and TypeScript templates.
+- Updated Emulator UI to v1.15.1.
