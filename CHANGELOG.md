@@ -1,1 +1,3 @@
 - Fixed the deploy error for functions with too little CPU for more than 1GiB of memory so it names the affected functions.
+- Updated `firebase-functions-test` to `^4.0.0` in `firebase init functions` JavaScript and TypeScript templates.
+- Updated Emulator UI to v1.15.1.
