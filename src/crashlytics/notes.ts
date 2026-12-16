@@ -1,7 +1,6 @@
-import { GOOG_USER_PROJECT_HEADER } from "../apiv2";
 import { logger } from "../logger";
 import { FirebaseError, getError } from "../error";
-import { CRASHLYTICS_API_CLIENT, parseProjectNumber, TIMEOUT } from "./utils";
+import { crashlyticsRequest, parseProjectNumber, TIMEOUT } from "./utils";
 import { Note } from "./types";
 
 type NoteRequest = {
@@ -21,11 +20,10 @@ export async function createNote(appId: string, issueId: string, note: string): 
     `[crashlytics] createNote called with appId: ${appId}, issueId: ${issueId}, note: ${note}`,
   );
   try {
-    const response = await CRASHLYTICS_API_CLIENT.request<NoteRequest, Note>({
+    const response = await crashlyticsRequest<NoteRequest, Note>(requestProjectNumber, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
-        [GOOG_USER_PROJECT_HEADER]: requestProjectNumber,
       },
       path: `/projects/${requestProjectNumber}/apps/${appId}/issues/${issueId}/notes`,
       body: { body: note },
@@ -51,11 +49,8 @@ export async function deleteNote(appId: string, issueId: string, noteId: string)
   logger.debug(
     `[crashlytics] deleteNote called with appId: ${appId}, issueId: ${issueId}, noteId: ${noteId}`,
   );
-  await CRASHLYTICS_API_CLIENT.request<void, void>({
+  await crashlyticsRequest<void, void>(requestProjectNumber, {
     method: "DELETE",
-    headers: {
-      [GOOG_USER_PROJECT_HEADER]: requestProjectNumber,
-    },
     path: `/projects/${requestProjectNumber}/apps/${appId}/issues/${issueId}/notes/${noteId}`,
     timeout: TIMEOUT,
   });
@@ -76,11 +71,10 @@ export async function listNotes(appId: string, issueId: string, pageSize = 20): 
   logger.debug(
     `[crashlytics] listNotes called with appId: ${appId}, issueId: ${issueId}, pageSize: ${pageSize}`,
   );
-  const response = await CRASHLYTICS_API_CLIENT.request<void, { notes: Note[] }>({
+  const response = await crashlyticsRequest<void, { notes: Note[] }>(requestProjectNumber, {
     method: "GET",
     headers: {
       "Content-Type": "application/json",
-      [GOOG_USER_PROJECT_HEADER]: requestProjectNumber,
     },
     path: `/projects/${requestProjectNumber}/apps/${appId}/issues/${issueId}/notes`,
     queryParams: queryParams,

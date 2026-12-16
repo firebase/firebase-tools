@@ -13,3 +13,4 @@
 - Removed the `rtdbmanagement` experiment flag; `database:instances:list` now always outputs instances in a table format.
 - [BREAKING] Removed support for deprecated top-level `firebase` and `rules` keys in `firebase.json`. Use `.firebaserc` (`firebase use --add`) for project selection and `database.rules` for Realtime Database rules.
 - [BREAKING] Removed the deprecated `emulators.apphosting.startCommandOverride` field from `firebase.json`. Use `emulators.apphosting.startCommand` instead.
+- Automatically ensure `firebasecrashlytics.googleapis.com` is enabled before Crashlytics CLI and MCP requests and temporarily fall back to omitting `x-goog-user-project` on `USER_PROJECT_DENIED` or when the API is not yet enabled (API enablement may be required in the future). (#11729)
