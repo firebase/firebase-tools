@@ -205,9 +205,17 @@ describe("FunctionsEmulatorUtils", () => {
 
     it("should ignore hidden files and directories", () => {
       const filter = createIgnoredFilter(functionsDir);
-      expect(matches(filter, ".git/config")).to.be.true;
-      expect(matches(filter, "src/.hidden.js")).to.be.true;
-      expect(matches(filter, ".dart_tool/package_config.json")).to.be.true;
+      expect(matches(filter, inFunctions(".git/config"))).to.be.true;
+      expect(matches(filter, inFunctions("src/.hidden.js"))).to.be.true;
+      expect(matches(filter, inFunctions(".dart_tool/package_config.json"))).to.be.true;
+    });
+
+    it("should watch a functions directory inside a hidden directory", () => {
+      const hiddenParentDir = path.join(path.sep, "project", ".worktrees", "a", "functions");
+      const filter = createIgnoredFilter(hiddenParentDir);
+      expect(matches(filter, hiddenParentDir)).to.be.false;
+      expect(matches(filter, path.join(hiddenParentDir, "src/index.ts"))).to.be.false;
+      expect(matches(filter, path.join(hiddenParentDir, ".git/config"))).to.be.true;
     });
 
     it("should ignore log files", () => {
@@ -224,8 +232,8 @@ describe("FunctionsEmulatorUtils", () => {
 
     it("should not ignore regular source files when no custom ignore is provided", () => {
       const filter = createIgnoredFilter(functionsDir);
-      expect(matches(filter, "src/index.ts")).to.be.false;
-      expect(matches(filter, "package.json")).to.be.false;
+      expect(matches(filter, inFunctions("src/index.ts"))).to.be.false;
+      expect(matches(filter, inFunctions("package.json"))).to.be.false;
     });
 
     it("should support custom globs in ignore list", () => {

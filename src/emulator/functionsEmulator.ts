@@ -198,7 +198,9 @@ interface EmulatedTriggerRecord {
 
 export function createIgnoredFilter(functionsDir: string, ignore?: string[]): chokidar.Matcher[] {
   const ignored: chokidar.Matcher[] = [
-    /(^|[/\\])\../, // Ignore hidden files/dirs (covers .dart_tool, .git, etc.)
+    // Ignore hidden files/dirs (covers .dart_tool, .git, etc.). Only the path below
+    // functionsDir is checked, so a functions directory inside a hidden folder is still watched.
+    (p: string) => /(^|[/\\])\../.test(path.relative(path.resolve(functionsDir), path.resolve(p))),
     /.+\.log/, // Ignore log files
     /.+?[\\/]node_modules[\\/].+?/, // Ignore node_modules
     /.+?[\\/]venv[\\/].+?/, // Ignore venv
