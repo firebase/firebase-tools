@@ -53,6 +53,22 @@ export class Config {
     this.projectDir = this.options.projectDir || detectProjectRoot(this.options);
     this._src = src;
 
+    if (this._src?.firebase) {
+      throw new FirebaseError(
+        `The top-level ${clc.bold('"firebase"')} key in firebase.json is no longer supported. ` +
+          `Remove it from firebase.json and run ${clc.bold("firebase use --add")} instead.`,
+        { exit: 1 },
+      );
+    }
+
+    if (this._src?.rules) {
+      throw new FirebaseError(
+        `The top-level ${clc.bold('"rules"')} key in firebase.json is no longer supported. ` +
+          `Move it under ${clc.bold('"database": { "rules": ... }')} instead.`,
+        { exit: 1 },
+      );
+    }
+
     // If a top-level key contains a string path pointing to a suported file
     // type (JSON ), we read the file.
     //

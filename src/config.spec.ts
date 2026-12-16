@@ -5,6 +5,7 @@ import * as os from "os";
 import { expect } from "chai";
 
 import { Config } from "./config";
+import { FirebaseError } from "./error";
 import { FIREBASE_JSON_PATH as VALID_CONFIG_PATH } from "./test/fixtures/valid-config";
 import { FIXTURE_DIR as SIMPLE_CONFIG_DIR } from "./test/fixtures/config-imports";
 import { FIXTURE_DIR as DUP_TOP_LEVEL_CONFIG_DIR } from "./test/fixtures/dup-top-level";
@@ -30,9 +31,17 @@ describe("Config", () => {
       expect(config).to.not.be.null;
       expect(config?.data).to.deep.eq({});
     });
-    it("should not map legacy top-level rules key to database.rules", () => {
-      const config = new Config({ rules: "config/security-rules.json" }, {});
-      expect(config.get("database.rules")).to.be.undefined;
+    it("should throw an error when legacy top-level firebase key is present", () => {
+      expect(() => new Config({ firebase: "my-project" }, {})).to.throw(
+        FirebaseError,
+        /no longer supported.*firebase use --add/,
+      );
+    });
+    it("should throw an error when legacy top-level rules key is present", () => {
+      expect(() => new Config({ rules: "config/security-rules.json" }, {})).to.throw(
+        FirebaseError,
+        /no longer supported.*"database": \{ "rules": \.\.\. \}/,
+      );
     });
   });
 
@@ -77,8 +86,8 @@ describe("Config", () => {
     });
 
     it("should prevent top-level key duplication", () => {
-      const config = new Config({ rules: "rules.json" }, { cwd: DUP_TOP_LEVEL_CONFIG_DIR });
-      expect(config.materialize("rules")).to.deep.equal({ ".read": true });
+      const config = new Config({ database: "database.json" }, { cwd: DUP_TOP_LEVEL_CONFIG_DIR });
+      expect(config.materialize("database")).to.deep.equal({ rules: "database.rules.json" });
     });
   });
 
