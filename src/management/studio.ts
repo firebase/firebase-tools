@@ -11,6 +11,7 @@ const TIMEOUT_MILLIS = 30000;
 const studioClient = new Client({
   urlPrefix: api.studioApiOrigin(),
   apiVersion: "v1",
+  ignoreQuotaProject: true,
 });
 
 /**
