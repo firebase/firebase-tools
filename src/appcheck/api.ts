@@ -1,3 +1,5 @@
+import { URLSearchParams } from "url";
+
 import { appCheckOrigin } from "../api";
 import { Client } from "../apiv2";
 import {
@@ -30,6 +32,9 @@ interface BatchGetConfigsResponse {
 }
 
 const API_VERSION = "v1";
+// Backend accepts up to 100 resource names per batchGet call; chunking at 50
+// keeps GET query strings around ~6 KB so they stay under 8 KB proxy URI limits.
+const BATCH_GET_MAX_NAMES = 50;
 
 export const client = new Client({
   urlPrefix: appCheckOrigin(),
@@ -184,20 +189,44 @@ export async function updateProviderConfig(
 }
 
 /**
- * Gets one provider config for every app in the project, in one call.
+ * Gets one provider config for the given apps, deduplicated and chunked in
+ * batches of up to 50 to stay well under both the 100-name API limit and common
+ * 8 KB proxy GET URI limits.
  *
- * Used by apps:list so a project with ten apps costs five calls instead of
- * fifty. The response is empty when no app has that provider configured.
+ * Used by apps:list so a project with ten apps costs up to two calls instead of
+ * twenty. Returns an empty array without calling the API when `appIds` is empty.
  */
 export async function batchGetProviderConfigs(
   projectNumber: string,
   provider: ProviderType,
+  appIds: readonly string[],
 ): Promise<ProviderConfig[]> {
+  const uniqueAppIds = [...new Set(appIds)];
+  if (uniqueAppIds.length === 0) {
+    return [];
+  }
   const { configResource } = PROVIDER_META[provider];
-  const res = await client.get<BatchGetConfigsResponse>(
-    `projects/${projectNumber}/apps/-/${configResource}:batchGet`,
-  );
-  // Every batchGet response uses the same `configs` key, and the body is empty
-  // when no app in the project has that provider configured.
-  return res.body?.configs ?? [];
+  const chunkPromises = [];
+  for (let i = 0; i < uniqueAppIds.length; i += BATCH_GET_MAX_NAMES) {
+    const queryParams = new URLSearchParams();
+    for (const appId of uniqueAppIds.slice(i, i + BATCH_GET_MAX_NAMES)) {
+      queryParams.append("names", `projects/${projectNumber}/apps/${appId}/${configResource}`);
+    }
+    chunkPromises.push(
+      client.get<BatchGetConfigsResponse>(
+        `projects/${projectNumber}/apps/-/${configResource}:batchGet`,
+        { queryParams },
+      ),
+    );
+  }
+  const responses = await Promise.all(chunkPromises);
+  const configs: ProviderConfig[] = [];
+  for (const res of responses) {
+    // Every batchGet response uses the same `configs` key, and the body is empty
+    // when no app in the chunk has that provider configured.
+    if (res.body?.configs) {
+      configs.push(...res.body.configs);
+    }
+  }
+  return configs;
 }
