@@ -1,4 +1,5 @@
 import * as chai from "chai";
+import * as sinon from "sinon";
 import nock from "../test/helpers/nock";
 import * as chaiAsPromised from "chai-as-promised";
 import { load } from "js-yaml";
@@ -11,6 +12,7 @@ import {
   formatFrames,
   toText,
 } from "./events";
+import * as ensureApiEnabled from "../ensureApiEnabled";
 import { FirebaseError } from "../error";
 import { crashlyticsApiOrigin } from "../api";
 import { ErrorType, Event, Frame } from "./types";
@@ -25,7 +27,12 @@ describe("events", () => {
   const variantId = "test_variant_id";
   const pageSize = 2;
 
+  beforeEach(() => {
+    sinon.stub(ensureApiEnabled, "ensure").resolves();
+  });
+
   afterEach(() => {
+    sinon.restore();
     nock.cleanAll();
   });
 
