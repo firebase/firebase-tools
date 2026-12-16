@@ -1165,7 +1165,7 @@ describe("buildFromV1Alpha", () => {
         lifecycleHooks: {
           afterFirstDeploy: {
             http: {
-              url: "https://example.com/hook",
+              function: "myHttpFunc",
               body: "some-body",
             },
           },
@@ -1177,12 +1177,29 @@ describe("buildFromV1Alpha", () => {
       expected.lifecycleHooks = {
         afterFirstDeploy: {
           http: {
-            url: "https://example.com/hook",
+            function: "myHttpFunc",
             body: "some-body",
           },
         },
       };
       expect(parsed).to.deep.equal(expected);
+    });
+
+    it("throws when target function is missing in http hook", () => {
+      const yaml = {
+        specVersion: "v1alpha1",
+        endpoints: {},
+        lifecycleHooks: {
+          afterFirstDeploy: {
+            http: {},
+          },
+        },
+      };
+
+      expect(() => v1alpha1.buildFromV1Alpha1(yaml, PROJECT, REGION, RUNTIME)).to.throw(
+        FirebaseError,
+        /Invalid target "" for lifecycle hook "afterFirstDeploy"/,
+      );
     });
 
     it("throws on invalid event type", () => {
