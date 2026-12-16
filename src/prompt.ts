@@ -34,7 +34,7 @@ export interface BasicOptions<T> {
  * This is used to prevent prompts from being shown in non-interactive mode.
  *
  * @param opts - The options for the prompt.
- * @returns An object indicating whether to return a value or not.
+ * @return An object indicating whether to return a value or not.
  */
 export function guard<T>(
   opts: BasicOptions<T>,
