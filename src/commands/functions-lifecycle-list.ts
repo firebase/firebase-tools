@@ -91,12 +91,7 @@ export const command = new Command("functions:lifecycle:list <codebase>")
         }
       } else if ("http" in hook) {
         logger.info(`  Action: HTTP`);
-        if (hook.http.function) {
-          logger.info(`  Target Function: ${hook.http.function}`);
-        }
-        if (hook.http.url) {
-          logger.info(`  URL: ${hook.http.url}`);
-        }
+        logger.info(`  Target Function: ${hook.http.function}`);
         if (hook.http.method) {
           logger.info(`  Method: ${hook.http.method}`);
         }
