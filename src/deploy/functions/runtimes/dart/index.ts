@@ -67,12 +67,19 @@ const DART_DISCOVERY_HOST_ENV_ALLOWLIST = [
   "PATH",
   "HOME",
   "PUB_CACHE",
+  "PUB_HOSTED_URL",
+  "HTTP_PROXY",
+  "HTTPS_PROXY",
+  "NO_PROXY",
+  "http_proxy",
+  "https_proxy",
+  "no_proxy",
   "TMPDIR",
   "TEMP",
   "TMP",
   "XDG_CONFIG_HOME",
   "XDG_CACHE_HOME",
-  "DART_SUPPRESS_ANALYTICS",
+  "DASH__SUPPRESS_ANALYTICS",
   "APPDATA",
   "LOCALAPPDATA",
   "USERPROFILE",
@@ -85,7 +92,9 @@ const DART_DISCOVERY_HOST_ENV_ALLOWLIST = [
 ] as const;
 
 // Host vars are not in src/functions/env.ts RESERVED_KEYS; keep them above envs case-insensitively.
-const DART_DISCOVERY_HOST_ENV_ALLOWLIST_UPPER = new Set<string>(DART_DISCOVERY_HOST_ENV_ALLOWLIST);
+const DART_DISCOVERY_HOST_ENV_ALLOWLIST_UPPER = new Set<string>(
+  DART_DISCOVERY_HOST_ENV_ALLOWLIST.map((key) => key.toUpperCase()),
+);
 
 function buildDiscoveryEnv(envs: backend.EnvironmentVariables): NodeJS.ProcessEnv {
   const env: Record<string, string> = {};

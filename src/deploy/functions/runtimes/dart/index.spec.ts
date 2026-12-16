@@ -440,22 +440,22 @@ describe("Dart Runtime Delegate", () => {
 
     describe("when functions.yaml is missing (build_runner fallback)", () => {
       let spawnStub: sinon.SinonStub;
-
-      const mockBuild: build.Build = {
-        endpoints: {
-          func1: {
-            platform: "gcfv2",
-            entryPoint: "func1",
-            project: "project",
-            runtime: supported.latest("dart"),
-            httpsTrigger: {},
-          },
-        },
-        params: [],
-        requiredAPIs: [],
-      };
+      let mockBuild: build.Build;
 
       beforeEach(() => {
+        mockBuild = {
+          endpoints: {
+            func1: {
+              platform: "gcfv2",
+              entryPoint: "func1",
+              project: "project",
+              runtime: supported.latest("dart"),
+              httpsTrigger: {},
+            },
+          },
+          params: [],
+          requiredAPIs: [],
+        };
         spawnStub = sinon.stub(childProcess, "spawn").callsFake(() => createFakeChildProcess(0));
         detectFromYamlStub.onFirstCall().resolves(undefined);
         detectFromYamlStub.onSecondCall().resolves(mockBuild);
@@ -466,9 +466,13 @@ describe("Dart Runtime Delegate", () => {
           PATH: "/usr/bin:/dart/bin",
           HOME: "/home/dev",
           PUB_CACHE: "/custom/pub-cache",
+          PUB_HOSTED_URL: "https://pub.internal.example",
+          HTTP_PROXY: "http://proxy.internal:8080",
+          https_proxy: "http://proxy.internal:8443",
           TMPDIR: "/custom/tmp",
           XDG_CACHE_HOME: "/custom/xdg-cache",
-          DART_SUPPRESS_ANALYTICS: "true",
+          DASH__SUPPRESS_ANALYTICS: "true",
+          DART_SUPPRESS_ANALYTICS: "legacy-noop",
           SECRET_HOST_VAR: "should-not-leak",
           UNRELATED_CI_TOKEN: "also-should-not-leak",
         });
@@ -487,9 +491,12 @@ describe("Dart Runtime Delegate", () => {
           PATH: "/usr/bin:/dart/bin",
           HOME: "/home/dev",
           PUB_CACHE: "/custom/pub-cache",
+          PUB_HOSTED_URL: "https://pub.internal.example",
+          HTTP_PROXY: "http://proxy.internal:8080",
+          https_proxy: "http://proxy.internal:8443",
           TMPDIR: "/custom/tmp",
           XDG_CACHE_HOME: "/custom/xdg-cache",
-          DART_SUPPRESS_ANALYTICS: "true",
+          DASH__SUPPRESS_ANALYTICS: "true",
           USER_DEFINED_ENV: "from-dotenv",
         });
       });
@@ -500,6 +507,7 @@ describe("Dart Runtime Delegate", () => {
           HOME: "/host/home",
           TMPDIR: "/host/tmp",
           SYSTEMROOT: "C:\\Windows",
+          http_proxy: "http://host-proxy:8080",
         });
 
         const delegate = new Delegate("project", "sourceDir", supported.latest("dart"));
@@ -513,6 +521,7 @@ describe("Dart Runtime Delegate", () => {
             PUB_CACHE: "/env/pub-cache",
             LOCALAPPDATA: "C:\\FakeAppData",
             XDG_CACHE_HOME: "/env/xdg-cache",
+            HTTP_PROXY: "http://env-proxy:9999",
             SystemRoot: "D:\\FakeWindows",
             EXTRA_VAR: "ok",
           },
@@ -528,6 +537,7 @@ describe("Dart Runtime Delegate", () => {
           HOME: "/host/home",
           TMPDIR: "/host/tmp",
           SYSTEMROOT: "C:\\Windows",
+          http_proxy: "http://host-proxy:8080",
           EXTRA_VAR: "ok",
         });
       });
