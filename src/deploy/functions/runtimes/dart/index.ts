@@ -63,6 +63,47 @@ export const DART_BUNDLE_EXECUTABLE_PATH = "build/cli/linux_x64/bundle/bin/serve
 /** Startup command emitted by `firebase_functions` < 0.8.0 (and projects targeting Dart < 3.13). */
 const LEGACY_DART_COMMAND = "./bin/server";
 
+const DART_DISCOVERY_HOST_ENV_ALLOWLIST = [
+  "PATH",
+  "HOME",
+  "PUB_CACHE",
+  "TMPDIR",
+  "TEMP",
+  "TMP",
+  "XDG_CONFIG_HOME",
+  "XDG_CACHE_HOME",
+  "DART_SUPPRESS_ANALYTICS",
+  "APPDATA",
+  "LOCALAPPDATA",
+  "USERPROFILE",
+  "SYSTEMROOT",
+  "WINDIR",
+  "COMSPEC",
+  "PATHEXT",
+  "HOMEDRIVE",
+  "HOMEPATH",
+] as const;
+
+// Host vars are not in src/functions/env.ts RESERVED_KEYS; keep them above envs case-insensitively.
+const DART_DISCOVERY_HOST_ENV_ALLOWLIST_UPPER = new Set<string>(DART_DISCOVERY_HOST_ENV_ALLOWLIST);
+
+function buildDiscoveryEnv(envs: backend.EnvironmentVariables): NodeJS.ProcessEnv {
+  const env: Record<string, string> = {};
+  for (const key of DART_DISCOVERY_HOST_ENV_ALLOWLIST) {
+    const value = process.env[key];
+    if (value !== undefined) {
+      env[key] = value;
+    }
+  }
+  for (const [key, value] of Object.entries(envs)) {
+    if (!DART_DISCOVERY_HOST_ENV_ALLOWLIST_UPPER.has(key.toUpperCase())) {
+      env[key] = value;
+    }
+  }
+  // next/types/global.d.ts augments NodeJS.ProcessEnv with a required NODE_ENV.
+  return env as NodeJS.ProcessEnv;
+}
+
 export class Delegate implements runtimes.RuntimeDelegate {
   public readonly language = "dart";
   public readonly bin = "dart";
@@ -348,8 +389,7 @@ export class Delegate implements runtimes.RuntimeDelegate {
       const buildRunnerProcess = spawn(this.bin, ["run", "build_runner", "build"], {
         cwd: this.sourceDir,
         stdio: ["ignore", "pipe", "pipe"],
-        // TODO: Including process.env was a mistake; only known envs should be included after a breaking change.
-        env: { ...process.env, ...envs },
+        env: buildDiscoveryEnv(envs),
       });
 
       buildRunnerProcess.stdout?.on("data", (chunk: Buffer) => {

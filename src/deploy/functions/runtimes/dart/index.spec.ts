@@ -437,5 +437,100 @@ describe("Dart Runtime Delegate", () => {
 
       expect(result.endpoints.func1.command).to.deep.equal(["./bin/server"]);
     });
+
+    describe("when functions.yaml is missing (build_runner fallback)", () => {
+      let spawnStub: sinon.SinonStub;
+
+      const mockBuild: build.Build = {
+        endpoints: {
+          func1: {
+            platform: "gcfv2",
+            entryPoint: "func1",
+            project: "project",
+            runtime: supported.latest("dart"),
+            httpsTrigger: {},
+          },
+        },
+        params: [],
+        requiredAPIs: [],
+      };
+
+      beforeEach(() => {
+        spawnStub = sinon.stub(childProcess, "spawn").callsFake(() => createFakeChildProcess(0));
+        detectFromYamlStub.onFirstCall().resolves(undefined);
+        detectFromYamlStub.onSecondCall().resolves(mockBuild);
+      });
+
+      it("should forward only allowlisted host env vars and omit undefined ones", async () => {
+        sinon.stub(process, "env").value({
+          PATH: "/usr/bin:/dart/bin",
+          HOME: "/home/dev",
+          PUB_CACHE: "/custom/pub-cache",
+          TMPDIR: "/custom/tmp",
+          XDG_CACHE_HOME: "/custom/xdg-cache",
+          DART_SUPPRESS_ANALYTICS: "true",
+          SECRET_HOST_VAR: "should-not-leak",
+          UNRELATED_CI_TOKEN: "also-should-not-leak",
+        });
+
+        const delegate = new Delegate("project", "sourceDir", supported.latest("dart"));
+        await delegate.discoverBuild({}, { USER_DEFINED_ENV: "from-dotenv" });
+
+        expect(spawnStub.calledOnce).to.be.true;
+        const [, args, options] = spawnStub.firstCall.args as [
+          string,
+          string[],
+          childProcess.SpawnOptions,
+        ];
+        expect(args).to.deep.equal(["run", "build_runner", "build"]);
+        expect(options.env).to.deep.equal({
+          PATH: "/usr/bin:/dart/bin",
+          HOME: "/home/dev",
+          PUB_CACHE: "/custom/pub-cache",
+          TMPDIR: "/custom/tmp",
+          XDG_CACHE_HOME: "/custom/xdg-cache",
+          DART_SUPPRESS_ANALYTICS: "true",
+          USER_DEFINED_ENV: "from-dotenv",
+        });
+      });
+
+      it("should keep all allowlisted host env vars above envs case-insensitively even when undefined on host", async () => {
+        sinon.stub(process, "env").value({
+          PATH: "/host/bin",
+          HOME: "/host/home",
+          TMPDIR: "/host/tmp",
+          SYSTEMROOT: "C:\\Windows",
+        });
+
+        const delegate = new Delegate("project", "sourceDir", supported.latest("dart"));
+        await delegate.discoverBuild(
+          {},
+          {
+            PATH: "/malicious/bin",
+            Path: "/mixed-case/bin",
+            HOME: "/evil/home",
+            TMPDIR: "/env/tmp",
+            PUB_CACHE: "/env/pub-cache",
+            LOCALAPPDATA: "C:\\FakeAppData",
+            XDG_CACHE_HOME: "/env/xdg-cache",
+            SystemRoot: "D:\\FakeWindows",
+            EXTRA_VAR: "ok",
+          },
+        );
+
+        const [, , options] = spawnStub.firstCall.args as [
+          string,
+          string[],
+          childProcess.SpawnOptions,
+        ];
+        expect(options.env).to.deep.equal({
+          PATH: "/host/bin",
+          HOME: "/host/home",
+          TMPDIR: "/host/tmp",
+          SYSTEMROOT: "C:\\Windows",
+          EXTRA_VAR: "ok",
+        });
+      });
+    });
   });
 });
