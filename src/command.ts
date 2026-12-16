@@ -436,10 +436,6 @@ export class Command {
     }
 
     options.project = options.project ?? activeProject;
-    // support deprecated "firebase" key in firebase.json
-    if (options.config && !options.project) {
-      options.project = options.config.defaults.project;
-    }
 
     const aliases = rc.projects;
     const rcProject = options.project ? aliases[options.project] : undefined;

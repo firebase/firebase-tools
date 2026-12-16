@@ -30,6 +30,10 @@ describe("Config", () => {
       expect(config).to.not.be.null;
       expect(config?.data).to.deep.eq({});
     });
+    it("should not map legacy top-level rules key to database.rules", () => {
+      const config = new Config({ rules: "config/security-rules.json" }, {});
+      expect(config.get("database.rules")).to.be.undefined;
+    });
   });
 
   describe("#path", () => {

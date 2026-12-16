@@ -40,7 +40,6 @@ export class Config {
   public options: any;
   public projectDir: string;
   public data: any = {};
-  public defaults: any = {};
   public notes: any = {};
 
   private _src: any;
@@ -53,21 +52,6 @@ export class Config {
     this.options = options;
     this.projectDir = this.options.projectDir || detectProjectRoot(this.options);
     this._src = src;
-
-    if (this._src.firebase) {
-      this.defaults.project = this._src.firebase;
-      utils.logWarning(
-        clc.bold('"firebase"') +
-          " key in firebase.json is deprecated. Run " +
-          clc.bold("firebase use --add") +
-          " instead",
-      );
-    }
-
-    // Move the deprecated top-level "rules" key into the "database" object
-    if (this._src?.rules) {
-      this._src.database = { ...this._src.database, rules: this._src.rules };
-    }
 
     // If a top-level key contains a string path pointing to a suported file
     // type (JSON ), we read the file.
