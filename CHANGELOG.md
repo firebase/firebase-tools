@@ -15,3 +15,8 @@
 - [BREAKING] Removed support for deprecated top-level `firebase` and `rules` keys in `firebase.json`. Use `.firebaserc` (`firebase use --add`) for project selection and `database.rules` for Realtime Database rules.
 - [BREAKING] Removed the deprecated `emulators.apphosting.startCommandOverride` field from `firebase.json`. Use `emulators.apphosting.startCommand` instead.
 - Ensure `firebasecrashlytics.googleapis.com` is enabled before Crashlytics CLI and MCP requests and temporarily fall back to omitting `x-goog-user-project` on `USER_PROJECT_DENIED` (via `apiv2`) or when the API is not yet enabled (API enablement may be required in the future). (#11729)
+- Updated `firebase-functions-test` to `^4.0.0` in `firebase init functions` JavaScript and TypeScript templates.
+- Updated Emulator UI to v1.15.1.
+- Updated the Firebase SQL Connect local toolkit to v3.4.32, which includes the following changes:
+  - Updated `github.com/lib/pq` to v1.12.3. The emulator now rejects PostgreSQL service files (`PGSERVICE` or `service=`) with a clear error.
+  - Removed the deprecated `/setupSchema` endpoint from the emulator.

@@ -502,7 +502,7 @@ export async function prepare(
     await ensureTriggerRegions(wantBackend);
     resolveCpuAndConcurrency(wantBackend);
     resolveDefaultTimeout(wantBackend);
-    validate.endpointsAreValid(wantBackend, existingBackend);
+    validate.endpointsAreValid(wantBackend, codebase);
     inferBlockingDetails(wantBackend);
   }
 

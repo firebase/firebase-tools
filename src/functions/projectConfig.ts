@@ -304,7 +304,7 @@ export function resolveConfigDir(c: ValidatedSingle, instanceId?: string): strin
  * Only local sources that haven't opted out via disallowLegacyRuntimeConfig use runtime config.
  *
  * @param cfg The codebase configuration to check
- * @returns true if this codebase should use runtime config, false otherwise
+ * @return true if this codebase should use runtime config, false otherwise
  */
 export function shouldUseRuntimeConfig(cfg: ValidatedSingle): boolean {
   return isLocalConfig(cfg) && cfg.disallowLegacyRuntimeConfig !== true;
