@@ -1,1 +1,5 @@
-- Fixed emulator crashes from unhandled promise rejections in the Pub/Sub, Eventarc, and Storage rules emulators and in `functions:shell`.
+- Updated `firebase-functions-test` to `^4.0.0` in `firebase init functions` JavaScript and TypeScript templates.
+- Updated Emulator UI to v1.15.1.
+- Updated the Firebase SQL Connect local toolkit to v3.4.32, which includes the following changes:
+  - Updated `github.com/lib/pq` to v1.12.3. The emulator now rejects PostgreSQL service files (`PGSERVICE` or `service=`) with a clear error.
+  - Removed the deprecated `/setupSchema` endpoint from the emulator.

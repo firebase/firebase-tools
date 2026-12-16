@@ -246,7 +246,7 @@ export async function upload(
   uploadUrl: string,
   extraHeaders?: Record<string, string>,
   ignoreQuotaProject?: boolean,
-): Promise<{ generation: string | null }> {
+): Promise<{ generation?: string }> {
   const url = new URL(uploadUrl, storageOrigin());
   const isSignedUrl = url.searchParams.has("GoogleAccessId");
   const localAPIClient = new Client({ urlPrefix: url.origin, auth: !isSignedUrl });
@@ -263,9 +263,8 @@ export async function upload(
     skipLog: { resBody: true },
     ignoreQuotaProject,
   });
-  return {
-    generation: res.response.headers.get("x-goog-generation"),
-  };
+  const generation = res.response.headers.get("x-goog-generation");
+  return generation ? { generation } : {};
 }
 
 /**
@@ -281,7 +280,7 @@ export async function uploadObject(
 ): Promise<{
   bucket: string;
   object: string;
-  generation: string | null;
+  generation?: string;
 }> {
   switch (contentType) {
     case ContentType.TAR:
@@ -308,11 +307,15 @@ export async function uploadObject(
     },
     body: source.stream,
   });
-  return {
+  const result: { bucket: string; object: string; generation?: string } = {
     bucket: bucketName,
     object: path.basename(source.file),
-    generation: res.response.headers.get("x-goog-generation"),
   };
+  const generation = res.response.headers.get("x-goog-generation");
+  if (generation) {
+    result.generation = generation;
+  }
+  return result;
 }
 
 /**
