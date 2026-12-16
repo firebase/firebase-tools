@@ -17,21 +17,22 @@ import {
 
 describe("appcheck providers helpers", () => {
   describe("parseProviderType", () => {
-    it("accepts the five providers", () => {
-      for (const p of [
-        "app-attest",
-        "device-check",
-        "play-integrity",
-        "recaptcha-enterprise",
-        "recaptcha-v3",
-      ]) {
+    it("accepts the four providers", () => {
+      for (const p of ["app-attest", "device-check", "play-integrity", "recaptcha-enterprise"]) {
         expect(parseProviderType(p)).to.equal(p);
       }
     });
 
     it("rejects anything else and lists the valid ones", () => {
       expect(() => parseProviderType("safetynet")).to.throw(FirebaseError, /Unknown provider/);
-      expect(() => parseProviderType("recaptcha")).to.throw(FirebaseError, /recaptcha-v3/);
+      expect(() => parseProviderType("recaptcha")).to.throw(FirebaseError, /recaptcha-enterprise/);
+    });
+
+    it("recommends recaptcha-enterprise when given deprecated recaptcha-v3", () => {
+      expect(() => parseProviderType("recaptcha-v3")).to.throw(
+        FirebaseError,
+        /reCAPTCHA v3 is deprecated.*recaptcha-enterprise/,
+      );
     });
   });
 
@@ -46,37 +47,41 @@ describe("appcheck providers helpers", () => {
         "play-integrity",
         "recaptcha-enterprise",
       ]);
-      expect(providersForPlatform("WEB")).to.have.members(["recaptcha-enterprise", "recaptcha-v3"]);
+      expect(providersForPlatform("WEB")).to.have.members(["recaptcha-enterprise"]);
     });
 
     it("treats reCAPTCHA Enterprise as a mobile provider too", () => {
       // It became an iOS and Android provider in June 2026.
       expect(providersForPlatform("IOS")).to.include("recaptcha-enterprise");
       expect(providersForPlatform("ANDROID")).to.include("recaptcha-enterprise");
-      expect(providersForPlatform("IOS")).to.not.include("recaptcha-v3");
     });
 
     it("explains a platform mismatch and suggests what fits", () => {
       expect(() => assertProviderSupportsPlatform("app-attest", "WEB", "app-1")).to.throw(
         FirebaseError,
-        /app-attest is a IOS provider[\s\S]*recaptcha-enterprise, recaptcha-v3/,
+        /app-attest is a IOS provider[\s\S]*recaptcha-enterprise/,
       );
-      expect(() => assertProviderSupportsPlatform("recaptcha-v3", "WEB", "app-1")).to.not.throw();
+      expect(() =>
+        assertProviderSupportsPlatform("recaptcha-enterprise", "WEB", "app-1"),
+      ).to.not.throw();
     });
   });
 
   describe("isConfigured", () => {
-    it("uses the secret fields as the evidence", () => {
-      expect(isConfigured("device-check", { privateKeySet: true })).to.be.true;
+    it("requires both privateKeySet and keyId for device-check and siteKey for recaptcha-enterprise", () => {
+      expect(isConfigured("device-check", { privateKeySet: true, keyId: "ABCD1234EF" })).to.be.true;
+      expect(isConfigured("device-check", { privateKeySet: true })).to.be.false;
+      expect(isConfigured("device-check", { keyId: "ABCD1234EF" })).to.be.false;
+      expect(isConfigured("device-check", { privateKeySet: false, keyId: "ABCD1234EF" })).to.be
+        .false;
       expect(isConfigured("device-check", {})).to.be.false;
-      expect(isConfigured("recaptcha-v3", { siteSecretSet: true })).to.be.true;
-      expect(isConfigured("recaptcha-v3", { minValidScore: 0.5 })).to.be.false;
       expect(isConfigured("recaptcha-enterprise", { siteKey: "6Lc" })).to.be.true;
       expect(isConfigured("recaptcha-enterprise", { tokenTtl: "3600s" })).to.be.false;
     });
 
-    it("cannot tell for the providers with no secret", () => {
-      // Their config always exists with defaults, so there is nothing to check.
+    it("returns null for providers whose configured status depends on Firedata metadata", () => {
+      // Their App Check config always exists with defaults; confirming status
+      // requires Firedata metadata (appleTeamId / SHA-256 fingerprints).
       expect(isConfigured("app-attest", { tokenTtl: "3600s" })).to.be.null;
       expect(isConfigured("play-integrity", {})).to.be.null;
     });
@@ -110,8 +115,8 @@ describe("appcheck providers helpers", () => {
   });
 
   describe("secret flags", () => {
-    const secret = (siteSecret: string): string | undefined =>
-      buildProviderUpdate("recaptcha-v3", { siteSecret }).update.siteSecret;
+    const secret = (privateKey: string): string | undefined =>
+      buildProviderUpdate("device-check", { keyId: "ABCD1234EF", privateKey }).update.privateKey;
 
     it("passes a plain value through", () => {
       expect(secret("secret-value")).to.equal("secret-value");
@@ -140,7 +145,7 @@ describe("appcheck providers helpers", () => {
 
   describe("min score", () => {
     const score = (minScore: string): number | undefined =>
-      buildProviderUpdate("recaptcha-v3", { minScore }).update.minValidScore;
+      buildProviderUpdate("recaptcha-enterprise", { minScore }).update.riskAnalysis?.minValidScore;
 
     it("accepts 0 to 1 and rejects the rest", () => {
       expect(score("0.7")).to.equal(0.7);
@@ -220,15 +225,6 @@ describe("appcheck providers helpers", () => {
       expect(updateMask).to.deep.equal(["riskAnalysis.minValidScore"]);
     });
 
-    it("keeps the reCAPTCHA v3 score at the top level", () => {
-      const { update, updateMask } = buildProviderUpdate(
-        "recaptcha-v3",
-        options({ minScore: "0.4" }),
-      );
-      expect(update).to.deep.equal({ minValidScore: 0.4 });
-      expect(updateMask).to.deep.equal(["minValidScore"]);
-    });
-
     it("builds the play-integrity settings", () => {
       const { update, updateMask } = buildProviderUpdate(
         "play-integrity",
@@ -281,17 +277,15 @@ describe("appcheck providers helpers", () => {
         /Nothing to set for app-attest/,
       );
       // Flags that belong to another provider do not count.
-      expect(() => buildProviderUpdate("recaptcha-v3", options({ keyId: "ABCD" }))).to.throw(
-        FirebaseError,
-        /Nothing to set/,
-      );
+      expect(() =>
+        buildProviderUpdate("recaptcha-enterprise", options({ keyId: "ABCD" })),
+      ).to.throw(FirebaseError, /Nothing to set/);
     });
 
     it("validates values before building anything", () => {
-      expect(() => buildProviderUpdate("recaptcha-v3", options({ minScore: "2" }))).to.throw(
-        FirebaseError,
-        /between 0\.0 and 1\.0/,
-      );
+      expect(() =>
+        buildProviderUpdate("recaptcha-enterprise", options({ minScore: "2" })),
+      ).to.throw(FirebaseError, /between 0\.0 and 1\.0/);
       expect(() => buildProviderUpdate("app-attest", options({ tokenTtl: "10m" }))).to.throw(
         FirebaseError,
         /between 30 minutes/,
