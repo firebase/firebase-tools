@@ -13,6 +13,8 @@ import {
   Client,
   CLI_OAUTH_PROJECT_NUMBER,
   getDefaultQuotaProject,
+  isQuotaProjectDenied,
+  markQuotaProjectDenied,
   noKeepAliveAgent,
   setDefaultQuotaProject,
 } from "./apiv2";
@@ -822,6 +824,97 @@ describe("apiv2", () => {
 
         const c = new Client({ urlPrefix: "https://example.com" });
         await expect(c.get("/path/to/foo")).to.eventually.be.rejectedWith(FirebaseError);
+        expect(nock.isDone()).to.be.true;
+      });
+
+      it("should prefer per-request defaultQuotaProject over global default and share USER_PROJECT_DENIED fallback", async () => {
+        setDefaultQuotaProject("global-project");
+
+        nock("https://example.com")
+          .get("/path/to/foo")
+          .reply(function (this: nock.ReplyFnContext): nock.ReplyFnResult {
+            expect(this.req.headers["x-goog-user-project"]).to.equal("per-req-project");
+            return [
+              403,
+              {
+                error: {
+                  code: 403,
+                  message: "Caller does not have serviceusage.services.use.",
+                  status: "PERMISSION_DENIED",
+                  details: [{ reason: "USER_PROJECT_DENIED" }],
+                },
+              },
+            ];
+          })
+          .get("/path/to/foo")
+          .reply(function (this: nock.ReplyFnContext): nock.ReplyFnResult {
+            expect(this.req.headers["x-goog-user-project"]).to.be.undefined;
+            return [200, { ok: true }];
+          })
+          .get("/path/to/bar")
+          .reply(function (this: nock.ReplyFnContext): nock.ReplyFnResult {
+            expect(this.req.headers["x-goog-user-project"]).to.be.undefined;
+            return [200, { ok: true }];
+          });
+
+        const c = new Client({ urlPrefix: "https://example.com" });
+        await c.get("/path/to/foo", { defaultQuotaProject: "per-req-project" });
+        expect(isQuotaProjectDenied("per-req-project")).to.be.true;
+        expect(isQuotaProjectDenied("global-project")).to.be.false;
+
+        // Also omitted when a later request uses the same project as the global default.
+        setDefaultQuotaProject("per-req-project");
+        await c.get("/path/to/bar");
+        expect(nock.isDone()).to.be.true;
+
+        setDefaultQuotaProject("");
+        expect(isQuotaProjectDenied("per-req-project")).to.be.false;
+      });
+
+      it("should omit x-goog-user-project when markQuotaProjectDenied was called and still let GOOGLE_CLOUD_QUOTA_PROJECT or explicit header win", async () => {
+        markQuotaProjectDenied("denied-project");
+        expect(isQuotaProjectDenied("denied-project")).to.be.true;
+
+        nock("https://example.com")
+          .get("/path/to/omitted")
+          .reply(function (this: nock.ReplyFnContext): nock.ReplyFnResult {
+            expect(this.req.headers["x-goog-user-project"]).to.be.undefined;
+            return [200, { ok: true }];
+          })
+          .get("/path/to/explicit-header")
+          .reply(function (this: nock.ReplyFnContext): nock.ReplyFnResult {
+            expect(this.req.headers["x-goog-user-project"]).to.equal("header-project");
+            return [
+              403,
+              {
+                error: {
+                  code: 403,
+                  message: "Caller does not have serviceusage.services.use.",
+                  status: "PERMISSION_DENIED",
+                  details: [{ reason: "USER_PROJECT_DENIED" }],
+                },
+              },
+            ];
+          })
+          .get("/path/to/env")
+          .reply(function (this: nock.ReplyFnContext): nock.ReplyFnResult {
+            expect(this.req.headers["x-goog-user-project"]).to.equal("denied-project");
+            return [200, { ok: true }];
+          });
+
+        const c = new Client({ urlPrefix: "https://example.com" });
+        await c.get("/path/to/omitted", { defaultQuotaProject: "denied-project" });
+
+        await expect(
+          c.get("/path/to/explicit-header", {
+            defaultQuotaProject: "other-project",
+            headers: { "x-goog-user-project": "header-project" },
+          }),
+        ).to.eventually.be.rejectedWith(FirebaseError);
+        expect(isQuotaProjectDenied("other-project")).to.be.false;
+
+        process.env.GOOGLE_CLOUD_QUOTA_PROJECT = "denied-project";
+        await c.get("/path/to/env", { defaultQuotaProject: "denied-project" });
         expect(nock.isDone()).to.be.true;
       });
     });

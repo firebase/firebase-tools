@@ -96,6 +96,13 @@ interface ClientHandlingOptions {
   retryMaxTimeout?: number;
   /** Do not automatically attach the `x-goog-user-project` quota project header. */
   ignoreQuotaProject?: boolean;
+  /**
+   * Per-request default quota project (`x-goog-user-project`) to use when
+   * `GOOGLE_CLOUD_QUOTA_PROJECT` and an explicit `x-goog-user-project` header
+   * are not set. Takes precedence over the global `defaultQuotaProject` and
+   * shares its `USER_PROJECT_DENIED` session fallback.
+   */
+  defaultQuotaProject?: string;
 }
 
 export type ClientRequestOptions<T> = RequestOptions<T> & ClientVerbOptions;
@@ -177,6 +184,24 @@ export function isUserProjectDeniedError(status: number, body: unknown): boolean
  */
 export function getDefaultQuotaProject(): string {
   return defaultQuotaProject;
+}
+
+/**
+ * Returns true if the given quota project was previously rejected with
+ * `USER_PROJECT_DENIED` in this session.
+ */
+export function isQuotaProjectDenied(projectId: string): boolean {
+  return deniedQuotaProjects.has(projectId);
+}
+
+/**
+ * Records a quota project as rejected with `USER_PROJECT_DENIED` for the
+ * remainder of this session so subsequent requests omit `x-goog-user-project`.
+ */
+export function markQuotaProjectDenied(projectId: string): void {
+  if (projectId) {
+    deniedQuotaProjects.add(projectId);
+  }
 }
 
 /**
@@ -513,17 +538,18 @@ export class Client {
     }
     const ignoreQuotaProject = reqOptions.ignoreQuotaProject ?? this.opts.ignoreQuotaProject;
     if (!ignoreQuotaProject) {
+      const candidateQuotaProject = reqOptions.defaultQuotaProject || defaultQuotaProject;
       if (process.env.GOOGLE_CLOUD_QUOTA_PROJECT && process.env.GOOGLE_CLOUD_QUOTA_PROJECT !== "") {
         reqOptions.headers.set(GOOG_USER_PROJECT_HEADER, process.env.GOOGLE_CLOUD_QUOTA_PROJECT);
       } else if (
         this.opts.auth &&
         !isLocalInsecureRequest(this.opts.urlPrefix) &&
-        defaultQuotaProject &&
-        !deniedQuotaProjects.has(defaultQuotaProject) &&
+        candidateQuotaProject &&
+        !deniedQuotaProjects.has(candidateQuotaProject) &&
         !reqOptions.headers.has(GOOG_USER_PROJECT_HEADER)
       ) {
-        reqOptions.headers.set(GOOG_USER_PROJECT_HEADER, defaultQuotaProject);
-        reqOptions.usedDefaultQuotaProject = defaultQuotaProject;
+        reqOptions.headers.set(GOOG_USER_PROJECT_HEADER, candidateQuotaProject);
+        reqOptions.usedDefaultQuotaProject = candidateQuotaProject;
       }
     }
     return reqOptions;
