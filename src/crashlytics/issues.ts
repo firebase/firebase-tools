@@ -28,8 +28,8 @@ export async function getIssue(appId: string, issueId: string): Promise<Issue> {
  * Update the state of a Crashlytics issue.
  * @param appId Firebase app id
  * @param issueId Crashlytics issue id
- * @param state State.OPEN or State.CLOSED
- * @return An updated Issue
+ * @param state State.OPEN, State.CLOSED, or State.MUTED
+ * @return The updated Issue. For Android and Apple apps the API returns only `name` and `state`.
  */
 export async function updateIssue(appId: string, issueId: string, state: State): Promise<Issue> {
   const requestProjectNumber = parseProjectNumber(appId);
