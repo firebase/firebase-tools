@@ -164,7 +164,6 @@ export interface QueueStatistics {
 export class TaskQueue {
   queue: Queue<EmulatedTask> = new Queue<EmulatedTask>();
   logger = EmulatorLogger.forEmulator(Emulators.TASKS);
-  static TASK_QUEUE_INTERVAL = 1000;
 
   // Current number of tokens the queue has
   private tokens = 0;

@@ -6,46 +6,51 @@ import * as hostingApi from "../hosting/api";
 import * as experiments from "../experiments";
 import * as requireHostingSiteModule from "../requireHostingSite";
 import * as requirePermissionsModule from "../requirePermissions";
-import { FirebaseError } from "../error";
+import { TARGET_PERMISSIONS } from "../deploy";
 import { Options } from "../options";
 
-describe("deploy command ailogic gating", () => {
-  let experimentEnabled: boolean;
-
-  // The target-filtering before: computes filteredTargets, gates ailogic, then
-  // checks permissions.
+describe("deploy command ailogic target", () => {
+  // The target-filtering before hook: computes filteredTargets and checks permissions.
   const filterBefore = (
     command as unknown as {
       befores: Array<{ fn: (options: Options) => unknown; args: unknown[] }>;
     }
   ).befores[1];
 
-  function makeOptions(): Options {
+  function makeOptions(only = "ailogic"): Options {
     return {
-      only: "ailogic",
+      only,
       config: { has: (k: string) => k === "ailogic" },
     } as unknown as Options;
   }
 
   beforeEach(() => {
-    experimentEnabled = experiments.isEnabled("ailogic");
+    sinon.stub(experiments, "isEnabled").returns(false);
     sinon.stub(requirePermissionsModule, "requirePermissions").resolves();
   });
 
   afterEach(() => {
-    experiments.setEnabled("ailogic", experimentEnabled);
     sinon.restore();
   });
 
-  it("rejects an ailogic deploy up front when the experiment is off", () => {
-    experiments.setEnabled("ailogic", false);
-    expect(() => filterBefore.fn(makeOptions())).to.throw(FirebaseError, /experiments:enable/);
+  it("proceeds to the permissions check for --only ailogic with no experiments enabled", async () => {
+    const options = makeOptions("ailogic");
+    await filterBefore.fn(options);
+    expect(options.filteredTargets).to.deep.equal(["ailogic"]);
+    expect(requirePermissionsModule.requirePermissions).to.have.been.calledOnceWith(
+      options,
+      TARGET_PERMISSIONS.ailogic,
+    );
   });
 
-  it("proceeds to the permissions check when the experiment is on", async () => {
-    experiments.setEnabled("ailogic", true);
-    await filterBefore.fn(makeOptions());
-    expect(requirePermissionsModule.requirePermissions).to.have.been.calledOnce;
+  it("proceeds to the permissions check for --only ailogic:templates with no experiments enabled", async () => {
+    const options = makeOptions("ailogic:templates");
+    await filterBefore.fn(options);
+    expect(options.filteredTargets).to.deep.equal(["ailogic"]);
+    expect(requirePermissionsModule.requirePermissions).to.have.been.calledOnceWith(
+      options,
+      TARGET_PERMISSIONS.ailogic,
+    );
   });
 });
 
