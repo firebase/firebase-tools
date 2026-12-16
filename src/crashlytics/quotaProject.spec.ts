@@ -15,7 +15,7 @@ import { createNote, deleteNote, listNotes } from "./notes";
 import { getProfilingManagerConfig, updateProfilingManagerConfig } from "./profilingManager";
 import { getReport, listReports, reportsCache } from "./reports";
 import { AlertType, State } from "./types";
-import { crashlyticsRequest } from "./utils";
+import { crashlyticsRequest, resetCrashlyticsApiFallbackCacheForTests } from "./utils";
 
 function userProjectDeniedError(
   message = "Caller does not have serviceusage.services.use.",
@@ -47,6 +47,7 @@ describe("Crashlytics API enablement and quota project handling", () => {
     originalQuotaProjectEnv = process.env.GOOGLE_CLOUD_QUOTA_PROJECT;
     delete process.env.GOOGLE_CLOUD_QUOTA_PROJECT;
     setDefaultQuotaProject("");
+    resetCrashlyticsApiFallbackCacheForTests();
     ensureStub = sinon.stub(ensureApiEnabled, "ensure").resolves();
     uncacheStub = sinon.stub(ensureApiEnabled, "uncacheEnabledAPI");
     if (!("restore" in auth.getAccessToken)) {
@@ -61,6 +62,7 @@ describe("Crashlytics API enablement and quota project handling", () => {
       process.env.GOOGLE_CLOUD_QUOTA_PROJECT = originalQuotaProjectEnv;
     }
     setDefaultQuotaProject("");
+    resetCrashlyticsApiFallbackCacheForTests();
     sinon.restore();
     nock.cleanAll();
     reportsCache.clear();
@@ -310,7 +312,7 @@ describe("Crashlytics API enablement and quota project handling", () => {
       expect(nock.isDone()).to.be.true;
     });
 
-    it("rethrows ensure() enable permission error unchanged without calling Crashlytics API", async () => {
+    it("short-circuits to fallback without x-goog-user-project when ensure() cannot enable the API, without poisoning apiv2", async () => {
       const enableErr = new FirebaseError(
         "Permissions denied enabling firebasecrashlytics.googleapis.com.\n" +
           "Please ask a project owner to visit the following URL to enable this service:\n" +
@@ -319,17 +321,27 @@ describe("Crashlytics API enablement and quota project handling", () => {
       );
       ensureStub.rejects(enableErr);
 
-      const err = await getIssue(appId, "issue-1").then(
-        () => undefined,
-        (e: unknown) => e,
-      );
+      nock(crashlyticsApiOrigin())
+        .get(`/v1alpha/projects/${projectNumber}/apps/${appId}/issues/issue-1`)
+        .reply(function (this: nock.ReplyFnContext): nock.ReplyFnResult {
+          expect(this.req.headers[GOOG_USER_PROJECT_HEADER]).to.be.undefined;
+          return [200, { id: "issue-1" }];
+        })
+        .get(`/v1alpha/projects/${projectNumber}/apps/${appId}/issues/issue-2`)
+        .reply(function (this: nock.ReplyFnContext): nock.ReplyFnResult {
+          expect(this.req.headers[GOOG_USER_PROJECT_HEADER]).to.be.undefined;
+          return [200, { id: "issue-2" }];
+        });
 
-      expect(err).to.equal(enableErr);
+      expect(await getIssue(appId, "issue-1")).to.deep.equal({ id: "issue-1" });
+      expect(isQuotaProjectDenied(projectNumber)).to.be.false;
+      expect(await getIssue(appId, "issue-2")).to.deep.equal({ id: "issue-2" });
+      expect(ensureStub).to.have.been.calledOnce;
       expect(nock.isDone()).to.be.true;
     });
 
-    it("does not mislabel serviceusage.googleapis.com SERVICE_NOT_ACTIVATED from ensure() as Crashlytics", async () => {
-      const suErr = new FirebaseError(
+    it("proceeds with x-goog-user-project when ensure() fails with a non-enable 403 and does not mislabel serviceusage when env var is set", async () => {
+      const checkErr = new FirebaseError(
         `Service Usage API has not been used in project ${projectNumber} before or it is disabled.`,
         {
           status: 403,
@@ -349,14 +361,24 @@ describe("Crashlytics API enablement and quota project handling", () => {
           },
         },
       );
-      ensureStub.rejects(suErr);
+      ensureStub.rejects(checkErr);
 
+      nock(crashlyticsApiOrigin())
+        .get(`/v1alpha/projects/${projectNumber}/apps/${appId}/issues/issue-1`)
+        .reply(function (this: nock.ReplyFnContext): nock.ReplyFnResult {
+          expect(this.req.headers[GOOG_USER_PROJECT_HEADER]).to.equal(projectNumber);
+          return [200, { id: "issue-1" }];
+        });
+
+      expect(await getIssue(appId, "issue-1")).to.deep.equal({ id: "issue-1" });
+      expect(nock.isDone()).to.be.true;
+
+      process.env.GOOGLE_CLOUD_QUOTA_PROJECT = "env-quota-proj";
       const err = await getIssue(appId, "issue-1").then(
         () => undefined,
         (e: unknown) => e,
       );
-
-      expect(err).to.equal(suErr);
+      expect(err).to.equal(checkErr);
     });
 
     it("skips x-goog-user-project immediately when ensure() fails with USER_PROJECT_DENIED and skips ensure on subsequent calls", async () => {
@@ -460,14 +482,62 @@ describe("Crashlytics API enablement and quota project handling", () => {
       expect(nock.isDone()).to.be.true;
     });
 
-    it("uncaches API enablement and enriches 403 SERVICE_NOT_ACTIVATED responses", async () => {
+    it("uncaches API enablement and temporarily retries without x-goog-user-project on 403 SERVICE_NOT_ACTIVATED", async () => {
+      nock(crashlyticsApiOrigin())
+        .get(`/v1alpha/projects/${projectNumber}/apps/${appId}/issues/issue-1`)
+        .reply(function (this: nock.ReplyFnContext): nock.ReplyFnResult {
+          expect(this.req.headers[GOOG_USER_PROJECT_HEADER]).to.equal(projectNumber);
+          return [
+            403,
+            {
+              error: {
+                code: 403,
+                message:
+                  `Firebase Crashlytics API has not been used in project ${projectNumber} ` +
+                  "before or it is disabled.",
+                status: "PERMISSION_DENIED",
+                details: [
+                  {
+                    reason: "SERVICE_NOT_ACTIVATED",
+                    metadata: { service: "firebasecrashlytics.googleapis.com" },
+                  },
+                ],
+              },
+            },
+          ];
+        })
+        .get(`/v1alpha/projects/${projectNumber}/apps/${appId}/issues/issue-1`)
+        .reply(function (this: nock.ReplyFnContext): nock.ReplyFnResult {
+          expect(this.req.headers[GOOG_USER_PROJECT_HEADER]).to.be.undefined;
+          return [200, { id: "issue-1" }];
+        })
+        .get(`/v1alpha/projects/${projectNumber}/apps/${appId}/issues/issue-2`)
+        .reply(function (this: nock.ReplyFnContext): nock.ReplyFnResult {
+          expect(this.req.headers[GOOG_USER_PROJECT_HEADER]).to.be.undefined;
+          return [200, { id: "issue-2" }];
+        });
+
+      expect(await getIssue(appId, "issue-1")).to.deep.equal({ id: "issue-1" });
+      expect(uncacheStub).to.have.been.calledOnceWithExactly(
+        projectNumber,
+        "firebasecrashlytics.googleapis.com",
+      );
+      expect(isQuotaProjectDenied(projectNumber)).to.be.false;
+
+      expect(await getIssue(appId, "issue-2")).to.deep.equal({ id: "issue-2" });
+      expect(ensureStub).to.have.been.calledOnce;
+      expect(nock.isDone()).to.be.true;
+    });
+
+    it("uncaches and enriches 403 SERVICE_NOT_ACTIVATED without retrying when GOOGLE_CLOUD_QUOTA_PROJECT is set", async () => {
+      process.env.GOOGLE_CLOUD_QUOTA_PROJECT = "env-quota-proj";
       nock(crashlyticsApiOrigin())
         .get(`/v1alpha/projects/${projectNumber}/apps/${appId}/issues/issue-1`)
         .reply(403, {
           error: {
             code: 403,
             message:
-              `Firebase Crashlytics API has not been used in project ${projectNumber} ` +
+              "Firebase Crashlytics API has not been used in project env-quota-proj " +
               "before or it is disabled.",
             status: "PERMISSION_DENIED",
             details: [
@@ -485,13 +555,13 @@ describe("Crashlytics API enablement and quota project handling", () => {
       );
 
       expect(uncacheStub).to.have.been.calledOnceWithExactly(
-        projectNumber,
+        "env-quota-proj",
         "firebasecrashlytics.googleapis.com",
       );
       expect(err).to.be.instanceOf(FirebaseError);
       const fbErr = err as FirebaseError;
       expect(fbErr.status).to.equal(403);
-      expect(fbErr.message).to.include(`project '${projectNumber}'`);
+      expect(fbErr.message).to.include("project 'env-quota-proj'");
       expect(fbErr.message).to.include("roles/serviceusage.serviceUsageConsumer");
       expect(nock.isDone()).to.be.true;
     });
@@ -521,13 +591,14 @@ describe("Crashlytics API enablement and quota project handling", () => {
     });
 
     it("preserves enriched 403 message and status in createNote", async () => {
+      process.env.GOOGLE_CLOUD_QUOTA_PROJECT = "env-quota-proj";
       nock(crashlyticsApiOrigin())
         .post(`/v1alpha/projects/${projectNumber}/apps/${appId}/issues/issue-1/notes`)
         .reply(403, {
           error: {
             code: 403,
             message:
-              `Firebase Crashlytics API has not been used in project ${projectNumber} ` +
+              "Firebase Crashlytics API has not been used in project env-quota-proj " +
               "before or it is disabled.",
             status: "PERMISSION_DENIED",
             details: [{ reason: "SERVICE_NOT_ACTIVATED" }],

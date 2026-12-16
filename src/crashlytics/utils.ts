@@ -2,6 +2,7 @@ import {
   Client,
   ClientRequestOptions,
   ClientResponse,
+  GOOG_USER_PROJECT_HEADER,
   isQuotaProjectDenied,
   isUserProjectDeniedError,
   markQuotaProjectDenied,
@@ -17,6 +18,19 @@ export const TIMEOUT = 10000;
 const SERVICE_NOT_ACTIVATED_PATTERN = /has not been used in project \S+ before or it is disabled/i;
 const REQUIRES_QUOTA_PROJECT_PATTERN = /requires a quota project/i;
 const inFlightApiChecks = new Map<string, Promise<void>>();
+// Temporary Crashlytics-only session fallback cache for projects where
+// firebasecrashlytics.googleapis.com is disabled or cannot be enabled. Kept
+// separate from apiv2's project-wide deniedQuotaProjects (USER_PROJECT_DENIED)
+// so a disabled Crashlytics API does not suppress x-goog-user-project for
+// other APIs. API enablement on the app's project may be required in the future.
+const unactivatedApiProjects = new Set<string>();
+
+/**
+ * Clears cached Crashlytics-only disabled-API fallback state. Intended for unit tests only.
+ */
+export function resetCrashlyticsApiFallbackCacheForTests(): void {
+  unactivatedApiProjects.clear();
+}
 
 const CRASHLYTICS_API_CLIENT = new Client({
   urlPrefix: crashlyticsApiOrigin(),
@@ -99,10 +113,61 @@ function enrichQuotaProjectError(
   );
 }
 
+function isServiceUsagePermissionError(err: unknown): boolean {
+  if (getErrStatus(err) === 403) {
+    return true;
+  }
+  if (!isObject(err) || !isObject(err.context) || !isObject(err.context.body)) {
+    return false;
+  }
+  const errorBody = err.context.body.error;
+  return (
+    isObject(errorBody) && (errorBody.status === "PERMISSION_DENIED" || errorBody.code === 403)
+  );
+}
+
+function isServiceUsageEnableError(err: unknown): boolean {
+  const errMsg = getErrMsg(err);
+  if (errMsg.startsWith("Permissions denied enabling") || errMsg.includes(":enable")) {
+    return true;
+  }
+  if (!isObject(err) || !isObject(err.context) || !isObject(err.context.response)) {
+    return false;
+  }
+  const responseUrl = err.context.response.url;
+  return typeof responseUrl === "string" && responseUrl.includes(":enable");
+}
+
+function handleCrashlytics403Error(
+  err: unknown,
+  quotaProject: string,
+  apiName: string,
+  canFallback: boolean,
+): void {
+  if (getErrStatus(err) !== 403) {
+    return;
+  }
+  if (isServiceNotActivatedError(err, apiName)) {
+    ensureApiEnabled.uncacheEnabledAPI(quotaProject, apiName);
+    throw enrichQuotaProjectError(err, quotaProject, apiName);
+  }
+  const usedFallback =
+    canFallback && (isQuotaProjectDenied(quotaProject) || unactivatedApiProjects.has(quotaProject));
+  if (
+    isUserProjectDeniedFirebaseError(err) ||
+    (usedFallback && REQUIRES_QUOTA_PROJECT_PATTERN.test(getErrMsg(err)))
+  ) {
+    throw enrichQuotaProjectError(err, quotaProject, apiName);
+  }
+}
+
 /**
  * Executes a Crashlytics API request after ensuring the Crashlytics API is enabled,
  * delegating `x-goog-user-project` precedence and `USER_PROJECT_DENIED` session fallback
- * to `apiv2` via per-request `defaultQuotaProject`.
+ * to `apiv2` via per-request `defaultQuotaProject`. Temporarily also falls back to
+ * omitting `x-goog-user-project` for the session when `firebasecrashlytics.googleapis.com`
+ * is not enabled or cannot be enabled (unless `GOOGLE_CLOUD_QUOTA_PROJECT` or an explicit
+ * `x-goog-user-project` header is set).
  * @param project Project number or project ID for the request target/quota project.
  * @param options Request options for the Crashlytics API client.
  * @return The Crashlytics API client response.
@@ -113,26 +178,63 @@ export async function crashlyticsRequest<ReqT, ResT>(
 ): Promise<ClientResponse<ResT>> {
   const explicitEnvQuotaProject = process.env.GOOGLE_CLOUD_QUOTA_PROJECT || undefined;
   const quotaProject = explicitEnvQuotaProject || project;
+  const hasExplicitHeader = new Headers(options.headers).has(GOOG_USER_PROJECT_HEADER);
+  const canFallback = !explicitEnvQuotaProject && !hasExplicitHeader;
   const apiUri = crashlyticsApiOrigin();
   const apiName = apiUri.startsWith("http") ? new URL(apiUri).hostname : apiUri;
+  let omitQuotaProject =
+    canFallback && (isQuotaProjectDenied(quotaProject) || unactivatedApiProjects.has(quotaProject));
 
-  if (explicitEnvQuotaProject || !isQuotaProjectDenied(quotaProject)) {
+  if (!omitQuotaProject) {
     try {
       await ensureCrashlyticsApiEnabled(quotaProject, apiUri);
     } catch (err: unknown) {
       if (isUserProjectDeniedFirebaseError(err)) {
-        if (explicitEnvQuotaProject) {
+        if (canFallback) {
+          markQuotaProjectDenied(quotaProject);
+          omitQuotaProject = true;
+          logger.debug(
+            `[crashlytics] Service Usage check on ${quotaProject} was denied ` +
+              "(missing serviceusage.services.use); omitting x-goog-user-project for this session.",
+          );
+        } else if (explicitEnvQuotaProject) {
           throw enrichQuotaProjectError(err, quotaProject, apiName);
+        } else {
+          throw err;
         }
-        markQuotaProjectDenied(quotaProject);
-        logger.debug(
-          `[crashlytics] Service Usage check on ${quotaProject} was denied ` +
-            "(missing serviceusage.services.use); omitting x-goog-user-project for this session.",
-        );
+      } else if (canFallback && isServiceUsagePermissionError(err)) {
+        if (isServiceUsageEnableError(err)) {
+          unactivatedApiProjects.add(quotaProject);
+          omitQuotaProject = true;
+          logger.debug(
+            `[crashlytics] Unable to enable ${apiName} on ${quotaProject}; temporarily omitting ` +
+              `${GOOG_USER_PROJECT_HEADER} for this session (API enablement may be required in the future).`,
+          );
+        } else {
+          logger.debug(
+            `[crashlytics] Service Usage check on ${quotaProject} was denied; proceeding to API request.`,
+          );
+        }
       } else {
         throw err;
       }
     }
+  }
+
+  const sendWithoutQuotaProject = async (): Promise<ClientResponse<ResT>> => {
+    try {
+      return await CRASHLYTICS_API_CLIENT.request<ReqT, ResT>({
+        ...options,
+        ignoreQuotaProject: true,
+      });
+    } catch (err: unknown) {
+      handleCrashlytics403Error(err, quotaProject, apiName, canFallback);
+      throw err;
+    }
+  };
+
+  if (omitQuotaProject) {
+    return sendWithoutQuotaProject();
   }
 
   try {
@@ -141,20 +243,16 @@ export async function crashlyticsRequest<ReqT, ResT>(
       defaultQuotaProject: project,
     });
   } catch (err: unknown) {
-    if (getErrStatus(err) === 403) {
-      if (isServiceNotActivatedError(err, apiName)) {
-        ensureApiEnabled.uncacheEnabledAPI(quotaProject, apiName);
-        throw enrichQuotaProjectError(err, quotaProject, apiName);
-      }
-      if (
-        isUserProjectDeniedFirebaseError(err) ||
-        (!explicitEnvQuotaProject &&
-          isQuotaProjectDenied(quotaProject) &&
-          REQUIRES_QUOTA_PROJECT_PATTERN.test(getErrMsg(err)))
-      ) {
-        throw enrichQuotaProjectError(err, quotaProject, apiName);
-      }
+    if (canFallback && getErrStatus(err) === 403 && isServiceNotActivatedError(err, apiName)) {
+      ensureApiEnabled.uncacheEnabledAPI(quotaProject, apiName);
+      unactivatedApiProjects.add(quotaProject);
+      logger.debug(
+        `[crashlytics] ${apiName} is not enabled on ${quotaProject}; temporarily retrying without ` +
+          `${GOOG_USER_PROJECT_HEADER} for this session (API enablement may be required in the future).`,
+      );
+      return sendWithoutQuotaProject();
     }
+    handleCrashlytics403Error(err, quotaProject, apiName, canFallback);
     throw err;
   }
 }
