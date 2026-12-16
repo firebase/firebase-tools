@@ -1017,21 +1017,12 @@ export async function startAll(
     }
 
     const apphostingAddr = legacyGetFirstAddr(Emulators.APPHOSTING);
-    if (apphostingEmulatorConfig?.startCommandOverride) {
-      const apphostingLogger = EmulatorLogger.forEmulator(Emulators.APPHOSTING);
-      apphostingLogger.logLabeled(
-        "WARN",
-        Emulators.APPHOSTING,
-        "The `firebase.json#emulators.apphosting.startCommandOverride` config is deprecated, please use `firebase.json#emulators.apphosting.startCommand` to set a custom start command instead",
-      );
-    }
     const apphostingEmulator = new AppHostingEmulator({
       projectId: options.project,
       backendId: apphostingConfig?.backendId,
       host: apphostingAddr.host,
       port: apphostingAddr.port,
-      startCommand:
-        apphostingEmulatorConfig?.startCommand || apphostingEmulatorConfig?.startCommandOverride,
+      startCommand: apphostingEmulatorConfig?.startCommand,
       rootDirectory,
       options,
     });
@@ -1109,7 +1100,7 @@ export function getListenConfig(
   if (emulator === Emulators.APPHOSTING) {
     // A port set in the start command counts as the configured port.
     const apphosting = options.config.src.emulators?.apphosting;
-    const startCommand = apphosting?.startCommand || apphosting?.startCommandOverride || "";
+    const startCommand = apphosting?.startCommand || "";
     const startCommandPort = getStartCommandPort(startCommand);
     if (portVal && startCommandPort && portVal !== startCommandPort) {
       throw new FirebaseError(
