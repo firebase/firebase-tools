@@ -10,7 +10,7 @@ import * as _ from "lodash";
 import { EmulatorLog } from "./types";
 import { getErrMsg, getErrStack } from "../error";
 import { Constants } from "./constants";
-import { FunctionsRuntimeBundle, SignatureType } from "./functionsEmulatorShared";
+import type { FunctionsRuntimeBundle, SignatureType } from "./functionsEmulatorShared";
 import { compareVersionStrings, findModuleRoot, isLocalHost } from "./functionsEmulatorUtils";
 import { EventUtils } from "./events/types";
 
