@@ -134,7 +134,7 @@ export function setAccessToken(token = ""): void {
 
 /**
  * Gets a singleton access token
- * @returns An access token
+ * @return An access token
  */
 export async function getAccessToken(): Promise<string> {
   const valid = auth.haveValidTokens(refreshToken, []);
