@@ -3,3 +3,4 @@
 - Updated the Firebase SQL Connect local toolkit to v3.4.32, which includes the following changes:
   - Updated `github.com/lib/pq` to v1.12.3. The emulator now rejects PostgreSQL service files (`PGSERVICE` or `service=`) with a clear error.
   - Removed the deprecated `/setupSchema` endpoint from the emulator.
+- Fixed the Functions emulator ignoring all file changes when the functions source directory is inside a hidden directory.
