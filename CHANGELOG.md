@@ -1,1 +1,6 @@
 - Fixed the MCP server staying alive after its client closes stdin. `firebase mcp` now exits when stdin ends, instead of leaving orphaned processes running. (#11652)
+- Updated `firebase-functions-test` to `^4.0.0` in `firebase init functions` JavaScript and TypeScript templates.
+- Updated Emulator UI to v1.15.1.
+- Updated the Firebase SQL Connect local toolkit to v3.4.32, which includes the following changes:
+  - Updated `github.com/lib/pq` to v1.12.3. The emulator now rejects PostgreSQL service files (`PGSERVICE` or `service=`) with a clear error.
+  - Removed the deprecated `/setupSchema` endpoint from the emulator.
