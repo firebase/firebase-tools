@@ -29,11 +29,6 @@ export const PROVIDER_META: Record<ProviderType, ProviderMeta> = {
     platforms: ["IOS", "ANDROID", "WEB"],
     label: "reCAPTCHA Enterprise",
   },
-  "recaptcha-v3": {
-    configResource: "recaptchaV3Config",
-    platforms: ["WEB"],
-    label: "reCAPTCHA v3",
-  },
 };
 
 export const ATTESTATION_PROVIDERS: readonly ProviderType[] = [
@@ -41,7 +36,6 @@ export const ATTESTATION_PROVIDERS: readonly ProviderType[] = [
   "device-check",
   "play-integrity",
   "recaptcha-enterprise",
-  "recaptcha-v3",
 ] as const;
 
 /** The provider list, for help text and error messages. */
@@ -55,6 +49,12 @@ export function providerHelp(): string {
 export function parseProviderType(provider: string): ProviderType {
   if (provider in PROVIDER_META) {
     return provider as ProviderType;
+  }
+  if (provider === "recaptcha-v3") {
+    throw new FirebaseError(
+      "reCAPTCHA v3 is deprecated for Firebase App Check and new onboardings are no longer supported. " +
+        "Use recaptcha-enterprise instead (existing reCAPTCHA v3 apps can still be managed in the Firebase console).",
+    );
   }
   throw new FirebaseError(`Unknown provider: ${provider}\n\nValid providers:\n\n${providerHelp()}`);
 }
@@ -89,19 +89,21 @@ export function assertProviderSupportsPlatform(
 }
 
 /**
- * Whether the app really uses this provider.
+ * Whether the App Check config API alone confirms this provider is configured.
  *
  * A config resource always answers a GET, with defaults, even when nobody ever
- * touched it, so the presence of the resource proves nothing. The secret or key
- * fields are the only evidence. App Attest and Play Integrity have no such
- * field, so for those the honest answer is "we cannot tell".
+ * touched it, so the presence of the resource proves nothing. Confirming
+ * App Attest and Play Integrity depends on Firebase app metadata in Firedata
+ * (`appleTeamId` for iOS; Android SHA-256 certificate fingerprints and Play
+ * Integrity enablement), which the App Check config API alone does not return,
+ * so those return `null`. For DeviceCheck (which also requires `appleTeamId`
+ * in Firedata) and reCAPTCHA Enterprise, returns whether the required App Check
+ * config fields are set (`privateKeySet && keyId`, or `siteKey`).
  */
 export function isConfigured(provider: ProviderType, config: ProviderConfig): boolean | null {
   switch (provider) {
     case "device-check":
-      return Boolean(config.privateKeySet ?? config.keyId);
-    case "recaptcha-v3":
-      return Boolean(config.siteSecretSet);
+      return Boolean(config.privateKeySet && config.keyId);
     case "recaptcha-enterprise":
       return Boolean(config.siteKey);
     default:
@@ -208,8 +210,6 @@ export function summarizeConfig(provider: ProviderType, config: ProviderConfig):
       ]
         .filter(Boolean)
         .join(", ");
-    case "recaptcha-v3":
-      return config.minValidScore !== undefined ? `min score: ${config.minValidScore}` : "";
     case "play-integrity":
       return [
         config.deviceIntegrity?.minDeviceRecognitionLevel
@@ -266,17 +266,6 @@ export function buildProviderUpdate(
       if (options.minScore) {
         update.riskAnalysis = { minValidScore: parseMinScore(options.minScore) };
         updateMask.push("riskAnalysis.minValidScore");
-      }
-      break;
-    }
-    case "recaptcha-v3": {
-      if (options.siteSecret) {
-        update.siteSecret = resolveSecretFlag(options.siteSecret);
-        updateMask.push("siteSecret");
-      }
-      if (options.minScore) {
-        update.minValidScore = parseMinScore(options.minScore);
-        updateMask.push("minValidScore");
       }
       break;
     }
