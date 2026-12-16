@@ -7,6 +7,7 @@ import * as prompt from "../prompt";
 import { AppPlatform } from "../management/apps";
 import { parseAppPlatform } from "./utils";
 import { EventFilter, validateEventFilters } from "./filters";
+import { State } from "./types";
 
 export const VALID_ERROR_TYPES = ["FATAL", "NON_FATAL", "ANR"] as const;
 export type IssueErrorType = (typeof VALID_ERROR_TYPES)[number];
@@ -21,6 +22,9 @@ export type IssueSignal = (typeof VALID_SIGNALS)[number];
 
 export const VALID_FORM_FACTORS = ["PHONE", "TABLET", "DESKTOP", "TV", "WATCH"] as const;
 export type DeviceFormFactor = (typeof VALID_FORM_FACTORS)[number];
+
+/** Issue states that can be set with `crashlytics:issues:update` (excludes STATE_UNSPECIFIED). */
+export const VALID_ISSUE_STATES: readonly State[] = [State.OPEN, State.CLOSED, State.MUTED];
 
 export interface CrashlyticsCommandOptions extends Options {
   app?: string;
@@ -53,6 +57,56 @@ export function requireAppId(options: CrashlyticsCommandOptions): string {
     );
   }
   return appId;
+}
+
+/**
+ * Validates that `--issue-id <id>` was provided and returns the trimmed issue ID.
+ */
+export function requireIssueId(
+  options: CrashlyticsCommandOptions & { issueId?: unknown },
+  appId: string,
+): string {
+  const issueId = typeof options.issueId === "string" ? options.issueId.trim() : "";
+  if (!issueId) {
+    throw new FirebaseError(
+      `Must specify '--issue-id <id>'. Run 'firebase crashlytics:reports:get --app ${appId} topIssues' to find issue IDs.`,
+      { exit: 1 },
+    );
+  }
+  return issueId;
+}
+
+/**
+ * Throws if `appId` is a web app, for commands backed by APIs that only support Android and
+ * Apple apps. App IDs with an unrecognized platform segment are passed through to the API.
+ */
+export function requireMobileApp(appId: string, commandName: string): void {
+  if (parseAppPlatform(appId) === AppPlatform.WEB) {
+    throw new FirebaseError(
+      `'${commandName}' is only supported for Android and Apple apps, but ${appId} is a web app.`,
+      { exit: 1 },
+    );
+  }
+}
+
+const NOTE_PATH_PATTERN = /\/notes\/([^/]+)$/;
+
+/**
+ * Returns the short note ID (the path segment after `/notes/`) from a note resource name,
+ * for use with `crashlytics:notes:delete`.
+ * Returns `""` if a slash-separated path does not end with `/notes/{noteId}`.
+ *
+ * `projects/{project}/apps/{appId}/issues/{issueId}/notes/{noteId}` -> `{noteId}`
+ */
+export function shortNoteId(noteName?: string): string {
+  const name = noteName?.trim();
+  if (!name) {
+    return "";
+  }
+  if (!name.includes("/")) {
+    return name;
+  }
+  return name.match(NOTE_PATH_PATTERN)?.[1] || "";
 }
 
 const EVENT_PATH_PATTERN = /\/events\/([^/]+)$/;
@@ -184,6 +238,27 @@ function splitCommaSeparatedList(raw?: string): string[] | undefined {
   return items.length > 0 ? items : undefined;
 }
 
+/**
+ * Matches a single enum value case-insensitively (e.g. `closed` -> `CLOSED`) and returns the
+ * canonical uppercase API value, throwing a FirebaseError that lists the valid values otherwise.
+ */
+function normalizeEnumValue<T extends string>(
+  value: string,
+  validValues: readonly T[],
+  flagName: string,
+): T {
+  const trimmed = value.trim();
+  const upper = trimmed.toUpperCase();
+  const match = validValues.find((v) => v === upper);
+  if (!match) {
+    throw new FirebaseError(
+      `Invalid value '${trimmed}' for '${flagName}'. Valid values are: ${validValues.join(", ")}.`,
+      { exit: 1 },
+    );
+  }
+  return match;
+}
+
 function validateEnumList<T extends string>(
   values: string[] | undefined,
   validValues: readonly T[],
@@ -192,15 +267,23 @@ function validateEnumList<T extends string>(
   if (!values) {
     return undefined;
   }
-  for (const val of values) {
-    if (!validValues.includes(val as T)) {
-      throw new FirebaseError(
-        `Invalid value '${val}' for '${flagName}'. Valid values are: ${validValues.join(", ")}.`,
-        { exit: 1 },
-      );
-    }
+  return values.map((val) => normalizeEnumValue(val, validValues, flagName));
+}
+
+/**
+ * Parses an optional single-value enum flag (such as `--state`) case-insensitively.
+ * @return the canonical uppercase API value, or undefined if the flag was not provided.
+ */
+export function parseEnumOption<T extends string>(
+  value: unknown,
+  validValues: readonly T[],
+  flagName: string,
+): T | undefined {
+  const raw = typeof value === "string" ? value.trim() : "";
+  if (!raw) {
+    return undefined;
   }
-  return values as T[];
+  return normalizeEnumValue(raw, validValues, flagName);
 }
 
 const ISO_DATE_ONLY = /^\d{4}-\d{2}-\d{2}$/;

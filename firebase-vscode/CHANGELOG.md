@@ -1,5 +1,13 @@
 ## NEXT
 
+## 2.4.8
+
+- Update internal `firebase-tools` dependency to 15.40.0
+
+## 2.4.7
+
+- Update internal `firebase-tools` dependency to 15.38.1
+
 ## 2.4.6
 
 - Update internal `firebase-tools` dependency to 15.37.0
