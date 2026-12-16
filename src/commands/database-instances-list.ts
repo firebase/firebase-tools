@@ -7,7 +7,6 @@ import { logger } from "../logger";
 import { requirePermissions } from "../requirePermissions";
 import { Emulators } from "../emulator/types";
 import { warnEmulatorNotSupported } from "../emulator/commandUtils";
-import * as experiments from "../experiments";
 import { needProjectId } from "../projectUtils";
 import {
   listDatabaseInstances,
@@ -43,14 +42,6 @@ export const command = new Command("database:instances:list")
     if (instances.length === 0) {
       logger.info(clc.bold("No database instances found."));
       return;
-    }
-    // TODO: remove rtdbmanagement experiment in the next major release.
-    if (!experiments.isEnabled("rtdbmanagement")) {
-      for (const instance of instances) {
-        logger.info(instance.name);
-      }
-      logger.info(`Project ${options.project} has ${instances.length} database instances`);
-      return instances;
     }
     const tableHead = ["Database Instance Name", "Location", "Type", "State"];
     const table = new Table({ head: tableHead, style: { head: ["green"] } });
