@@ -92,6 +92,7 @@ module.exports = {
         mocha: true,
       },
       rules: {
+        "@typescript-eslint/no-var-requires": "off", // Specs load fixtures and stubbed modules inline, and some trigger bodies must use require().
         "no-restricted-syntax": [
           "error",
           {
@@ -104,7 +105,7 @@ module.exports = {
       },
     },
     {
-      files: ["src/mcp/tools/**/*.ts", "src/mcp/prompts/**/*.ts", "src/mcp/resources/**/*.ts"],
+      files: ["src/mcp/tools/**/*.ts", "src/mcp/resources/**/*.ts"],
       rules: { camelcase: "off" },
     },
     {
