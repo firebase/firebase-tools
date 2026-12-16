@@ -351,6 +351,13 @@ export async function startAll(
 
   const emulatableBackends: EmulatableBackend[] = [];
 
+  if (targets.includes(Emulators.FUNCTIONS) && options.config.src.functions) {
+    // Validate functions config before initializing ExtensionsEmulator so invalid
+    // firebase.json functions fields fail immediately with the functions error
+    // instead of starting ExtensionsEmulator without FunctionsEmulator.
+    normalizeAndValidate(options.config.src.functions);
+  }
+
   // Process extensions config early so that we have a better guess at whether
   // the Functions emulator needs to start.
   let extensionEmulator: ExtensionsEmulator | undefined = undefined;
@@ -576,7 +583,7 @@ export async function startAll(
     }
   }
 
-  if (extensionEmulator) {
+  if (extensionEmulator && emulatableBackends.length) {
     await startEmulator(extensionEmulator);
   }
 

@@ -123,6 +123,29 @@ describe("EmulatorController", () => {
     });
   });
 
+  describe("startAll functions config validation", () => {
+    it("should reject with the functions error when deprecated functions config fields are used", async () => {
+      const options = createMockOptions(undefined, {
+        functions: { source: "functions", remoteSource: { repository: "repo", ref: "main" } },
+      });
+      await expect(startAll(options)).to.be.rejectedWith(
+        FirebaseError,
+        /'remoteSource' is not supported in firebase\.json functions configuration/,
+      );
+    });
+
+    it("should reject with the functions error even when extensions are also configured", async () => {
+      const options = createMockOptions("functions,extensions", {
+        functions: { source: "functions", prefix: "my-prefix" },
+        extensions: { "my-ext": "firebase/firestore-bigquery-export@0.1.0" },
+      });
+      await expect(startAll(options)).to.be.rejectedWith(
+        FirebaseError,
+        /'prefix' is not supported in firebase\.json functions configuration/,
+      );
+    });
+  });
+
   describe("getListenConfig", () => {
     it("should use the port set in the App Hosting start command", () => {
       const options = createMockOptions("apphosting", {
