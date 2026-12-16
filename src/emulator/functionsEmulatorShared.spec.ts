@@ -140,28 +140,27 @@ describe("FunctionsEmulatorShared", () => {
   });
 
   describe(`${functionsEmulatorShared.getServiceFromEventType.name}`, () => {
-    it("should return eventarc service for google.firebase.dataconnect.* when fsceventtriggers is enabled", () => {
+    it("should return eventarc service for the mutationExecuted event when fsceventtriggers is enabled", () => {
       experiments.setEnabled("fsceventtriggers", true);
       expect(functionsEmulatorShared.getServiceFromEventType(events.v2.DATACONNECT_EVENT)).to.equal(
         Constants.SERVICE_EVENTARC,
       );
-      expect(
-        functionsEmulatorShared.getServiceFromEventType(
-          "google.firebase.dataconnect.database.v1.custom",
-        ),
-      ).to.equal(Constants.SERVICE_EVENTARC);
     });
 
-    it("should return empty string for google.firebase.dataconnect.* when fsceventtriggers is disabled", () => {
+    it("should not route other google.firebase.dataconnect.* events to eventarc", () => {
+      experiments.setEnabled("fsceventtriggers", true);
+      expect(
+        functionsEmulatorShared.getServiceFromEventType(
+          "google.firebase.dataconnect.connector.v1.created",
+        ),
+      ).to.equal("");
+    });
+
+    it("should return empty string for the mutationExecuted event when fsceventtriggers is disabled", () => {
       experiments.setEnabled("fsceventtriggers", false);
       expect(functionsEmulatorShared.getServiceFromEventType(events.v2.DATACONNECT_EVENT)).to.equal(
         "",
       );
-      expect(
-        functionsEmulatorShared.getServiceFromEventType(
-          "google.firebase.dataconnect.database.v1.custom",
-        ),
-      ).to.equal("");
     });
   });
 
@@ -382,6 +381,15 @@ describe("FunctionsEmulatorShared", () => {
       experiments.setEnabled("fsceventtriggers", true);
       expect(functionsEmulatorShared.eventServiceImplemented(events.v2.DATACONNECT_EVENT)).to.be
         .true;
+    });
+
+    it("should return false for dataconnect events the emulator does not emit", () => {
+      experiments.setEnabled("fsceventtriggers", true);
+      expect(
+        functionsEmulatorShared.eventServiceImplemented(
+          "google.firebase.dataconnect.connector.v1.created",
+        ),
+      ).to.be.false;
     });
   });
 

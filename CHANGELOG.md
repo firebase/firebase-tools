@@ -4,5 +4,4 @@
 - Crashlytics CLI enum flags (`--error-types`, `--signals`, `--device-form-factors`) now accept values in any case (e.g. `fatal`).
 - Fixed `firebase deploy` failing to find the Cloud Functions SDK when the package manager does not create a `node_modules/.bin/firebase-functions` file, such as Bun on Windows. (#11386)
 - Fixed Cloud Functions v2 deployments failing with 404 object clone errors when updating existing functions by sending the uploaded Cloud Storage object generation (#11709).
-- Added experimental support for Firebase SQL Connect (Data Connect) `onMutationExecuted` Cloud Functions triggers in the Emulator Suite. Enable with `firebase experiments:enable fsceventtriggers` and run the `dataconnect`, `functions`, and `eventarc` emulators together. (#10814)
 - Fixed the Eventarc emulator to honor `eventFilterPathPatterns` (wildcard path patterns) when matching custom event triggers.

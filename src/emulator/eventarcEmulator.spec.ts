@@ -9,8 +9,19 @@ import { Emulators } from "./types";
 import * as events from "../functions/events";
 
 interface MutationEventPayload {
-  data: Record<string, string>;
-  errors: string[];
+  "@type": string;
+  payload: {
+    data: Record<string, string>;
+    variables?: Record<string, string>;
+    errors: string[];
+  };
+}
+
+const MUTATION_EVENT_DATA_TYPE =
+  "type.googleapis.com/google.events.firebase.dataconnect.v1.MutationEventData";
+
+function mutationData(data: Record<string, string>): MutationEventPayload {
+  return { "@type": MUTATION_EVENT_DATA_TYPE, payload: { data, errors: [] } };
 }
 
 describe("EventarcEmulator", () => {
@@ -61,7 +72,7 @@ describe("EventarcEmulator", () => {
       project: "my-project",
       location: "us-central1",
       authid: "",
-      data: { data: { title: "Inception" }, errors: [] },
+      data: mutationData({ title: "Inception" }),
     };
 
     await supertest(hub)
@@ -109,7 +120,7 @@ describe("EventarcEmulator", () => {
       connector: "conn-beta",
       operation: "DeleteMovie",
       authid: "",
-      data: { data: { id: "movie-1" }, errors: [] },
+      data: mutationData({ id: "movie-1" }),
     };
 
     await emulator.triggerEventFunction("google", cloudEvent);
@@ -130,7 +141,7 @@ describe("EventarcEmulator", () => {
             eventType: events.v2.DATACONNECT_EVENT,
             eventFilters: {
               service: "svc-alpha",
-              authtype: "ADMIN",
+              authtype: "admin",
             },
           },
         }),
@@ -146,7 +157,7 @@ describe("EventarcEmulator", () => {
       time: "2026-11-05T00:00:00Z",
       service: "svc-alpha",
       authid: "",
-      data: { data: { title: "AnonymousEdit" }, errors: [] },
+      data: mutationData({ title: "AnonymousEdit" }),
     };
 
     await emulator.triggerEventFunction("google", cloudEventWithoutOptionalAttr);
@@ -170,7 +181,7 @@ describe("EventarcEmulator", () => {
       project: "my-project",
       location: "us-central1",
       authid: "",
-      data: { data: { title: "Inception" }, errors: [] },
+      data: mutationData({ title: "Inception" }),
     };
 
     async function registerTrigger(
@@ -208,7 +219,7 @@ describe("EventarcEmulator", () => {
         hub,
         "us-central1-onCreateAnything",
         { service: "svc-alpha" },
-        { operation: "Create{thing}" },
+        { operation: "{thing=Create*}" },
       );
 
       await emulator.triggerEventFunction("google", baseEvent);
@@ -231,7 +242,7 @@ describe("EventarcEmulator", () => {
         hub,
         "us-central1-onOtherService",
         { connector: "conn-beta" },
-        { service: "svc-{other=gamma}" },
+        { service: "{other=svc-gamma}" },
       );
 
       await emulator.triggerEventFunction("google", baseEvent);
@@ -257,25 +268,44 @@ describe("matchesPathPattern", () => {
   it("matches single-segment wildcards", () => {
     expect(matchesPathPattern("CreateMovie", "*")).to.be.true;
     expect(matchesPathPattern("CreateMovie", "Create*")).to.be.true;
+    expect(matchesPathPattern("Create", "Create*")).to.be.true;
     expect(matchesPathPattern("CreateMovie", "*Movie")).to.be.true;
+    expect(matchesPathPattern("CreateBigMovie", "Create*Movie")).to.be.true;
     expect(matchesPathPattern("CreateMovie", "Delete*")).to.be.false;
     expect(matchesPathPattern("a/b", "*")).to.be.false;
   });
 
-  it("matches multi-segment wildcards", () => {
+  it("does not match empty values against single-segment wildcards", () => {
+    expect(matchesPathPattern("", "*")).to.be.false;
+    expect(matchesPathPattern("", "{id}")).to.be.false;
+    expect(matchesPathPattern("", "**")).to.be.true;
+  });
+
+  it("matches multi-segment wildcards, including zero segments", () => {
     expect(matchesPathPattern("a/b/c", "**")).to.be.true;
     expect(matchesPathPattern("a/b/c", "a/**")).to.be.true;
     expect(matchesPathPattern("a/b/c", "a/**/c")).to.be.true;
-    expect(matchesPathPattern("a", "a/**")).to.be.false;
+    expect(matchesPathPattern("a", "a/**")).to.be.true;
+    expect(matchesPathPattern("file.txt", "**/file.txt")).to.be.true;
+    expect(matchesPathPattern("a/c", "a/**/c")).to.be.true;
+    expect(matchesPathPattern("b/c", "a/**")).to.be.false;
   });
 
-  it("matches named captures", () => {
+  it("matches named captures that span whole segments", () => {
     expect(matchesPathPattern("CreateMovie", "{op}")).to.be.true;
-    expect(matchesPathPattern("CreateMovie", "Create{thing}")).to.be.true;
+    expect(matchesPathPattern("CreateMovie", "{thing=Create*}")).to.be.true;
+    expect(matchesPathPattern("DeleteMovie", "{thing=Create*}")).to.be.false;
     expect(matchesPathPattern("users/123/posts/456", "users/{uid}/posts/{pid}")).to.be.true;
     expect(matchesPathPattern("users/123/posts/456", "users/{uid}/comments/{cid}")).to.be.false;
     expect(matchesPathPattern("users/123/posts/456", "users/{rest=**}")).to.be.true;
     expect(matchesPathPattern("users/123/posts/456", "users/{uid=*}")).to.be.false;
+  });
+
+  it("rejects patterns Eventarc does not accept", () => {
+    expect(matchesPathPattern("CreateMovie", "Create{thing}")).to.be.false;
+    expect(matchesPathPattern("svc-gamma", "svc-{other=gamma}")).to.be.false;
+    expect(matchesPathPattern("a/b/c", "**/b/**")).to.be.false;
+    expect(matchesPathPattern("ab", "a**")).to.be.false;
   });
 
   it("treats regex metacharacters in patterns literally", () => {
@@ -285,8 +315,10 @@ describe("matchesPathPattern", () => {
     expect(matchesPathPattern("(executeGraphql)", "(*)")).to.be.true;
   });
 
-  it("ignores leading and trailing slashes", () => {
+  it("ignores leading, trailing, and repeated slashes", () => {
     expect(matchesPathPattern("/a/b/", "a/b")).to.be.true;
     expect(matchesPathPattern("a/b", "/a/b/")).to.be.true;
+    expect(matchesPathPattern("a//b", "a/b")).to.be.true;
+    expect(matchesPathPattern("a/b", "a//*")).to.be.true;
   });
 });

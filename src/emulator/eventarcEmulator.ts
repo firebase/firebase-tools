@@ -27,13 +27,22 @@ export interface EventarcEmulatorArgs {
 }
 const GOOGLE_CHANNEL = "google";
 
+function hasOwn(obj: object, key: string): boolean {
+  return {}.hasOwnProperty.call(obj, key);
+}
+
 /**
  * Reads a CloudEvent attribute by name. Structured JSON CloudEvents carry
  * extension attributes at the top level; proto-JSON CloudEvents carry them
- * under `attributes` wrapped as `{ ceString }` / `{ ceTimestamp }`.
+ * under `attributes` wrapped as `{ ceString }` / `{ ceTimestamp }`. Only own
+ * properties are read, so keys like `toString` never match.
  */
 function getEventAttribute(event: CloudEvent<any>, key: string): unknown {
-  let attr: unknown = event[key] ?? event.attributes?.[key];
+  let attr: unknown = hasOwn(event, key)
+    ? event[key]
+    : event.attributes && hasOwn(event.attributes, key)
+      ? event.attributes[key]
+      : undefined;
   if (attr && typeof attr === "object" && !Array.isArray(attr)) {
     const wrapped = attr as { ceTimestamp?: unknown; ceString?: unknown };
     attr = wrapped.ceTimestamp ?? wrapped.ceString;
@@ -41,60 +50,102 @@ function getEventAttribute(event: CloudEvent<any>, key: string): unknown {
   return attr;
 }
 
-function escapeRegExp(s: string): string {
-  return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+const MULTI_SEGMENT_WILDCARD = "**";
+const CAPTURE = /\{([^{}=/]+)(?:=([^{}]*))?\}/g;
+
+function toSegments(path: string): string[] {
+  return path.split("/").filter((s) => s);
 }
 
 /**
- * Converts an Eventarc path pattern into a regular expression source string.
- * Supports `*` (single segment), `**` (zero or more segments), `{name}` and
- * `{name=pattern}` captures, per https://cloud.google.com/eventarc/docs/path-patterns.
+ * Expands `{name}` / `{name=expr}` captures and splits an Eventarc path
+ * pattern into segments. Returns undefined for patterns Eventarc rejects:
+ * captures that don't span a whole segment, `**` inside a segment, or more
+ * than one `**`.
  */
-function pathPatternToRegExpSource(pattern: string): string {
-  let source = "";
-  let i = 0;
-  while (i < pattern.length) {
-    const c = pattern[i];
-    if (c === "{") {
-      const end = pattern.indexOf("}", i);
-      if (end === -1) {
-        source += escapeRegExp(c);
-        i++;
-        continue;
+function parsePathPattern(pattern: string): string[] | undefined {
+  let valid = true;
+  const expanded = pattern.replace(
+    CAPTURE,
+    (match: string, _name: string, expr: string | undefined, offset: number) => {
+      const before = pattern[offset - 1];
+      const after = pattern[offset + match.length];
+      if ((before !== undefined && before !== "/") || (after !== undefined && after !== "/")) {
+        valid = false;
       }
-      const inner = pattern.slice(i + 1, end);
-      const eq = inner.indexOf("=");
-      const sub = eq === -1 ? "*" : inner.slice(eq + 1);
-      source += `(${pathPatternToRegExpSource(sub)})`;
-      i = end + 1;
-    } else if (c === "*") {
-      if (pattern[i + 1] === "*") {
-        source += ".*";
-        i += 2;
-      } else {
-        source += "[^/]*";
-        i++;
-      }
-    } else {
-      source += escapeRegExp(c);
-      i++;
-    }
+      return expr ?? "*";
+    },
+  );
+  if (!valid || /[{}]/.test(expanded)) {
+    return undefined;
   }
-  return source;
+  const segments = toSegments(expanded);
+  if (segments.some((s) => s.includes(MULTI_SEGMENT_WILDCARD) && s !== MULTI_SEGMENT_WILDCARD)) {
+    return undefined;
+  }
+  if (segments.filter((s) => s === MULTI_SEGMENT_WILDCARD).length > 1) {
+    return undefined;
+  }
+  return segments;
 }
 
-function trimSlashes(s: string): string {
-  return s.replace(/^\/+|\/+$/g, "");
+/** Matches one path segment against a glob where `*` matches zero or more characters. */
+function matchesSegment(value: string, glob: string): boolean {
+  const parts = glob.split("*");
+  if (parts.length === 1) {
+    return value === glob;
+  }
+  const first = parts[0];
+  const last = parts[parts.length - 1];
+  if (
+    value.length < first.length + last.length ||
+    !value.startsWith(first) ||
+    !value.endsWith(last)
+  ) {
+    return false;
+  }
+  let pos = first.length;
+  const end = value.length - last.length;
+  for (const part of parts.slice(1, -1)) {
+    const idx = value.indexOf(part, pos);
+    if (idx === -1 || idx + part.length > end) {
+      return false;
+    }
+    pos = idx + part.length;
+  }
+  return true;
+}
+
+function matchesSegments(values: string[], globs: string[]): boolean {
+  return values.length === globs.length && globs.every((g, i) => matchesSegment(values[i], g));
 }
 
 /**
- * Returns true if `value` matches the Eventarc path `pattern`. Leading and
- * trailing slashes are ignored on both sides, matching how the Functions SDKs
- * normalize paths before building `eventFilterPathPatterns`.
+ * Returns true if `value` matches the Eventarc path `pattern`, per
+ * https://cloud.google.com/eventarc/docs/path-patterns. Paths are compared by
+ * segment, ignoring leading, trailing, and repeated slashes. `*` matches
+ * within one non-empty segment, `**` matches zero or more segments, and
+ * `{name}` / `{name=expr}` captures must span whole segments.
  */
 export function matchesPathPattern(value: string, pattern: string): boolean {
-  const re = new RegExp(`^${pathPatternToRegExpSource(trimSlashes(pattern))}$`);
-  return re.test(trimSlashes(value));
+  const globs = parsePathPattern(pattern);
+  if (!globs) {
+    return false;
+  }
+  const values = toSegments(value);
+  const wildcard = globs.indexOf(MULTI_SEGMENT_WILDCARD);
+  if (wildcard === -1) {
+    return matchesSegments(values, globs);
+  }
+  const prefix = globs.slice(0, wildcard);
+  const suffix = globs.slice(wildcard + 1);
+  if (values.length < prefix.length + suffix.length) {
+    return false;
+  }
+  return (
+    matchesSegments(values.slice(0, prefix.length), prefix) &&
+    matchesSegments(values.slice(values.length - suffix.length), suffix)
+  );
 }
 
 export class EventarcEmulator implements EmulatorInstance {

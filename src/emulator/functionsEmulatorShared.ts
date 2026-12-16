@@ -16,8 +16,6 @@ import * as events from "../functions/events";
 import { isEnabled } from "../experiments";
 import { connectableHostname } from "../utils";
 
-const DATACONNECT_EVENT_PREFIX = "google.firebase.dataconnect.";
-
 /** The current v2 events that are implemented in the emulator */
 const V2_EVENTS = [
   events.v2.PUBSUB_PUBLISH_EVENT,
@@ -125,7 +123,7 @@ export interface FunctionsRuntimeFeatures {
  * Checks if the v2 event service has been implemented in the emulator
  */
 export function eventServiceImplemented(eventType: string): boolean {
-  if (eventType.startsWith(DATACONNECT_EVENT_PREFIX)) {
+  if (eventType === events.v2.DATACONNECT_EVENT) {
     return isEnabled("fsceventtriggers");
   }
   return V2_EVENTS.includes(eventType);
@@ -339,7 +337,7 @@ export function getFunctionService(def: ParsedTriggerDefinition): string {
  * emulator service.
  */
 export function getServiceFromEventType(eventType: string): string {
-  if (eventType.startsWith(DATACONNECT_EVENT_PREFIX)) {
+  if (eventType === events.v2.DATACONNECT_EVENT) {
     return isEnabled("fsceventtriggers") ? Constants.SERVICE_EVENTARC : "";
   }
   if (eventType.includes("firestore")) {
