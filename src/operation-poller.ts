@@ -24,6 +24,7 @@ export interface OperationPollerOptions {
   onPoll?: (operation: OperationResult<any>) => any;
   doneFn?: (op: any) => boolean;
   headers?: Record<string, string>;
+  ignoreQuotaProject?: boolean;
 }
 
 const DEFAULT_INITIAL_BACKOFF_DELAY_MILLIS = 250;
@@ -77,6 +78,7 @@ export class OperationPoller<T> {
       urlPrefix: options.apiOrigin,
       apiVersion: options.apiVersion,
       auth: true,
+      ignoreQuotaProject: options.ignoreQuotaProject,
     });
     return async () => {
       let res;

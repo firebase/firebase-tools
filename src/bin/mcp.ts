@@ -7,7 +7,6 @@ import { parseArgs } from "util";
 import { useFileLogger } from "../logger";
 import { FirebaseMcpServer } from "../mcp/index";
 import { setFirebaseMcp } from "../env";
-import { markdownDocsOfPrompts } from "../mcp/prompts/index.js";
 import { markdownDocsOfResources } from "../mcp/resources/index.js";
 import { markdownDocsOfTools } from "../mcp/tools/index.js";
 import { SERVER_FEATURES, ServerFeature } from "../mcp/types";
@@ -63,7 +62,6 @@ export async function mcp(): Promise<void> {
       mode: { type: "string", default: "stdio" },
       port: { type: "string", default: "3000" },
       "generate-tool-list": { type: "boolean", default: false },
-      "generate-prompt-list": { type: "boolean", default: false },
       "generate-resource-list": { type: "boolean", default: false },
       help: { type: "boolean", default: false, short: "h" },
     },
@@ -77,10 +75,6 @@ export async function mcp(): Promise<void> {
   }
   if (values["generate-tool-list"]) {
     console.log(await markdownDocsOfTools());
-    earlyExit = true;
-  }
-  if (values["generate-prompt-list"]) {
-    console.log(markdownDocsOfPrompts());
     earlyExit = true;
   }
   if (values["generate-resource-list"]) {
