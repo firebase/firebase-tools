@@ -522,13 +522,7 @@ describe("resolveParams", () => {
         { name: "PROJECT", default: "{{ params.PROJECT_ID }}", type: "string" },
       ];
 
-      const { paramValues } = await params.resolveParams({
-        params: paramsToResolve,
-        firebaseConfig: fakeConfig,
-        userEnvs: {},
-        codebase: "default",
-        nonInteractive: true,
-      });
+      const { paramValues } = await resolveDefaults(paramsToResolve);
 
       expect(input).to.not.have.been.called;
       expect(paramValues.GREETING).to.deep.equal(
@@ -549,13 +543,10 @@ describe("resolveParams", () => {
     });
 
     it("prefers a dotenv value over the default", async () => {
-      const { paramValues } = await params.resolveParams({
-        params: [{ name: "GREETING", default: "hello", type: "string" }],
-        firebaseConfig: fakeConfig,
-        userEnvs: { GREETING: new params.ParamValue("hi", false, { string: true }) },
-        codebase: "default",
-        nonInteractive: true,
-      });
+      const { paramValues } = await resolveDefaults(
+        [{ name: "GREETING", default: "hello", type: "string" }],
+        { GREETING: new params.ParamValue("hi", false, { string: true }) },
+      );
 
       expect(paramValues.GREETING).to.deep.equal(
         new params.ParamValue("hi", false, { string: true }),
@@ -688,15 +679,7 @@ describe("resolveParams", () => {
         { name: "URL", type: "string", default: "{{ params.API_HOST }}" },
       ];
 
-      await expect(
-        params.resolveParams({
-          params: paramsToResolve,
-          firebaseConfig: fakeConfig,
-          userEnvs: {},
-          codebase: "default",
-          nonInteractive: true,
-        }),
-      ).to.be.rejectedWith(
+      await expect(resolveDefaults(paramsToResolve)).to.be.rejectedWith(
         FirebaseError,
         /no value for the following environment variables: API_HOST\n/,
       );
@@ -714,15 +697,26 @@ describe("resolveParams", () => {
         },
       ];
 
+      await expect(resolveDefaults(paramsToResolve)).to.be.rejectedWith(
+        FirebaseError,
+        /REGION is not valid: Region must be in the US/,
+      );
+    });
+
+    it("ends the generated validationRegex message before the remediation hint", async () => {
       await expect(
-        params.resolveParams({
-          params: paramsToResolve,
-          firebaseConfig: fakeConfig,
-          userEnvs: {},
-          codebase: "default",
-          nonInteractive: true,
-        }),
-      ).to.be.rejectedWith(FirebaseError, /REGION is not valid: Region must be in the US/);
+        resolveDefaults([
+          {
+            name: "REGION",
+            type: "string",
+            default: "mars-central1",
+            input: { text: { validationRegex: "^us-" } },
+          },
+        ]),
+      ).to.be.rejectedWith(
+        FirebaseError,
+        /REGION is not valid: "mars-central1" does not match \^us-\. Set a value in a dotenv file/,
+      );
     });
 
     it("rejects an empty default for a nonEmpty param", async () => {
@@ -730,32 +724,21 @@ describe("resolveParams", () => {
         { name: "GREETING", type: "string", default: "", input: { text: { nonEmpty: true } } },
       ];
 
-      await expect(
-        params.resolveParams({
-          params: paramsToResolve,
-          firebaseConfig: fakeConfig,
-          userEnvs: {},
-          codebase: "default",
-          nonInteractive: true,
-        }),
-      ).to.be.rejectedWith(FirebaseError, /GREETING is empty, but a value is required/);
+      await expect(resolveDefaults(paramsToResolve)).to.be.rejectedWith(
+        FirebaseError,
+        /GREETING is empty, but a value is required/,
+      );
     });
 
     it("accepts a default that passes its validationRegex", async () => {
-      const { paramValues } = await params.resolveParams({
-        params: [
-          {
-            name: "REGION",
-            type: "string",
-            default: "us-central1",
-            input: { text: { validationRegex: "^us-" } },
-          },
-        ],
-        firebaseConfig: fakeConfig,
-        userEnvs: {},
-        codebase: "default",
-        nonInteractive: true,
-      });
+      const { paramValues } = await resolveDefaults([
+        {
+          name: "REGION",
+          type: "string",
+          default: "us-central1",
+          input: { text: { validationRegex: "^us-" } },
+        },
+      ]);
 
       expect(paramValues.REGION).to.deep.equal(
         new params.ParamValue("us-central1", false, { string: true }),
@@ -768,15 +751,7 @@ describe("resolveParams", () => {
         { name: "API_HOST", type: "string" },
       ];
 
-      await expect(
-        params.resolveParams({
-          params: paramsToResolve,
-          firebaseConfig: fakeConfig,
-          userEnvs: {},
-          codebase: "default",
-          nonInteractive: true,
-        }),
-      ).to.be.rejectedWith(
+      await expect(resolveDefaults(paramsToResolve)).to.be.rejectedWith(
         FirebaseError,
         /no value for the following environment variables: API_HOST\n/,
       );

@@ -474,6 +474,7 @@ export async function resolveParams(
       if (paramDefault === undefined) {
         throw new FirebaseError(
           `Parameter ${param.name} has no default value. ${PARAM_DEFAULT_REMEDIATION}`,
+          { exit: 1 },
         );
       }
       checkNonInteractiveDefault(param, paramDefault);
@@ -527,7 +528,8 @@ function checkNonInteractiveDefault(
   }
   if (issue) {
     const message = input.text.validationErrorMessage || `"${text}" does not match ${issue.source}`;
-    throw invalidNonInteractiveDefault(param.name, `is not valid: ${message}`);
+    const punctuation = message.endsWith(".") ? "" : ".";
+    throw invalidNonInteractiveDefault(param.name, `is not valid: ${message}${punctuation}`);
   }
 }
 
