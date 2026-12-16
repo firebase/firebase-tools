@@ -1,3 +1,4 @@
+- Sped up the Cloud Functions emulator worker startup: the worker runtime no longer loads deploy and extensions code just to resolve module roots.
 - Updated `firebase-functions-test` to `^4.0.0` in `firebase init functions` JavaScript and TypeScript templates.
 - Updated Emulator UI to v1.15.1.
 - Updated the Firebase SQL Connect local toolkit to v3.4.32, which includes the following changes:
