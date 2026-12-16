@@ -6,6 +6,9 @@
  * TODO(samstern): Audit dependencies of functionsEmulatorShared
  */
 
+import * as fs from "fs";
+import * as path from "path";
+
 const wildcardRegex = new RegExp("{[^/{}]*}");
 const wildcardKeyRegex = new RegExp("^{(.+)}$");
 
@@ -133,4 +136,32 @@ export function compareVersionStrings(a?: string, b?: string) {
  */
 export function isLocalHost(href: string): boolean {
   return !!href.match(/^(http(s)?:\/\/)?(localhost|127.0.0.1|\[::1])/);
+}
+
+/**
+ * Find the root directory housing a node module.
+ */
+export function findModuleRoot(moduleName: string, filepath: string): string {
+  const hierarchy = filepath.split(path.sep);
+
+  for (let i = 0; i < hierarchy.length; i++) {
+    try {
+      let chunks = [];
+      if (i) {
+        chunks = hierarchy.slice(0, -i);
+      } else {
+        chunks = hierarchy;
+      }
+      const packagePath = path.join(chunks.join(path.sep), "package.json");
+      const serializedPackage = fs.readFileSync(packagePath, "utf8").toString();
+      if (JSON.parse(serializedPackage).name === moduleName) {
+        return chunks.join("/");
+      }
+      break;
+    } catch (err: unknown) {
+      /**/
+    }
+  }
+
+  return "";
 }

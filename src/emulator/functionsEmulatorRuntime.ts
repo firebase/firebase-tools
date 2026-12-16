@@ -10,8 +10,8 @@ import * as _ from "lodash";
 import { EmulatorLog } from "./types";
 import { getErrMsg, getErrStack } from "../error";
 import { Constants } from "./constants";
-import { findModuleRoot, FunctionsRuntimeBundle, SignatureType } from "./functionsEmulatorShared";
-import { compareVersionStrings, isLocalHost } from "./functionsEmulatorUtils";
+import { FunctionsRuntimeBundle, SignatureType } from "./functionsEmulatorShared";
+import { compareVersionStrings, findModuleRoot, isLocalHost } from "./functionsEmulatorUtils";
 import { EventUtils } from "./events/types";
 
 interface RequestWithRawBody extends express.Request {

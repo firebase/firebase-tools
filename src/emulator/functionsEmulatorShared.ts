@@ -1,6 +1,5 @@
 import * as os from "os";
 import * as path from "path";
-import * as fs from "fs";
 import { randomBytes } from "crypto";
 import * as backend from "../deploy/functions/backend";
 import * as build from "../deploy/functions/build";
@@ -363,34 +362,6 @@ export function getServiceFromEventType(eventType: string): string {
   }
   if (eventType.includes("testing")) {
     return Constants.SERVICE_TEST_LAB;
-  }
-
-  return "";
-}
-
-/**
- * Find the root directory housing a node module.
- */
-export function findModuleRoot(moduleName: string, filepath: string): string {
-  const hierarchy = filepath.split(path.sep);
-
-  for (let i = 0; i < hierarchy.length; i++) {
-    try {
-      let chunks = [];
-      if (i) {
-        chunks = hierarchy.slice(0, -i);
-      } else {
-        chunks = hierarchy;
-      }
-      const packagePath = path.join(chunks.join(path.sep), "package.json");
-      const serializedPackage = fs.readFileSync(packagePath, "utf8").toString();
-      if (JSON.parse(serializedPackage).name === moduleName) {
-        return chunks.join("/");
-      }
-      break;
-    } catch (err: unknown) {
-      /**/
-    }
   }
 
   return "";
