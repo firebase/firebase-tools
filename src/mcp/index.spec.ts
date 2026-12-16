@@ -175,7 +175,7 @@ describe("FirebaseMcpServer lifecycle", () => {
   });
 });
 
-describe("FirebaseMcpServer.mcpGetPrompt", () => {
+describe("FirebaseMcpServer.mcpReadResource", () => {
   let server: FirebaseMcpServer;
 
   beforeEach(() => {
@@ -194,7 +194,7 @@ describe("FirebaseMcpServer.mcpGetPrompt", () => {
     sinon.restore();
   });
 
-  it("uses 'firebase' in prompt instructions and caches command across calls when CLI is present", async () => {
+  it("uses 'firebase' in resource instructions and caches command across calls when CLI is present", async () => {
     const syncStub = sinon.stub(crossSpawn, "sync").returns({
       status: 0,
       stdout: Buffer.from("15.34.0"),
@@ -204,14 +204,14 @@ describe("FirebaseMcpServer.mcpGetPrompt", () => {
       signal: null,
     });
 
-    const res1 = await server.mcpGetPrompt({
-      method: "prompts/get",
-      params: { name: "firebase:deploy", arguments: { prompt: "deploy" } },
+    const res1 = await server.mcpReadResource({
+      method: "resources/read",
+      params: { uri: "firebase://guides/init/backend" },
     });
-    const content1 = res1.messages[0].content;
-    expect(content1.type).to.equal("text");
-    if (content1.type === "text") {
-      expect(content1.text).to.include("`firebase login`");
+    const content1 = res1.contents[0];
+    expect("text" in content1).to.be.true;
+    if ("text" in content1) {
+      expect(content1.text).to.include("'firebase deploy --non-interactive'");
     }
     expect(syncStub.calledOnce).to.be.true;
     expect(syncStub.firstCall.args).to.deep.equal([
@@ -221,19 +221,19 @@ describe("FirebaseMcpServer.mcpGetPrompt", () => {
     ]);
 
     // Subsequent calls on the same server instance should reuse the cached command
-    const res2 = await server.mcpGetPrompt({
-      method: "prompts/get",
-      params: { name: "firebase:deploy", arguments: { prompt: "deploy" } },
+    const res2 = await server.mcpReadResource({
+      method: "resources/read",
+      params: { uri: "firebase://guides/init/backend" },
     });
-    const content2 = res2.messages[0].content;
-    expect(content2.type).to.equal("text");
-    if (content2.type === "text") {
-      expect(content2.text).to.include("`firebase login`");
+    const content2 = res2.contents[0];
+    expect("text" in content2).to.be.true;
+    if ("text" in content2) {
+      expect(content2.text).to.include("'firebase deploy --non-interactive'");
     }
     expect(syncStub.calledOnce).to.be.true;
   });
 
-  it("falls back to 'npx firebase-tools@latest' in prompt instructions when CLI check fails", async () => {
+  it("falls back to 'npx firebase-tools@latest' in resource instructions when CLI check fails", async () => {
     const err = new Error("spawn firebase ENOENT");
     (err as any).code = "ENOENT";
     sinon.stub(crossSpawn, "sync").returns({
@@ -246,14 +246,14 @@ describe("FirebaseMcpServer.mcpGetPrompt", () => {
       signal: null,
     });
 
-    const res = await server.mcpGetPrompt({
-      method: "prompts/get",
-      params: { name: "firebase:deploy", arguments: { prompt: "deploy" } },
+    const res = await server.mcpReadResource({
+      method: "resources/read",
+      params: { uri: "firebase://guides/init/backend" },
     });
-    const content = res.messages[0].content;
-    expect(content.type).to.equal("text");
-    if (content.type === "text") {
-      expect(content.text).to.include("`npx firebase-tools@latest login`");
+    const content = res.contents[0];
+    expect("text" in content).to.be.true;
+    if ("text" in content) {
+      expect(content.text).to.include("'npx firebase-tools@latest deploy --non-interactive'");
     }
   });
 });
