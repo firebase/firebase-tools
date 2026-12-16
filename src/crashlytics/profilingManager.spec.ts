@@ -22,6 +22,7 @@ import {
   DEFAULT_LIFECYCLE_RULES,
   DEFAULT_IAM_CONFIGURATION,
 } from "./profilingManager";
+import * as ensureApiEnabled from "../ensureApiEnabled";
 import { FirebaseError } from "../error";
 import { crashlyticsApiOrigin } from "../api";
 import * as storage from "../gcp/storage";
@@ -41,6 +42,10 @@ describe("profilingManager", () => {
   const expectedBucketResourceName = `projects/_/buckets/${expectedBucketName}`;
   const projectId = "my-test-project";
   const resourcePath = `/v1alpha/projects/${projectNumber}/apps/${appId}/profilingManagerConfig`;
+
+  beforeEach(() => {
+    sinon.stub(ensureApiEnabled, "ensure").resolves();
+  });
 
   afterEach(() => {
     nock.cleanAll();
