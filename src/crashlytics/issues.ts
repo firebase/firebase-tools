@@ -1,6 +1,5 @@
-import { GOOG_USER_PROJECT_HEADER } from "../apiv2";
 import { logger } from "../logger";
-import { CRASHLYTICS_API_CLIENT, parseProjectNumber, TIMEOUT } from "./utils";
+import { crashlyticsRequest, parseProjectNumber, TIMEOUT } from "./utils";
 import { Issue, State, UpdateIssueRequest } from "./types";
 
 /**
@@ -12,11 +11,10 @@ import { Issue, State, UpdateIssueRequest } from "./types";
 export async function getIssue(appId: string, issueId: string): Promise<Issue> {
   const requestProjectNumber = parseProjectNumber(appId);
   logger.debug(`[crashlytics] getIssue called with appId: ${appId}, issueId: ${issueId}`);
-  const response = await CRASHLYTICS_API_CLIENT.request<void, Issue>({
+  const response = await crashlyticsRequest<void, Issue>(requestProjectNumber, {
     method: "GET",
     headers: {
       "Content-Type": "application/json",
-      [GOOG_USER_PROJECT_HEADER]: requestProjectNumber,
     },
     path: `/projects/${requestProjectNumber}/apps/${appId}/issues/${issueId}`,
     timeout: TIMEOUT,
@@ -36,11 +34,10 @@ export async function updateIssue(appId: string, issueId: string, state: State):
   logger.debug(
     `[crashlytics] updateIssue called with appId: ${appId}, issueId: ${issueId}, state: ${state}`,
   );
-  const response = await CRASHLYTICS_API_CLIENT.request<UpdateIssueRequest, Issue>({
+  const response = await crashlyticsRequest<UpdateIssueRequest, Issue>(requestProjectNumber, {
     method: "PATCH",
     headers: {
       "Content-Type": "application/json",
-      [GOOG_USER_PROJECT_HEADER]: requestProjectNumber,
     },
     path: `/projects/${requestProjectNumber}/apps/${appId}/issues/${issueId}`,
     queryParams: { updateMask: "state" },

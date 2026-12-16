@@ -8,11 +8,6 @@ import {
   CallToolRequestSchema,
   CallToolResult,
   ErrorCode,
-  GetPromptRequest,
-  GetPromptRequestSchema,
-  GetPromptResult,
-  ListPromptsRequestSchema,
-  ListPromptsResult,
   ListResourcesRequestSchema,
   ListResourcesResult,
   ListResourceTemplatesRequestSchema,
@@ -43,8 +38,6 @@ import { timeoutFallback } from "../timeout";
 import { trackGA4 } from "../track";
 import { mcpAuthError, NO_PROJECT_ERROR, noProjectDirectory } from "./errors";
 import { LoggingStdioServerTransport } from "./logging-transport";
-import { ServerPrompt } from "./prompt";
-import { availablePrompts } from "./prompts/index";
 import { resolveResource, resources, resourceTemplates } from "./resources";
 import { ServerTool } from "./tool";
 import { availableTools } from "./tools/index";
@@ -121,14 +114,11 @@ export class FirebaseMcpServer {
     this.server.registerCapabilities({
       tools: { listChanged: true },
       logging: {},
-      prompts: { listChanged: true },
       resources: {},
     });
 
     this.server.setRequestHandler(ListToolsRequestSchema, this.mcpListTools.bind(this));
     this.server.setRequestHandler(CallToolRequestSchema, this.mcpCallTool.bind(this));
-    this.server.setRequestHandler(ListPromptsRequestSchema, this.mcpListPrompts.bind(this));
-    this.server.setRequestHandler(GetPromptRequestSchema, this.mcpGetPrompt.bind(this));
     this.server.setRequestHandler(
       ListResourceTemplatesRequestSchema,
       this.mcpListResourceTemplates.bind(this),
@@ -271,26 +261,11 @@ export class FirebaseMcpServer {
     return tools.find((t) => t.mcp.name === name) || null;
   }
 
-  async getAvailablePrompts(): Promise<ServerPrompt[]> {
-    // We need a project ID and user for the context, but it's ok if they're empty.
-    const projectId = (await this.getProjectId()) || "";
-    const accountEmail = await this.getAuthenticatedUser();
-    const isBillingEnabled = projectId ? await this.safeCheckBillingEnabled(projectId) : false;
-    const ctx = this._createMcpContext(projectId, accountEmail, isBillingEnabled);
-    return availablePrompts(ctx, this.activeFeatures, this.detectedFeatures);
-  }
-
-  async getPrompt(name: string): Promise<ServerPrompt | null> {
-    const prompts = await this.getAvailablePrompts();
-    return prompts.find((p) => p.mcp.name === name) || null;
-  }
-
   setProjectRoot(newRoot: string | null): void {
     this.updateStoredClientConfig({ projectRoot: newRoot });
     this.cachedProjectDir = newRoot || undefined;
     this.detectedFeatures = undefined; // reset detected features
     void this.server.sendToolListChanged();
-    void this.server.sendPromptListChanged();
   }
 
   async resolveOptions(): Promise<Partial<Options>> {
@@ -430,65 +405,6 @@ export class FirebaseMcpServer {
         error: 1,
       });
       return mcpError(err);
-    }
-  }
-
-  async mcpListPrompts(): Promise<ListPromptsResult> {
-    await this.detectProjectRoot();
-    await this.detectActiveFeatures();
-    const hasActiveProject = !!(await this.getProjectId());
-    await this.trackGA4("mcp_list_prompts");
-    const skipAutoAuthForStudio = isFirebaseStudio();
-    return {
-      prompts: (await this.getAvailablePrompts()).map((p) => ({
-        name: p.mcp.name,
-        description: p.mcp.description,
-        annotations: p.mcp.annotations,
-        arguments: p.mcp.arguments,
-      })),
-      _meta: {
-        projectRoot: this.cachedProjectDir,
-        projectDetected: hasActiveProject,
-        authenticatedUser: await this.getAuthenticatedUser(skipAutoAuthForStudio),
-        activeFeatures: this.activeFeatures,
-        detectedFeatures: this.detectedFeatures,
-      },
-    };
-  }
-
-  async mcpGetPrompt(req: GetPromptRequest): Promise<GetPromptResult> {
-    await this.detectProjectRoot();
-    const promptName = req.params.name;
-    const promptArgs = req.params.arguments || {};
-    const prompt = await this.getPrompt(promptName);
-    if (!prompt) {
-      throw new Error(`Prompt '${promptName}' could not be found.`);
-    }
-
-    let projectId = await this.getProjectId();
-    projectId = projectId || "";
-
-    const skipAutoAuthForStudio = isFirebaseStudio();
-    const accountEmail = await this.getAuthenticatedUser(skipAutoAuthForStudio);
-
-    const isBillingEnabled = projectId ? await this.safeCheckBillingEnabled(projectId) : false;
-    const promptsCtx = this._createMcpContext(projectId, accountEmail, isBillingEnabled);
-
-    try {
-      const messages = await prompt.fn(promptArgs, promptsCtx);
-      await this.trackGA4("mcp_get_prompt", {
-        tool_name: promptName,
-      });
-      return {
-        messages,
-      };
-    } catch (err: unknown) {
-      await this.trackGA4("mcp_get_prompt", {
-        tool_name: promptName,
-        error: 1,
-      });
-      // TODO: should we return mcpError here?
-      throw err;
     }
   }
 

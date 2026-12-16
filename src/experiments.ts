@@ -27,9 +27,6 @@ export const ALL_EXPERIMENTS = experiments({
   rtdbrules: {
     shortDescription: "Advanced security rules management",
   },
-  rtdbmanagement: {
-    shortDescription: "Use new endpoint to administer realtime database instances",
-  },
   // Cloud Functions for Firebase experiments
   functionsv2deployoptimizations: {
     shortDescription: "Optimize deployments of v2 firebase functions",
@@ -221,11 +218,6 @@ export const ALL_EXPERIMENTS = experiments({
   secretEnvParams: {
     shortDescription:
       "Enable reading the backing resource binding for a Functions secret param from .env",
-    default: true,
-    public: true,
-  },
-  extdeprecationwarnings: {
-    shortDescription: "Show deprecation warnings for Firebase Extensions CLI commands.",
     default: true,
     public: true,
   },
