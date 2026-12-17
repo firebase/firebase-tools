@@ -12,7 +12,7 @@ import { updateAppApiKeyRestriction } from "../gcp/apikeys";
 import { provisionTraceStorage } from "../gcp/cloudtrace";
 import { AppPlatform, getAppConfig } from "../management/apps";
 import { logger } from "../logger";
-import { checkbox } from "../prompt";
+import { checkbox, confirm } from "../prompt";
 import { requireAuth } from "../requireAuth";
 
 export const CRASHLYTICS_TELEMETRY_SERVICE = "firebasetelemetry.googleapis.com";
@@ -40,6 +40,7 @@ export interface SetupWebResult {
 
 export interface SetupWebOptions {
   nonInteractive?: boolean;
+  force?: boolean;
   user?: { email?: string };
   location?: string;
 }
@@ -144,9 +145,20 @@ export async function setupCrashlyticsWeb(
   projectId: string,
   appId: string,
   options: SetupWebOptions = {},
-): Promise<SetupWebResult> {
+): Promise<SetupWebResult | undefined> {
   const breadcrumbsEnabled = experiments.isEnabled("crashlyticsWebBreadcrumbs");
   logServicePricingDisclosure(breadcrumbsEnabled);
+
+  const confirmed = await confirm({
+    message: "Continue?",
+    nonInteractive: options.nonInteractive,
+    force: options.force,
+    default: true,
+  });
+  if (!confirmed) {
+    logger.info("Crashlytics setup canceled.");
+    return undefined;
+  }
 
   const billingEnabled = await checkBillingEnabled(projectId);
   if (!billingEnabled && options.nonInteractive) {

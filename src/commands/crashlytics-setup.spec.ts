@@ -88,6 +88,12 @@ describe("crashlytics:setup command", () => {
           "region for configuring Crashlytics telemetry, for example 'us-east5' (default: 'global')",
     );
     expect(hasLocationOption).to.be.true;
+    const hasForceOption = options.some(
+      (opt) =>
+        opt[0] === "-f, --force" &&
+        opt[1] === "automatically continue without prompting for confirmation",
+    );
+    expect(hasForceOption).to.be.true;
   });
 
   describe("when appId is provided as positional argument", () => {

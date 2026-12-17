@@ -1,3 +1,3 @@
 - Updated `firebase-functions-test` to `^4.0.0` in `firebase init functions` JavaScript and TypeScript templates.
 - Updated Emulator UI to v1.15.1.
-- Added Google Cloud service pricing links and post-setup next steps to `firebase crashlytics:setup`.
+- Added Google Cloud service pricing links, a confirmation prompt (with `--force`), and post-setup next steps to `firebase crashlytics:setup`.
