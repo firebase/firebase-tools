@@ -1,2 +1,3 @@
 - Temporarily restored `crashlytics:connect` prompt that was removed in 16.0.0. This will be removed in a later v16 release.
 - Fixed the standalone binary failing to authenticate with Application Default Credentials. (#11763)
+- Fixed `firebase deploy --non-interactive` failing for Functions params that have a default; non-interactive deploys now use the default. (#11523)
