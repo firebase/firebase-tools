@@ -1,0 +1,1 @@
+- Fixed the Eventarc emulator to honor `eventFilterPathPatterns` (wildcard path patterns) when matching custom event triggers.
