@@ -1,1 +1,2 @@
 - Fixed the deploy error for functions with too little CPU for more than 1GiB of memory so it names the affected functions.
+- Fixed `firebase deploy --only` running `predeploy` and `postdeploy` hooks for all functions codebases when deploying multiple functions from the same codebase. (#11475)
