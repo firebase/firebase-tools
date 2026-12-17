@@ -1,1 +1,2 @@
 - Fixed `firebase deploy --only functions` requiring permission to act as the App Engine default service account. The deploy now checks the service accounts the functions will actually run as (#11227).
+- Fixed the standalone binary failing to authenticate with Application Default Credentials. (#11763)
