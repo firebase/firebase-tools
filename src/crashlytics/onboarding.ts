@@ -79,7 +79,7 @@ function logSetupNextSteps(breadcrumbsEnabled: boolean): void {
     clc.bold("Next steps:"),
     `  - Follow the setup guide to initialize the Crashlytics Web SDK (including framework router tracking): ${CRASHLYTICS_WEB_DOCS_URL}`,
     ...(breadcrumbsEnabled
-      ? [`  - Enable Logs & Breadcrumbs in your web app: ${CRASHLYTICS_WEB_BREADCRUMBS_DOCS_URL}`]
+      ? [`  - Enable Breadcrumbs in your web app: ${CRASHLYTICS_WEB_BREADCRUMBS_DOCS_URL}`]
       : []),
     `  - Using an AI coding agent? Install the Firebase Crashlytics skill: ${CRASHLYTICS_AGENT_SKILL_COMMAND}`,
   ];
