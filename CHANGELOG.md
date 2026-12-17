@@ -1,1 +1,2 @@
 - Added a check that fails a Dart functions deploy before upload when the compiled executable requires a program loader that does not exist on Cloud Run, such as one from the nixpkgs Dart SDK. (#10976)
+- Fixed the standalone binary failing to authenticate with Application Default Credentials. (#11763)
