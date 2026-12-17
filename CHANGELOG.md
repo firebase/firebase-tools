@@ -1,0 +1,1 @@
+- Restored the `crashlytics:connect` MCP prompt that was removed in v16.0.0.
