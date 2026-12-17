@@ -1,3 +1,1 @@
 - Cloud Run "regions are currently unreachable" warnings during functions deploy now include the underlying error.
-- Temporarily restored `crashlytics:connect` prompt that was removed in 16.0.0. This will be removed in a later v16 release.
-- Fixed the standalone binary failing to authenticate with Application Default Credentials. (#11763)
