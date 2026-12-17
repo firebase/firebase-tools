@@ -77,17 +77,39 @@ const OTHER_SUPPORTED_SERVICE_IDS: ReadonlySet<string> = new Set([
 const AUTO_ENFORCED_SERVICE_IDS: ReadonlySet<string> = new Set(["firebaseml.googleapis.com"]);
 
 /**
- * The day App Check enforcement becomes mandatory for Firebase AI Logic.
- *
- * From this date Firebase automatically enforces App Check for all Gemini API
- * requests via AI Logic, and App Check cannot be un-enforced for AI Logic, so
- * any relaxed state a developer leaves behind stops working then. The wording
- * of the warnings follows the customer notice Firebase sent about this change.
+ * The day Firebase automatically enforces App Check for all Gemini API requests
+ * via Firebase AI Logic.
  */
 export const AI_LOGIC_ENFORCEMENT_DATE = "November 2, 2026";
 
+/**
+ * The final date starting which App Check cannot be unenforced for Firebase AI
+ * Logic.
+ */
+export const AI_LOGIC_MANDATORY_DATE = "January 21, 2027";
+
 /** Where the customer notice points people to implement App Check. */
 export const AI_LOGIC_APP_CHECK_DOCS = "https://firebase.google.com/docs/ai-logic/app-check";
+
+/** Warning text shown after relaxing enforcement for Firebase AI Logic. */
+export function aiLogicEnforcementWarning(): string {
+  return (
+    `Firebase began automatically enforcing App Check for Gemini API requests via Firebase AI Logic ` +
+    `on ${AI_LOGIC_ENFORCEMENT_DATE}. Starting ${AI_LOGIC_MANDATORY_DATE}, App Check cannot be ` +
+    `unenforced for Firebase AI Logic. Implement App Check to avoid service interruptions: ` +
+    `${AI_LOGIC_APP_CHECK_DOCS}`
+  );
+}
+
+/** Warning text shown on read commands when Firebase AI Logic is not enforced. */
+export function aiLogicNotEnforcedWarning(): string {
+  return (
+    `App Check is not enforced for Firebase AI Logic. Firebase began automatically enforcing App Check ` +
+    `for Gemini API requests via Firebase AI Logic on ${AI_LOGIC_ENFORCEMENT_DATE}, and starting ` +
+    `${AI_LOGIC_MANDATORY_DATE}, App Check cannot be unenforced. Requests without a valid App Check ` +
+    `token will be rejected. Implement App Check to avoid service interruptions: ${AI_LOGIC_APP_CHECK_DOCS}`
+  );
+}
 
 /** Whether this service will be enforced for everyone on the deadline above. */
 export function isMandatoryFrom(serviceId: string): boolean {
@@ -158,7 +180,7 @@ export function assertReplayProtectionAllowed(
 ): void {
   if (MODE_RANK[replayProtection] > MODE_RANK[enforcement]) {
     throw new FirebaseError(
-      `Replay protection cannot be stronger than enforcement. Set enforcement to ${replayProtection.toLowerCase()} first, or lower the replay protection level.`,
+      `Replay protection cannot be stronger than baseline protection. Set baseline protection to ${replayProtection.toLowerCase()} first, or lower the replay protection level.`,
     );
   }
 }
@@ -187,7 +209,7 @@ export function formatUpdateTime(updateTime?: string): string {
 }
 
 /** One line of the services table. */
-export interface ServiceRow {
+interface ServiceRow {
   alias: string;
   serviceId: string;
   enforcementMode: EnforcementMode | null;
@@ -230,29 +252,49 @@ export function buildServiceRows(services: Service[]): ServiceRow[] {
  */
 export function confirmationForModeChange(
   serviceId: string,
-  alias: string,
   current: EnforcementMode | undefined,
   next: EnforcementMode,
+  currentReplayProtection?: EnforcementMode,
+  nextReplayProtection?: EnforcementMode,
 ): string | null {
+  const displayName = displayNameForServiceId(serviceId);
+  const enforcingReplay =
+    nextReplayProtection === "ENFORCED" && currentReplayProtection !== "ENFORCED";
+
   if (next === current) {
-    return null;
+    return enforcingReplay
+      ? `Enforcing replay protection for ${displayName} will reject requests that do not send a limited-use App Check token and may add latency or cost. Clients on old app versions may stop working. Continue?`
+      : null;
   }
+
   if (isAutoEnforcedService(serviceId)) {
     if (next === "ENFORCED") {
-      return null;
+      return enforcingReplay
+        ? `Enforcing replay protection for ${displayName} will reject requests that do not send a limited-use App Check token and may add latency or cost. Clients on old app versions may stop working. Continue?`
+        : null;
     }
     return (
-      `${alias} is enforced by default to help protect your project resources and mitigate ` +
-      `Gemini API abuse. Turning enforcement ${next.toLowerCase()} leaves it open to abuse.\n\n` +
-      `Starting ${AI_LOGIC_ENFORCEMENT_DATE}, Firebase will automatically enforce App Check for ` +
-      `all Gemini API requests via Firebase AI Logic, and App Check cannot be un-enforced for AI ` +
-      `Logic. Requests to AI Logic without a valid App Check token will be rejected, and users ` +
-      `running versions of your app that do not have App Check implemented will experience ` +
-      `service disruption.\n\n` +
+      `${displayName} is enforced by default to help protect your project resources and mitigate ` +
+      `Gemini API abuse. Setting baseline protection to ${next.toLowerCase()} leaves it open to abuse.\n\n` +
+      `Firebase began automatically enforcing App Check for Gemini API requests via Firebase AI Logic ` +
+      `on ${AI_LOGIC_ENFORCEMENT_DATE}, and starting ${AI_LOGIC_MANDATORY_DATE}, ` +
+      `App Check cannot be unenforced for Firebase AI Logic. Requests to Firebase AI Logic ` +
+      `without a valid App Check token will be rejected, and users running versions of your app ` +
+      `that do not have App Check implemented will experience service disruption.\n\n` +
       `Continue?`
     );
   }
-  return next === "ENFORCED"
-    ? `Enforcing App Check for ${alias} will reject requests from clients that do not send a valid App Check token. Clients on old app versions may stop working. Continue?`
-    : null;
+
+  if (next === "ENFORCED") {
+    if (enforcingReplay) {
+      return (
+        `Enforcing App Check and replay protection for ${displayName} will reject requests from ` +
+        `clients that do not send a valid limited-use App Check token and may add latency or cost. ` +
+        `Clients on old app versions may stop working. Continue?`
+      );
+    }
+    return `Enforcing App Check for ${displayName} will reject requests from clients that do not send a valid App Check token. Clients on old app versions may stop working. Continue?`;
+  }
+
+  return null;
 }

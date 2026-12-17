@@ -9,7 +9,6 @@ import {
   DEFAULT_CODEBASE,
   configForCodebase,
   normalizeAndValidate,
-  requireLocal,
 } from "../../functions/projectConfig";
 import { Build, DynamicExtension } from "../../deploy/functions/build";
 import { EndpointFilter as Filter } from "../../deploy/functions/functionsDeployHelper";
@@ -222,14 +221,13 @@ export async function getCodebaseRuntime(options: Options): Promise<string> {
     config,
     (options.codebase as string) || DEFAULT_CODEBASE,
   );
-  const localCfg = requireLocal(codebaseConfig);
-  const sourceDirName = localCfg.source;
+  const sourceDirName = codebaseConfig.source;
   const sourceDir = options.config.path(sourceDirName);
   const delegateContext: functionRuntimes.DelegateContext = {
     projectId: "", // not needed to determine the runtime in the function below
     sourceDir,
     projectDir: options.config.projectDir,
-    runtime: localCfg.runtime,
+    runtime: codebaseConfig.runtime,
   };
   let delegate: functionRuntimes.RuntimeDelegate;
   try {
