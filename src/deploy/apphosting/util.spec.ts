@@ -44,10 +44,9 @@ describe("util", () => {
       ]);
 
       const files: string[] = [];
-      tar.list({
+      tar.listSync({
         file: tarballPath,
-        sync: true,
-        onentry: (entry: { path: string }) => files.push(entry.path),
+        onReadEntry: (entry: { path: string }) => files.push(entry.path),
       });
 
       expect(files).to.include("dist/index.js");
@@ -74,10 +73,9 @@ describe("util", () => {
       );
 
       const files: string[] = [];
-      tar.list({
+      tar.listSync({
         file: tarballPath,
-        sync: true,
-        onentry: (entry: { path: string }) => files.push(entry.path),
+        onReadEntry: (entry: { path: string }) => files.push(entry.path),
       });
 
       expect(files).to.include("dist/index.js");
@@ -100,10 +98,9 @@ describe("util", () => {
       ]);
 
       const files: string[] = [];
-      tar.list({
+      tar.listSync({
         file: tarballPath,
-        sync: true,
-        onentry: (entry: { path: string }) => files.push(entry.path),
+        onReadEntry: (entry: { path: string }) => files.push(entry.path),
       });
 
       expect(files).to.include("dist/index.js");
@@ -154,10 +151,9 @@ describe("util", () => {
       ]);
 
       const files: string[] = [];
-      tar.list({
+      tar.listSync({
         file: tarballPath,
-        sync: true,
-        onentry: (entry: { path: string }) => files.push(entry.path),
+        onReadEntry: (entry: { path: string }) => files.push(entry.path),
       });
 
       expect(files).to.include("server/index.js");
@@ -180,10 +176,9 @@ describe("util", () => {
       const tarballPath: string = await util.createLocalBuildTarArchive(config, rootDir, []);
 
       const files: string[] = [];
-      tar.list({
+      tar.listSync({
         file: tarballPath,
-        sync: true,
-        onentry: (entry: { path: string }) => files.push(entry.path),
+        onReadEntry: (entry: { path: string }) => files.push(entry.path),
       });
 
       expect(files).to.include("dist/index.js");
