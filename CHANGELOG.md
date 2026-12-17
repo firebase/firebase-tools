@@ -1,1 +1,2 @@
 - `firebase deploy --only functions` now fails fast with an actionable error if a 1st gen function relies on a missing or disabled default App Engine service account, instead of surfacing a generic "internal error" after several retries (#4524)
+- Fixed the standalone binary failing to authenticate with Application Default Credentials. (#11763)
