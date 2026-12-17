@@ -1,1 +1,2 @@
 - Improved the error shown when a Hosting rewrite targets a function in the wrong region. It now names the function, the rewrite region, and the regions where the function was found. (#11289)
+- Fixed the standalone binary failing to authenticate with Application Default Credentials. (#11763)
