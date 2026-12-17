@@ -1,1 +1,2 @@
 - Fixed the Functions emulator failing to load ES module functions that use top-level await. (#8589)
+- Fixed the standalone binary failing to authenticate with Application Default Credentials. (#11763)
