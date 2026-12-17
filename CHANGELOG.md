@@ -1,4 +1,2 @@
 - Fixed the function discovery timeout error to name `FUNCTIONS_DISCOVERY_TIMEOUT` and report the elapsed time in seconds, the unit the variable accepts.
 - `FUNCTIONS_DISCOVERY_TIMEOUT` now accepts an explicit `s` or `ms` suffix, warns when a bare value looks like milliseconds, and ignores values it cannot parse with a warning.
-- Temporarily restored `crashlytics:connect` prompt that was removed in 16.0.0. This will be removed in a later v16 release.
-- Fixed the standalone binary failing to authenticate with Application Default Credentials. (#11763)
