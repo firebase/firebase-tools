@@ -1,1 +1,2 @@
 - Improved the error shown when deploying to a Google Cloud project that does not have Firebase enabled (#10379)
+- Fixed the standalone binary failing to authenticate with Application Default Credentials. (#11763)
