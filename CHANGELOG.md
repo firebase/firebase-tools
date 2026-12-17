@@ -1,1 +1,2 @@
 - Fixed the Functions emulator failing to load ES module functions that use top-level await. (#8589)
+- Fixed `firebase deploy --only` running `predeploy` and `postdeploy` hooks for all functions codebases when deploying multiple functions from the same codebase. (#11475)
