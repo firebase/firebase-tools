@@ -1,1 +1,2 @@
 - Changed functions deploys to ask for confirmation before updating an existing function that belongs to a different codebase, and to refuse in non-interactive mode unless `--force` is passed. Previously the function was silently taken over. (#11670)
+- Fixed `firebase deploy --only` running `predeploy` and `postdeploy` hooks for all functions codebases when deploying multiple functions from the same codebase. (#11475)
