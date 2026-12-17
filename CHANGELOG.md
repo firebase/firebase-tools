@@ -1,1 +1,3 @@
+- Temporarily restored `crashlytics:connect` prompt that was removed in 16.0.0. This will be removed in a later v16 release.
+- Fixed the standalone binary failing to authenticate with Application Default Credentials. (#11763)
 - `apphosting.ignore` entries in `firebase.json` now match case-sensitively, like `functions.ignore`. Before, an entry such as `Docs` also left `src/app/docs/` out of App Hosting deploys.
