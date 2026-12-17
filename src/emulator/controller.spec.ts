@@ -7,7 +7,6 @@ import { emulatorProxyWarning, getListenConfig, shouldStart, startAll } from "./
 import { Options } from "../options";
 import { FirebaseError } from "../error";
 import * as commandUtils from "./commandUtils";
-import * as utils from "../utils";
 
 function createMockOptions(
   only: string | undefined,
@@ -111,27 +110,39 @@ describe("EmulatorController", () => {
   });
 
   describe("startAll Java version check", () => {
-    it("should error if Java major version is below 21", async () => {
-      sinon.stub(commandUtils, "checkJavaMajorVersion").resolves(17);
-      const options = createMockOptions("firestore", { firestore: {} });
-      await expect(startAll(options)).to.be.rejectedWith(commandUtils.JAVA_UNSUPPORTED_ERROR);
-    });
-
-    it("should log a deprecation warning if Java major version is between 21 and 24", async () => {
+    it("should error if Java major version is below 25", async () => {
       sinon.stub(commandUtils, "checkJavaMajorVersion").resolves(21);
-      const logStub = sinon.stub(utils, "logLabeledError");
-      const options = createMockOptions("firestore,doesnotexist", { firestore: {} });
-      await expect(startAll(options)).to.be.rejectedWith(/doesnotexist is not a valid emulator/);
-      expect(logStub.calledWith("emulators", commandUtils.JAVA_DEPRECATION_WARNING, "warn")).to.be
-        .true;
+      const options = createMockOptions("firestore", { firestore: {} });
+      await expect(startAll(options)).to.be.rejectedWith(commandUtils.JAVA_DEPRECATION_WARNING);
     });
 
-    it("should not log a deprecation warning if Java major version is 25 or above", async () => {
+    it("should allow starting when Java major version is 25 or above", async () => {
       sinon.stub(commandUtils, "checkJavaMajorVersion").resolves(25);
-      const logStub = sinon.stub(utils, "logLabeledError");
       const options = createMockOptions("firestore,doesnotexist", { firestore: {} });
       await expect(startAll(options)).to.be.rejectedWith(/doesnotexist is not a valid emulator/);
-      expect(logStub.called).to.be.false;
+    });
+  });
+
+  describe("startAll functions config validation", () => {
+    it("should reject with the functions error when deprecated functions config fields are used", async () => {
+      const options = createMockOptions(undefined, {
+        functions: { source: "functions", remoteSource: { repository: "repo", ref: "main" } },
+      });
+      await expect(startAll(options)).to.be.rejectedWith(
+        FirebaseError,
+        /'remoteSource' is not supported in firebase\.json functions configuration/,
+      );
+    });
+
+    it("should reject with the functions error even when extensions are also configured", async () => {
+      const options = createMockOptions("functions,extensions", {
+        functions: { source: "functions", prefix: "my-prefix" },
+        extensions: { "my-ext": "firebase/firestore-bigquery-export@0.1.0" },
+      });
+      await expect(startAll(options)).to.be.rejectedWith(
+        FirebaseError,
+        /'prefix' is not supported in firebase\.json functions configuration/,
+      );
     });
   });
 
@@ -267,16 +278,6 @@ describe("EmulatorController", () => {
     it("should use the port set in the App Hosting start command", () => {
       const options = createMockOptions("apphosting", {
         apphosting: { startCommand: "ng serve --port 4000" },
-      });
-      expect(getListenConfig(options, Emulators.APPHOSTING)).to.deep.include({
-        port: 4000,
-        portFixed: true,
-      });
-    });
-
-    it("should use the port set in the deprecated App Hosting start command override", () => {
-      const options = createMockOptions("apphosting", {
-        apphosting: { startCommandOverride: "next dev -p 4000" },
       });
       expect(getListenConfig(options, Emulators.APPHOSTING)).to.deep.include({
         port: 4000,
