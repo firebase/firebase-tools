@@ -1,6 +1,1 @@
-- Updated `firebase-functions-test` to `^4.0.0` in `firebase init functions` JavaScript and TypeScript templates.
-- Updated Emulator UI to v1.15.1.
-- Updated the Firebase SQL Connect local toolkit to v3.4.32, which includes the following changes:
-  - Updated `github.com/lib/pq` to v1.12.3. The emulator now rejects PostgreSQL service files (`PGSERVICE` or `service=`) with a clear error.
-  - Removed the deprecated `/setupSchema` endpoint from the emulator.
 - `firebase deploy` and `firebase serve` now list the targets configured in `firebase.json` when `--only` or `--except` leaves nothing to deploy or serve. (#5351)
