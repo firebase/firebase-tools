@@ -1,3 +1,1 @@
 - Fixed negated `functions.ignore` patterns, such as `!deployment/**`, ignoring every file. Files inside a folder that a negated pattern can match are now kept, in both deploys and the Functions emulator. (#2677)
-- Temporarily restored `crashlytics:connect` prompt that was removed in 16.0.0. This will be removed in a later v16 release.
-- Fixed the standalone binary failing to authenticate with Application Default Credentials. (#11763)
