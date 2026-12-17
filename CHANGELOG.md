@@ -1,1 +1,2 @@
 - Fixed the first deploy of a codebase using `requiresRole` failing when it contains a Genkit function. The Genkit Monitoring roles are now granted after the managed service account is created, and kept on later deploys. (#11123)
+- Fixed `firebase deploy --only` running `predeploy` and `postdeploy` hooks for all functions codebases when deploying multiple functions from the same codebase. (#11475)
