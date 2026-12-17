@@ -1,3 +1,1 @@
 - Fixed the deploy error for functions with too little CPU for more than 1GiB of memory so it names the affected functions.
-- Temporarily restored `crashlytics:connect` prompt that was removed in 16.0.0. This will be removed in a later v16 release.
-- Fixed the standalone binary failing to authenticate with Application Default Credentials. (#11763)
