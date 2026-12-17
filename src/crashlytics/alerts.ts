@@ -9,7 +9,7 @@ import {
 } from "../gcp/cloudmonitoring";
 import { logger } from "../logger";
 import { AlertType, GenerateAlertPolicyResponse } from "./types";
-import { CRASHLYTICS_API_CLIENT, TIMEOUT } from "./utils";
+import { crashlyticsRequest, TIMEOUT } from "./utils";
 
 /**
  * User label marking a notification channel as created by Firebase.
@@ -47,14 +47,13 @@ export async function generateAlertPolicy(
     `[crashlytics] generateAlertPolicy called with projectId: ${projectId}, appId: ${appId}, alertType: ${alertType}`,
   );
   try {
-    const response = await CRASHLYTICS_API_CLIENT.request<
+    const response = await crashlyticsRequest<
       { alertType: AlertType },
       GenerateAlertPolicyResponse
-    >({
+    >(projectId, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
-        "x-goog-user-project": projectId,
       },
       path: `/projects/${projectId}/apps/${appId}:generateAlertPolicy`,
       body: { alertType },
