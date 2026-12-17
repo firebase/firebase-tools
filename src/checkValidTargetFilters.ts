@@ -23,6 +23,8 @@ function targetsHaveNoFilters(...targets: string[]): boolean {
   return targets.some((t) => !t.includes(":"));
 }
 
+const VALID_DEPLOY_TARGET_SET: ReadonlySet<string> = new Set(VALID_DEPLOY_TARGETS);
+
 const FILTERABLE_TARGETS = new Set([
   "hosting",
   "functions",
@@ -70,6 +72,20 @@ export async function checkValidTargetFilters(options: Options): Promise<void> {
         ),
       );
     }
+
+    for (const target of only) {
+      const baseTarget = target.split(":")[0];
+      if (!VALID_DEPLOY_TARGET_SET.has(baseTarget)) {
+        return reject(
+          new FirebaseError(
+            `"${baseTarget}" is not a valid deploy target. Valid target prefixes are: ${VALID_DEPLOY_TARGETS.join(
+              ", ",
+            )}`,
+          ),
+        );
+      }
+    }
+
     return resolve();
   });
 }
