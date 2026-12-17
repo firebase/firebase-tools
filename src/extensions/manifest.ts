@@ -1,11 +1,10 @@
 import * as path from "path";
-import * as fs from "fs-extra";
 
 import * as refs from "./refs";
 import { Config } from "../config";
 import { getExtensionSpec, ManifestInstanceSpec } from "../deploy/extensions/planner";
 import { logger } from "../logger";
-import { confirm, select } from "../prompt";
+import { select } from "../prompt";
 import { readEnvFile } from "./paramHelper";
 import { FirebaseError } from "../error";
 import { isLocalPath, logPrefix } from "./extensionsHelper";
@@ -59,31 +58,6 @@ export async function writeToManifest(
   writeExtensionsToFirebaseJson(specs, config);
   await writeEnvFiles(specs, config, options.force);
   await writeLocalSecrets(specs, config, options.force);
-}
-
-export async function writeEmptyManifest(
-  config: Config,
-  options?: { nonInteractive: boolean; force: boolean },
-): Promise<void> {
-  if (!fs.existsSync(config.path("extensions"))) {
-    fs.mkdirSync(config.path("extensions"));
-  }
-  if (config.has("extensions") && Object.keys(config.get("extensions")).length) {
-    const currentExtensions = Object.entries(config.get("extensions"))
-      .map((i) => `${i[0]}: ${i[1]}`)
-      .join("\n\t");
-    if (
-      !(await confirm({
-        message: `firebase.json already contains extensions:\n${currentExtensions}\nWould you like to overwrite them?`,
-        nonInteractive: options?.nonInteractive,
-        force: options?.force,
-        default: false,
-      }))
-    ) {
-      return;
-    }
-  }
-  config.set("extensions", {});
 }
 
 /**
