@@ -1,1 +1,2 @@
 - Fixed a bug where deploying functions from a codebase with no extensions still required the Cloud Billing API to be enabled. (#7584)
+- Fixed the standalone binary failing to authenticate with Application Default Credentials. (#11763)
