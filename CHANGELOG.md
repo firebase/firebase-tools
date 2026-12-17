@@ -1,0 +1,1 @@
+- Fixed CPU not being recalculated when an existing 2nd gen function's memory changes without an explicit `cpu`, which caused deploys above 4GiB to fail. (#11492)
