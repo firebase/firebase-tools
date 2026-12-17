@@ -1,3 +1,1 @@
 - Improved the error shown when deploying to a Google Cloud project that does not have Firebase enabled (#10379)
-- Temporarily restored `crashlytics:connect` prompt that was removed in 16.0.0. This will be removed in a later v16 release.
-- Fixed the standalone binary failing to authenticate with Application Default Credentials. (#11763)
