@@ -1,1 +1,3 @@
+- Temporarily restored `crashlytics:connect` prompt that was removed in 16.0.0. This will be removed in a later v16 release.
+- Fixed the standalone binary failing to authenticate with Application Default Credentials. (#11763)
 - `firebase deploy` and `firebase serve` now list the targets configured in `firebase.json` when `--only` or `--except` leaves nothing to deploy or serve. (#5351)
