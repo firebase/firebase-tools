@@ -1,3 +1,1 @@
 - Added a check that fails a Dart functions deploy before upload when the compiled executable requires a program loader that does not exist on Cloud Run, such as one from the nixpkgs Dart SDK. (#10976)
-- Temporarily restored `crashlytics:connect` prompt that was removed in 16.0.0. This will be removed in a later v16 release.
-- Fixed the standalone binary failing to authenticate with Application Default Credentials. (#11763)
