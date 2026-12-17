@@ -1,3 +1,1 @@
 - Fixed 2nd gen event function deploys failing when the default compute service account was deleted, even though every function sets its own service account. (#10507)
-- Temporarily restored `crashlytics:connect` prompt that was removed in 16.0.0. This will be removed in a later v16 release.
-- Fixed the standalone binary failing to authenticate with Application Default Credentials. (#11763)
