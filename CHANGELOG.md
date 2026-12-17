@@ -1,2 +1,3 @@
 - Improved the error shown when a Hosting rewrite targets a function in the wrong region. It now names the function, the rewrite region, and the regions where the function was found. (#11289)
+- Temporarily restored `crashlytics:connect` prompt that was removed in 16.0.0. This will be removed in a later v16 release.
 - Fixed the standalone binary failing to authenticate with Application Default Credentials. (#11763)
