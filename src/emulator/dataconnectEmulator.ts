@@ -222,9 +222,19 @@ export class DataConnectEmulator implements EmulatorInstance {
     if (this.postgresServer) {
       await this.postgresServer.clearDb();
     } else {
-      const conn = new pg.Client(dataConnectLocalConnString());
-      await conn.query(TRUNCATE_TABLES_SQL);
-      await conn.end();
+      const connStr = dataConnectLocalConnString();
+      if (!connStr) {
+        throw new FirebaseError(
+          "Cannot clear SQL Connect emulator data: the emulator is not connected to a Postgres database.",
+        );
+      }
+      const conn = new pg.Client(connStr);
+      await conn.connect();
+      try {
+        await conn.query(TRUNCATE_TABLES_SQL);
+      } finally {
+        await conn.end();
+      }
     }
   }
 
