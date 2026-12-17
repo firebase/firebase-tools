@@ -1,3 +1,1 @@
 - Fixed a bug where deploying functions from a codebase with no extensions still required the Cloud Billing API to be enabled. (#7584)
-- Temporarily restored `crashlytics:connect` prompt that was removed in 16.0.0. This will be removed in a later v16 release.
-- Fixed the standalone binary failing to authenticate with Application Default Credentials. (#11763)
