@@ -1,2 +1,3 @@
 - Fixed functions deploys of many codebases with declarative security failing with a misleading permissions error when the IAM service account creation quota is reached. The CLI now retries and shows the real error. (#11576)
+- Temporarily restored `crashlytics:connect` prompt that was removed in 16.0.0. This will be removed in a later v16 release.
 - Fixed the standalone binary failing to authenticate with Application Default Credentials. (#11763)
