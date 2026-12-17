@@ -1,7 +1,7 @@
 import { FirebaseError, getErrStatus } from "../error";
 import { logger } from "../logger";
 import { consoleUrl, logLabeledBullet, logLabeledSuccess, logLabeledWarning } from "../utils";
-import { CRASHLYTICS_API_CLIENT, parseProjectNumber, TIMEOUT } from "./utils";
+import { crashlyticsRequest, parseProjectNumber, TIMEOUT } from "./utils";
 import * as storage from "../gcp/storage";
 import * as serviceusage from "../gcp/serviceusage";
 import {
@@ -179,7 +179,7 @@ export async function resolveAndroidAppId(
 export async function getProfilingManagerConfig(appId: string): Promise<ProfilingManagerConfig> {
   const projectNumber = parseProjectNumber(appId);
   logger.debug(`[crashlytics] getProfilingManagerConfig called with appId: ${appId}`);
-  const response = await CRASHLYTICS_API_CLIENT.request<void, ProfilingManagerConfig>({
+  const response = await crashlyticsRequest<void, ProfilingManagerConfig>(projectNumber, {
     method: "GET",
     headers: {
       "Content-Type": "application/json",
@@ -205,7 +205,7 @@ export async function updateProfilingManagerConfig(
   logger.debug(
     `[crashlytics] updateProfilingManagerConfig called with appId: ${appId}, config: ${JSON.stringify(config)}, updateMask: ${updateMask}`,
   );
-  await CRASHLYTICS_API_CLIENT.request<ProfilingManagerConfig, void>({
+  await crashlyticsRequest<ProfilingManagerConfig, void>(projectNumber, {
     method: "PATCH",
     headers: {
       "Content-Type": "application/json",
