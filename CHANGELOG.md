@@ -1,1 +1,2 @@
 - Fixed negated `functions.ignore` patterns, such as `!deployment/**`, ignoring every file. Files inside a folder that a negated pattern can match are now kept, in both deploys and the Functions emulator. (#2677)
+- Fixed the standalone binary failing to authenticate with Application Default Credentials. (#11763)
