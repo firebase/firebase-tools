@@ -269,3 +269,63 @@ describe("FirebaseMcpServer.mcpReadResource", () => {
     }
   });
 });
+
+describe("FirebaseMcpServer prompts", () => {
+  let server: FirebaseMcpServer;
+
+  beforeEach(() => {
+    sinon.stub(FirebaseMcpServer.prototype, "detectProjectRoot").resolves("/test/project");
+    sinon.stub(FirebaseMcpServer.prototype, "detectActiveFeatures").resolves([]);
+    sinon.stub(trackModule, "trackGA4").resolves();
+    sinon.stub(crossSpawn, "sync").returns({
+      status: 0,
+      stdout: Buffer.from("16.0.0"),
+      stderr: Buffer.from(""),
+      output: [],
+      pid: 1234,
+      signal: null,
+    });
+
+    server = new FirebaseMcpServer({ activeFeatures: ["crashlytics"] });
+    server.clientInfo = { name: "test-client", version: "0.0.0" };
+    sinon.stub(server, "getProjectId").resolves(undefined);
+    sinon.stub(server as any, "safeCheckBillingEnabled").resolves(false);
+  });
+
+  afterEach(() => {
+    sinon.restore();
+  });
+
+  it("lists crashlytics:connect when crashlytics is active", async () => {
+    sinon.stub(server, "getAuthenticatedUser").resolves(null);
+
+    const res = await server.mcpListPrompts();
+    expect(res.prompts.map((p) => p.name)).to.deep.equal(["crashlytics:connect"]);
+  });
+
+  it("returns crashlytics:connect prompt instructions when logged in", async () => {
+    sinon.stub(server, "getAuthenticatedUser").resolves("dev@example.com");
+
+    const res = await server.mcpGetPrompt({
+      method: "prompts/get",
+      params: { name: "crashlytics:connect" },
+    });
+    const content = res.messages[0].content;
+    expect(content.type).to.equal("text");
+    if (content.type === "text") {
+      expect(content.text).to.include("dev@example.com");
+      expect(content.text).to.include("firebase://guides/crashlytics/reports");
+    }
+  });
+
+  it("throws when requesting a removed or unknown prompt", async () => {
+    sinon.stub(server, "getAuthenticatedUser").resolves(null);
+
+    await expect(
+      server.mcpGetPrompt({
+        method: "prompts/get",
+        params: { name: "firebase:deploy" },
+      }),
+    ).to.be.rejectedWith("Prompt 'firebase:deploy' could not be found.");
+  });
+});
