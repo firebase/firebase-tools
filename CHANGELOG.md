@@ -1,1 +1,2 @@
 - Fixed deleting a 2nd gen auth blocking function leaving its Identity Platform trigger registered when the function had been updated since its first deploy. (#11532)
+- Fixed the standalone binary failing to authenticate with Application Default Credentials. (#11763)
