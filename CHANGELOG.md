@@ -1,1 +1,2 @@
 - Fixed function discovery for Node.js reporting a timeout or `fetch failed` when the functions code crashed while loading; it now reports the crash and its error output. (#7775, #8085)
+- Fixed the standalone binary failing to authenticate with Application Default Credentials. (#11763)
