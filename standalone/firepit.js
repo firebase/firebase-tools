@@ -151,7 +151,6 @@ try {
 }
 
 const isWindows = process.platform === "win32";
-const RAW_PACKAGE_JSON_NAME = "package.json.firepit-raw";
 
 /*
   The installPath is where we'll place our extracted firebase-tools scripts.
@@ -737,7 +736,6 @@ async function SetupFirebaseTools() {
         .cp("-R", path.join(__dirname, "vendor/*"), nodeModulesPath)
         .toString()
     );
-    restoreVendorPackageJsons(nodeModulesPath);
   } else {
     /*
       When doing a remote install, we ImitateNPM and run a normal npm install. Note that we're
@@ -803,17 +801,6 @@ async function SetupFirebaseTools() {
   -------------------------------------
  */
 
-function restoreVendorPackageJsons(dir) {
-  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
-    const fullPath = path.join(dir, entry.name);
-    if (entry.isDirectory()) {
-      restoreVendorPackageJsons(fullPath);
-    } else if (entry.isFile() && entry.name === RAW_PACKAGE_JSON_NAME) {
-      fs.renameSync(fullPath, path.join(dir, "package.json"));
-    }
-  }
-}
-
 function uninstallLegacyFirepit() {
   /*
     There are two situations where we should trash the Firepit install directory.
@@ -839,13 +826,10 @@ function uninstallLegacyFirepit() {
     homePath,
     ".cache/firebase/tools/lib/node_modules/firebase-tools/package.json"
   );
-  const rawFirepitPackagePath = path.join(
+  const firepitFirebaseToolsPackagePath = path.join(
     __dirname,
-    `vendor/node_modules/firebase-tools/${RAW_PACKAGE_JSON_NAME}`
+    "vendor/node_modules/firebase-tools/package.json"
   );
-  const firepitFirebaseToolsPackagePath = fs.existsSync(rawFirepitPackagePath)
-    ? rawFirepitPackagePath
-    : path.join(__dirname, "vendor/node_modules/firebase-tools/package.json");
   debug(`Doing JSON parses for version checks at ${firepitFirebaseToolsPackagePath}`);
   debug(shell.ls(path.join(__dirname, "vendor/node_modules/")));
   const firepitFirebaseToolsPackage = JSON.parse(

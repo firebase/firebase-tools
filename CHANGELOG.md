@@ -1,1 +1,1 @@
-- Fixed standalone binaries failing to authenticate with Application Default Credentials (and loading other ESM-only dependencies) because `@yao-pkg/pkg` rewrote `"type": "module"` in bundled `package.json` files to `"type": "commonjs"`. (#11763)
+- Fixed the standalone binary failing to authenticate with Application Default Credentials. (#11763)
