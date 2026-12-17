@@ -1,12 +1,13 @@
 {
-  "firebase": "myfirebase",
   "public": "app",
   "ignore": [
     "firebase.json",
     "**/.*",
     "**/node_modules/**"
   ],
-  "rules": "config/security-rules.json",
+  "database": {
+    "rules": "config/security-rules.json"
+  },
   "redirects": [ {
     "source" : "/foo",
     "destination" : "/bar",

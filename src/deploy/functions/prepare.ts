@@ -34,8 +34,7 @@ import {
 } from "./functionsDeployHelper";
 import { logLabeledBullet, logLabeledWarning } from "../../utils";
 import { isDartEndpoint, classifyNonProductionEndpoints } from "./runtimes/dart/triggerSupport";
-import { DART_BUNDLE_EXECUTABLE_PATH, DART_COMPILE_EXE_PATH } from "./runtimes/dart";
-import { DartVersionFeatures } from "./runtimes/dart/features";
+import { DART_BUNDLE_EXECUTABLE_PATH } from "./runtimes/dart";
 import { getFunctionsConfig, prepareFunctionsUpload } from "./prepareFunctionsUpload";
 import { promptForFailurePolicies, promptForMinInstances } from "./prompts";
 import { needProjectId, needProjectNumber } from "../../projectUtils";
@@ -48,13 +47,11 @@ import {
   configForCodebase,
   normalizeAndValidate,
   ValidatedConfig,
-  requireLocal,
   shouldUseRuntimeConfig,
   isKitConfig,
   addKitPrefix,
   resolveConfigDir,
-  ValidatedLocalSingle,
-  ValidatedKitSingle,
+  ValidatedSingle,
 } from "../../functions/projectConfig";
 import { AUTH_BLOCKING_EVENTS } from "../../functions/events/v1";
 import { generateServiceIdentity } from "../../gcp/serviceusage";
@@ -310,17 +307,15 @@ export async function prepare(
       projectId,
       isKitConfig(config) ? codebase : undefined,
     );
-    const localCfg = requireLocal(config, "Remote sources are not supported.");
-
-    checkKitForGen1(localCfg, wantBuild);
+    checkKitForGen1(config, wantBuild);
 
     const userEnvOpt: functionsEnv.UserEnvsOpts = {
-      functionsSource: options.config.path(localCfg.source),
+      functionsSource: options.config.path(config.source),
       projectId: projectId,
       projectAlias: options.projectAlias,
       projectDir: options.config.projectDir,
     };
-    const configDir = resolveConfigDir(localCfg, codebase);
+    const configDir = resolveConfigDir(config, codebase);
     if (configDir) {
       userEnvOpt.configDir = options.config.path(configDir);
     }
@@ -430,8 +425,7 @@ export async function prepare(
   context.sources = {};
   for (const [codebase, wantBackend] of Object.entries(wantBackends)) {
     const cfg = configForCodebase(context.config, codebase);
-    const localCfg = requireLocal(cfg, "Remote sources are not supported.");
-    const sourceDirName = localCfg.source;
+    const sourceDirName = cfg.source;
     const sourceDir = options.config.path(sourceDirName);
     const source: args.Source = {};
     if (backend.someEndpoint(wantBackend, () => true)) {
@@ -455,12 +449,8 @@ export async function prepare(
         ? "tar.gz"
         : "zip";
 
-      const executablePaths = await getExecutablePaths(wantBuilds[codebase].runtime, sourceDir);
-      const uploadCfg = await stripStaleDartBuildIgnore(
-        wantBuilds[codebase].runtime,
-        sourceDir,
-        localCfg,
-      );
+      const executablePaths = getExecutablePaths(wantBuilds[codebase].runtime);
+      const uploadCfg = stripStaleDartBuildIgnore(wantBuilds[codebase].runtime, cfg);
 
       const packagedSource = await prepareFunctionsUpload(
         options.config.projectDir,
@@ -474,11 +464,11 @@ export async function prepare(
       source.functionsSourceV2Hash = packagedSource?.hash;
     }
     if (backend.someEndpoint(wantBackend, (e) => e.platform === "gcfv1")) {
-      const configForUpload = shouldUseRuntimeConfig(localCfg) ? runtimeConfig : undefined;
+      const configForUpload = shouldUseRuntimeConfig(cfg) ? runtimeConfig : undefined;
       const packagedSource = await prepareFunctionsUpload(
         options.config.projectDir,
         sourceDir,
-        localCfg,
+        cfg,
         [],
         configForUpload,
       );
@@ -516,7 +506,7 @@ export async function prepare(
     await ensureTriggerRegions(wantBackend);
     resolveCpuAndConcurrency(wantBackend);
     resolveDefaultTimeout(wantBackend);
-    validate.endpointsAreValid(wantBackend, existingBackend);
+    validate.endpointsAreValid(wantBackend, codebase);
     inferBlockingDetails(wantBackend);
   }
 
@@ -896,14 +886,11 @@ export async function loadCodebases(
       GOOGLE_CLOUD_QUOTA_PROJECT: projectId,
     });
     discoveredBuild.runtime = codebaseConfig.runtime;
-    // Mutate discoveredBuild to prevent collisions:
-    // - Endpoint names are prefixed with a kits instance ID, or a configured codebase prefix
-    // - The default resource ID a secret expects to find its backing Cloud Secret is prefixed with kits instance ID
-    const prefix = isKitConfig(codebaseConfig)
-      ? addKitPrefix(codebase)
-      : codebaseConfig.prefix || "";
-    build.applyEndpointPrefix(discoveredBuild, prefix);
+    // Mutate discoveredBuild to prevent collisions for functions kits:
+    // - Endpoint names are prefixed with the kit instance ID
+    // - The default resource ID a secret expects to find its backing Cloud Secret is prefixed with the kit instance ID
     if (isKitConfig(codebaseConfig)) {
+      build.applyEndpointPrefix(discoveredBuild, addKitPrefix(codebase));
       build.applyKitSecretRefPrefix(discoveredBuild, codebase);
     }
     wantBuilds[codebase] = discoveredBuild;
@@ -973,20 +960,10 @@ function warnIfDartBackendHasUnsupportedTriggers(want: backend.Backend): void {
 
 /**
  * Returns the executable paths to mark as executable when packaging a codebase's source,
- * relative to the runtime in use. Dart codebases produce their executable at
- * DART_BUNDLE_EXECUTABLE_PATH when their declared language version supports native
- * build hooks while cross-compiling (see DartVersionFeatures.isNativeAssetsAvailable),
- * or DART_COMPILE_EXE_PATH otherwise.
+ * relative to the runtime in use.
  */
-export async function getExecutablePaths(
-  runtime: supported.Runtime | undefined,
-  sourceDir: string,
-): Promise<string[]> {
-  if (!supported.runtimeIsLanguage(runtime, "dart")) {
-    return [];
-  }
-  const features = await DartVersionFeatures.detect(sourceDir);
-  return features.isNativeAssetsAvailable ? [DART_BUNDLE_EXECUTABLE_PATH] : [DART_COMPILE_EXE_PATH];
+export function getExecutablePaths(runtime: supported.Runtime | undefined): string[] {
+  return supported.runtimeIsLanguage(runtime, "dart") ? [DART_BUNDLE_EXECUTABLE_PATH] : [];
 }
 
 /**
@@ -994,24 +971,18 @@ export async function getExecutablePaths(
  *
  * Before the switch to `dart build cli`, `firebase init` seeded Dart codebases with
  * `functions.ignore` including "build", which was harmless since the compiled executable
- * lived at `bin/server`. For projects whose declared language version supports native
- * build hooks while cross-compiling, the bundle now lives under `build/` (see
+ * lived at `bin/server`. The bundle now lives under `build/` (see
  * DART_BUNDLE_EXECUTABLE_PATH), so honoring that stale entry for codebases configured
  * before this fix would silently strip the executable from the deploy archive.
  */
-export async function stripStaleDartBuildIgnore<T extends { ignore?: string[] }>(
+export function stripStaleDartBuildIgnore<T extends { ignore?: string[] }>(
   runtime: supported.Runtime | undefined,
-  sourceDir: string,
   localCfg: T,
-): Promise<T> {
+): T {
   if (
     !supported.runtimeIsLanguage(runtime, "dart") ||
     !localCfg.ignore?.some((i) => i === "build" || i === "build/")
   ) {
-    return localCfg;
-  }
-  const features = await DartVersionFeatures.detect(sourceDir);
-  if (!features.isNativeAssetsAvailable) {
     return localCfg;
   }
   return {
@@ -1192,10 +1163,7 @@ export function partitionUserEnvs(allEnvs: Record<string, string>): {
  * Validates that a function kit codebase does not contain any gen1 functions.
  * Throws a FirebaseError if a gen1 function is found.
  */
-export function checkKitForGen1(
-  localCfg: ValidatedLocalSingle | ValidatedKitSingle,
-  wantBuild: build.Build,
-): void {
+export function checkKitForGen1(localCfg: ValidatedSingle, wantBuild: build.Build): void {
   if (
     isKitConfig(localCfg) &&
     Object.values(wantBuild.endpoints).some((e) => e.platform === "gcfv1")
