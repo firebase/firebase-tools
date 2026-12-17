@@ -1,1 +1,2 @@
 - Cloud Run "regions are currently unreachable" warnings during functions deploy now include the underlying error.
+- Fixed the standalone binary failing to authenticate with Application Default Credentials. (#11763)
