@@ -1,1 +1,2 @@
 - Fixed the Functions emulator with `--inspect-functions` sometimes running the previously called function.
+- Fixed the standalone binary failing to authenticate with Application Default Credentials. (#11763)
