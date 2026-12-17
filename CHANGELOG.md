@@ -1,3 +1,1 @@
 - `firebase deploy --only functions` now fails fast with an actionable error if a 1st gen function relies on a missing or disabled default App Engine service account, instead of surfacing a generic "internal error" after several retries (#4524)
-- Temporarily restored `crashlytics:connect` prompt that was removed in 16.0.0. This will be removed in a later v16 release.
-- Fixed the standalone binary failing to authenticate with Application Default Credentials. (#11763)
