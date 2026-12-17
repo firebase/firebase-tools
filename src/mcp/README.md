@@ -157,9 +157,9 @@ For more information, visit the [official Firebase MCP server documentation](htt
 
 ## Server Capabilities
 
-The Firebase MCP server provides two types of capabilities: **Tools** (functions that perform actions) and **Resources** (documentation files for AI models).
+The Firebase MCP server provides three types of capabilities: **Tools** (functions that perform actions), **Prompts** (reusable command templates), and **Resources** (documentation files for AI models).
 
-For guided workflows and best practices (previously provided via MCP prompts), install [Firebase agent skills](https://github.com/firebase/agent-skills) (`npx skills add firebase/agent-skills`). See the [Firebase agent skills documentation](https://firebase.google.com/docs/ai-assistance/agent-skills) for more information.
+For guided workflows and best practices (including workflows previously provided via other MCP prompts), install [Firebase agent skills](https://github.com/firebase/agent-skills) (`npx skills add firebase/agent-skills`). See the [Firebase agent skills documentation](https://firebase.google.com/docs/ai-assistance/agent-skills) for more information.
 
 | Tool Name                        | Feature Group    | Description                                                                                                                                                            |
 | -------------------------------- | ---------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -207,6 +207,10 @@ For guided workflows and best practices (previously provided via MCP prompts), i
 | remoteconfig_get_template        | remoteconfig     | Retrieve the active or specified version of the Firebase Remote Config template.                                                                                       |
 | remoteconfig_update_template     | remoteconfig     | Publish a new Firebase Remote Config template or rollback to a previous version.                                                                                       |
 | storage_get_object_download_url  | storage          | Retrieve the download URL for an object in a Cloud Storage bucket.                                                                                                     |
+
+| Prompt Name         | Feature Group | Description                                                           |
+| ------------------- | ------------- | --------------------------------------------------------------------- |
+| crashlytics:connect | crashlytics   | Use this command to access a Firebase application's Crashlytics data. |
 
 | Resource Name                    | Description                                                                                                                                                                                                                                 |
 | -------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
