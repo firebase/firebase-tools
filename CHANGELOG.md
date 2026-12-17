@@ -1,2 +1,3 @@
 - Changed functions deploys to ask for confirmation before updating an existing function that belongs to a different codebase, and to refuse in non-interactive mode unless `--force` is passed. Previously the function was silently taken over. (#11670)
+- Temporarily restored `crashlytics:connect` prompt that was removed in 16.0.0. This will be removed in a later v16 release.
 - Fixed the standalone binary failing to authenticate with Application Default Credentials. (#11763)
