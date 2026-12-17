@@ -252,36 +252,44 @@ describe("lifecycle", () => {
       );
     });
 
-    it("enqueues task using the endpoint's configured service account when present", async () => {
-      const enqueueStub = sandbox.stub(cloudtasks, "enqueueTask").resolves();
-      const wantBackend = backend.of({
-        id: "installHookTask",
-        project: "myProj",
-        region: "us-east1",
-        entryPoint: "installHookTask",
-        platform: "gcfv2",
-        uri: "https://installhooktask-12345.a.run.app",
-        serviceAccount: "custom-sa@myProj.iam.gserviceaccount.com",
-        taskQueueTrigger: {},
-      });
-      wantBackend.lifecycleHooks = {
-        afterFirstDeploy: {
-          task: {
-            function: "installHookTask",
+    for (const [description, serviceAccount] of [
+      [
+        "enqueues task using the endpoint's configured service account when present",
+        "custom-sa@myProj.iam.gserviceaccount.com",
+      ],
+      ["enqueues task with an expanded short-form service account", "custom-sa@"],
+    ]) {
+      it(description, async () => {
+        const enqueueStub = sandbox.stub(cloudtasks, "enqueueTask").resolves();
+        const wantBackend = backend.of({
+          id: "installHookTask",
+          project: "myProj",
+          region: "us-east1",
+          entryPoint: "installHookTask",
+          platform: "gcfv2",
+          uri: "https://installhooktask-12345.a.run.app",
+          serviceAccount,
+          taskQueueTrigger: {},
+        });
+        wantBackend.lifecycleHooks = {
+          afterFirstDeploy: {
+            task: {
+              function: "installHookTask",
+            },
           },
-        },
-      };
-      const haveBackend = backend.empty();
+        };
+        const haveBackend = backend.empty();
 
-      const executed = await executeLifecycleHooks(wantBackend, haveBackend);
-      expect(executed).to.be.true;
-      expect(enqueueStub).to.have.been.calledOnce;
-      const [, task] = enqueueStub.firstCall.args;
-      expect(task.httpRequest.oidcToken).to.deep.equal({
-        serviceAccountEmail: "custom-sa@myProj.iam.gserviceaccount.com",
-        audience: "https://installhooktask-12345.a.run.app",
+        const executed = await executeLifecycleHooks(wantBackend, haveBackend);
+        expect(executed).to.be.true;
+        expect(enqueueStub).to.have.been.calledOnce;
+        const [, task] = enqueueStub.firstCall.args;
+        expect(task.httpRequest.oidcToken).to.deep.equal({
+          serviceAccountEmail: "custom-sa@myProj.iam.gserviceaccount.com",
+          audience: "https://installhooktask-12345.a.run.app",
+        });
       });
-    });
+    }
 
     it("enqueues task when afterRedeploy TaskQueue hook is configured on subsequent update", async () => {
       const enqueueStub = sandbox.stub(cloudtasks, "enqueueTask").resolves();

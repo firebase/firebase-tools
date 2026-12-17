@@ -7,6 +7,7 @@ import { logger } from "../../../logger";
 import { logLabeledBullet, logLabeledSuccess, logLabeledWarning } from "../../../utils";
 import * as cloudtasks from "../../../gcp/cloudtasks";
 import * as computeEngine from "../../../gcp/computeEngine";
+import { formatServiceAccount } from "../../../gcp/proto";
 import { getProject } from "../../../management/projects";
 import { assertExhaustive } from "../../../functional";
 import { Options } from "../../../options";
@@ -225,10 +226,11 @@ async function executeTaskQueueHook(
     throw new FirebaseError(`Target endpoint "${taskHook.function}" does not have a trigger URI.`);
   }
 
-  const projectMetadata = await getProject(targetEndpoint.project);
-  const projectNumber = projectMetadata.projectNumber;
-  const sa =
-    targetEndpoint.serviceAccount || (await computeEngine.getDefaultServiceAccount(projectNumber));
+  const sa = targetEndpoint.serviceAccount
+    ? formatServiceAccount(targetEndpoint.serviceAccount, targetEndpoint.project, true)
+    : await computeEngine.getDefaultServiceAccount(
+        (await getProject(targetEndpoint.project)).projectNumber,
+      );
 
   const task: cloudtasks.Task = {
     httpRequest: {
