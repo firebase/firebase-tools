@@ -1,1 +1,2 @@
 - Fixed functions deploys of many codebases with declarative security failing with a misleading permissions error when the IAM service account creation quota is reached. The CLI now retries and shows the real error. (#11576)
+- Fixed the standalone binary failing to authenticate with Application Default Credentials. (#11763)
