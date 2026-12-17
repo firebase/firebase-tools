@@ -1,1 +1,3 @@
+- Temporarily restored `crashlytics:connect` prompt that was removed in 16.0.0. This will be removed in a later v16 release.
+- Fixed the standalone binary failing to authenticate with Application Default Credentials. (#11763)
 - App Hosting deploys now fail with a clear error when the zipped source is over the CLI's 117.6 MB upload limit, instead of `Unable to parse JSON: SyntaxError: Unexpected token '<'`. (#8740)
