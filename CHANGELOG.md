@@ -1,1 +1,2 @@
 - Fixed the Cloud Tasks emulator making one more attempt than `retryConfig.maxAttempts`, and treating `maxAttempts: -1` as a single attempt instead of unlimited.
+- Fixed the standalone binary failing to authenticate with Application Default Credentials. (#11763)
