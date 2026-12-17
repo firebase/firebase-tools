@@ -1,1 +1,3 @@
+- Temporarily restored `crashlytics:connect` prompt that was removed in 16.0.0. This will be removed in a later v16 release.
+- Fixed the standalone binary failing to authenticate with Application Default Credentials. (#11763)
 - The emulators now warn at start-up when `HTTPS_PROXY`/`HTTP_PROXY` would send requests between emulators through the proxy, and name the hosts to add to `NO_PROXY`/`no_proxy`. (#4386)
