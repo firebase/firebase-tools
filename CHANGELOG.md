@@ -1,1 +1,2 @@
 - Fixed the Cloud Tasks emulator making one more attempt than `retryConfig.maxAttempts`, and treating `maxAttempts: -1` as a single attempt instead of unlimited.
+- Fixed `firebase deploy --only` running `predeploy` and `postdeploy` hooks for all functions codebases when deploying multiple functions from the same codebase. (#11475)
