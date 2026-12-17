@@ -1,1 +1,2 @@
 - Fixed the Functions emulator leaving the Python runtime running, still bound to its port, after shutdown (#11069).
+- Fixed `firebase deploy --only` running `predeploy` and `postdeploy` hooks for all functions codebases when deploying multiple functions from the same codebase. (#11475)
