@@ -26,6 +26,7 @@ import * as process from "process";
 import * as emulatorUpdateDetails from "./downloadableEmulatorInfo.json";
 
 const EMULATOR_INSTANCE_KILL_TIMEOUT = 4000; /* ms */
+const LOCAL_CONNECTION_STRING_PREFIX = "--local_connection_string=";
 
 // Mitigates CVE-2026-114938 (HotSpot AVX-512 VBMI Base64 intrinsic bug) on unpatched
 // OpenJDK 17.0.6+ runtimes. IgnoreUnrecognizedVMOptions must precede UseAVX=2 so non-x86
@@ -300,6 +301,7 @@ const Commands: { [s in DownloadableEmulators]: DownloadableEmulatorCommand } = 
     optionalArgs: [
       "listen",
       "config_dir",
+      "local_connection_string",
       "enable_output_schema_extensions",
       "enable_output_generated_sdk",
       // Additional flags that CLI shouldn't pass:
@@ -722,9 +724,40 @@ export async function start(
 
   logger.log(
     "DEBUG",
-    `Starting ${Constants.description(targetName)} with command ${JSON.stringify(command)}`,
+    `Starting ${Constants.description(targetName)} with command ${JSON.stringify(redactCommandForLog(command))}`,
   );
   return _runBinary(emulator, command, extraEnv);
+}
+
+/**
+ * Redacts userinfo and query `password` credentials from a Postgres connection URL for logging.
+ */
+export function redactPostgresUrl(url: URL): string {
+  const redacted = new URL(url.toString());
+  if (redacted.password) {
+    redacted.password = "REDACTED";
+  }
+  if (redacted.searchParams.has("password")) {
+    redacted.searchParams.set("password", "REDACTED");
+  }
+  return redacted.toString();
+}
+
+function redactCommandForLog(command: DownloadableEmulatorCommand): DownloadableEmulatorCommand {
+  return {
+    ...command,
+    args: command.args.map((arg) => {
+      if (typeof arg !== "string" || !arg.startsWith(LOCAL_CONNECTION_STRING_PREFIX)) {
+        return arg;
+      }
+      const raw = arg.slice(LOCAL_CONNECTION_STRING_PREFIX.length);
+      try {
+        return `${LOCAL_CONNECTION_STRING_PREFIX}${redactPostgresUrl(new URL(raw))}`;
+      } catch {
+        return `${LOCAL_CONNECTION_STRING_PREFIX}REDACTED`;
+      }
+    }),
+  };
 }
 
 /**
