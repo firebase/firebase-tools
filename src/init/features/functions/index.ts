@@ -16,20 +16,48 @@ import { FirebaseError } from "../../../error";
 import { functionsOrigin, runtimeconfigOrigin } from "../../../api";
 import * as supported from "../../../deploy/functions/runtimes/supported";
 import * as experiments from "../../../experiments";
+import { isBillingEnabled } from "../../../gcp/cloudbilling";
+import { logLabeledWarning } from "../../../utils";
+import { Setup } from "../..";
 
 const MAX_ATTEMPTS = 5;
+
+async function warnIfSparkBillingPlan(setup: Setup, projectId: string): Promise<void> {
+  try {
+    const billingSetup: Setup = setup.projectId ? setup : { ...setup, projectId };
+    const billingEnabled = await isBillingEnabled(billingSetup);
+    if (!billingEnabled) {
+      const upgradeUrl = `https://console.firebase.google.com/project/${projectId}/usage/details`;
+      logLabeledWarning(
+        "functions",
+        `Project ${clc.bold(projectId)} is not on the Blaze billing plan. ` +
+          `Cloud Functions deployment requires the pay-as-you-go (Blaze) billing plan, ` +
+          `though you can still develop and test locally with the Firebase Emulator Suite.\n` +
+          `To upgrade your project, visit: ${upgradeUrl}`,
+      );
+      if (Array.isArray(setup.instructions)) {
+        setup.instructions.push(
+          `Upgrade project ${clc.bold(projectId)} to the Blaze billing plan before running ${clc.bold("firebase deploy")}: ${upgradeUrl}`,
+        );
+      }
+    }
+  } catch (err: unknown) {
+    logger.debug(`Unable to check billing status for ${projectId}:`, err);
+  }
+}
 
 /**
  * Set up a new firebase project for functions.
  */
 export async function askQuestions(setup: any, config: Config, options: Options): Promise<void> {
-  const projectId = setup?.rcfile?.projects?.default;
+  const projectId: string | undefined = setup?.projectId || setup?.rcfile?.projects?.default;
   if (projectId) {
     await requirePermissions({ ...options, project: projectId });
     await Promise.all([
       ensure(projectId, functionsOrigin(), "unused", true),
       ensure(projectId, runtimeconfigOrigin(), "unused", true),
     ]);
+    await warnIfSparkBillingPlan(setup as Setup, projectId);
   }
   setup.functions = {};
   // check if functions have been initialized yet

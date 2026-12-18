@@ -35,7 +35,7 @@ export async function defaultServiceAccount(e: backend.Endpoint): Promise<string
   assertExhaustive(e.platform);
 }
 
-function nodeBillingError(projectId: string): FirebaseError {
+export function nodeBillingError(projectId: string): FirebaseError {
   return new FirebaseError(
     `Cloud Functions deployment requires the pay-as-you-go (Blaze) billing plan. To upgrade your project, visit the following URL:
 

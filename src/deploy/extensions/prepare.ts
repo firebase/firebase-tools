@@ -22,6 +22,7 @@ import { Build } from "../functions/build";
 import { getEndpointFilters } from "../functions/functionsDeployHelper";
 import { normalizeAndValidate } from "../../functions/projectConfig";
 import { DeployOptions } from "..";
+import { checkBillingForTargets } from "../checkBilling";
 import { logLabeledError } from "../../utils";
 
 const matchesInstanceId = (dep: planner.InstanceSpec) => (test: planner.InstanceSpec) => {
@@ -226,6 +227,7 @@ export async function prepare(
 ): Promise<void> {
   context.extensionsStartTime = Date.now();
   const projectId = needProjectId(options);
+  await checkBillingForTargets(projectId, ["extensions"], options);
   const projectNumber = await needProjectNumber(options);
   const aliases = getAliases(options, projectId);
   const projectDir = options.config.projectDir;

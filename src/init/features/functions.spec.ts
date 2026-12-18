@@ -10,6 +10,10 @@ import { RC } from "../../rc";
 import * as experiments from "../../experiments";
 import * as spawn from "cross-spawn";
 import * as initSpawn from "../spawn";
+import * as cloudbilling from "../../gcp/cloudbilling";
+import * as ensureApiEnabled from "../../ensureApiEnabled";
+import * as requirePermissions from "../../requirePermissions";
+import * as utils from "../../utils";
 
 const TEST_SOURCE_DEFAULT = "functions";
 const TEST_CODEBASE_DEFAULT = "default";
@@ -429,6 +433,71 @@ describe("functions", () => {
           `${TEST_SOURCE_DEFAULT}/index.js`,
           `${TEST_SOURCE_DEFAULT}/.gitignore`,
         ]);
+      });
+    });
+
+    describe("billing plan warning", () => {
+      let isBillingEnabledStub: sinon.SinonStub;
+      let logLabeledWarningStub: sinon.SinonStub;
+
+      beforeEach(() => {
+        sandbox.stub(requirePermissions, "requirePermissions").resolves();
+        sandbox.stub(ensureApiEnabled, "ensure").resolves();
+        isBillingEnabledStub = sandbox.stub(cloudbilling, "isBillingEnabled");
+        logLabeledWarningStub = sandbox.stub(utils, "logLabeledWarning");
+        prompt.select.onFirstCall().resolves("javascript");
+        prompt.confirm.onFirstCall().resolves(false);
+        prompt.confirm.onSecondCall().resolves(false);
+      });
+
+      it("warns and adds upgrade instructions when initializing functions on a Spark project", async () => {
+        isBillingEnabledStub.resolves(false);
+        const setup: Setup = {
+          projectId: "spark-project",
+          config: { functions: [] },
+          rcfile: { projects: { default: "spark-project" }, targets: {}, etags: {} },
+          instructions: [],
+        };
+
+        await askQuestions(setup, emptyConfig, options);
+
+        expect(logLabeledWarningStub).to.have.been.calledOnce;
+        expect(logLabeledWarningStub).to.have.been.calledWithMatch(
+          "functions",
+          /not on the Blaze billing plan/,
+        );
+        expect(setup.instructions).to.have.lengthOf(1);
+        expect(setup.instructions[0]).to.include(
+          "https://console.firebase.google.com/project/spark-project/usage/details",
+        );
+      });
+
+      it("does not warn when billing is enabled", async () => {
+        isBillingEnabledStub.resolves(true);
+        const setup: Setup = {
+          projectId: "blaze-project",
+          config: { functions: [] },
+          rcfile: { projects: { default: "blaze-project" }, targets: {}, etags: {} },
+          instructions: [],
+        };
+
+        await askQuestions(setup, emptyConfig, options);
+
+        expect(logLabeledWarningStub).to.not.have.been.called;
+        expect(setup.instructions).to.be.empty;
+      });
+
+      it("continues without failing if billing check throws", async () => {
+        isBillingEnabledStub.rejects(new Error("Permission denied"));
+        const setup: Setup = {
+          projectId: "restricted-project",
+          config: { functions: [] },
+          rcfile: { projects: { default: "restricted-project" }, targets: {}, etags: {} },
+          instructions: [],
+        };
+
+        await expect(askQuestions(setup, emptyConfig, options)).to.be.fulfilled;
+        expect(logLabeledWarningStub).to.not.have.been.called;
       });
     });
   });

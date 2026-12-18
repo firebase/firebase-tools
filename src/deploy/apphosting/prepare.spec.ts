@@ -32,6 +32,7 @@ import * as fs from "fs";
 import * as fsAsync from "../../fsAsync";
 import * as utils from "../../utils";
 import * as util from "./util";
+import * as cloudbilling from "../../gcp/cloudbilling";
 
 const BASE_OPTS = {
   cwd: "/",
@@ -94,6 +95,7 @@ describe("apphosting", () => {
       .throws("Unexpected listBackends call");
     sinon.stub(backend, "ensureAppHostingComputeServiceAccount").resolves();
     sinon.stub(apiEnabled, "ensure").resolves();
+    sinon.stub(cloudbilling, "checkBillingEnabled").resolves(true);
     getGitRepositoryLinkStub = sinon
       .stub(devconnect, "getGitRepositoryLink")
       .throws("Unexpected getGitRepositoryLink call");
@@ -120,6 +122,18 @@ describe("apphosting", () => {
   });
 
   describe("prepare", () => {
+    it("fails fast before enabling APIs or building when project is on Spark plan", async () => {
+      (cloudbilling.checkBillingEnabled as sinon.SinonStub).resolves(false);
+      const context = initializeContext();
+
+      await expect(prepare(context, opts)).to.be.rejectedWith(
+        FirebaseError,
+        /Firebase App Hosting requires the pay-as-you-go \(Blaze\) billing plan/,
+      );
+      expect(apiEnabled.ensure).to.not.have.been.called;
+      expect(listBackendsStub).to.not.have.been.called;
+    });
+
     it("correctly creates configs for localBuild backends", async () => {
       const optsWithLocalBuild = {
         ...opts,
