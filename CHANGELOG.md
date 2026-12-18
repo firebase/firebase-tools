@@ -1,3 +1,2 @@
-- Temporarily restored `crashlytics:connect` prompt that was removed in 16.0.0. This will be removed in a later v16 release.
-- Fixed the standalone binary failing to authenticate with Application Default Credentials. (#11763)
+- Fixed `firebase deploy --only` running `predeploy` and `postdeploy` hooks for all functions codebases when deploying multiple functions from the same codebase. (#11475)
 - App Hosting deploys now fail with a clear error when the zipped source is over the CLI's 117.6 MB upload limit, instead of `Unable to parse JSON: SyntaxError: Unexpected token '<'`. (#8740)
