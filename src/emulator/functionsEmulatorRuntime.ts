@@ -802,6 +802,8 @@ async function handleMessage(message: string) {
       new EmulatorLog("WARN", "runtime-warning", "Expected debug payload while in debug mode.");
     }
   }
+  // The emulator waits for this before it sends the request the message is for.
+  new EmulatorLog("SYSTEM", "debug-message-handled", "").log();
 }
 
 async function main(): Promise<void> {
