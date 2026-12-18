@@ -5,6 +5,7 @@ import { setInquirerOptions } from "./stubs/inquirer-stub";
 import { Config } from "../../src/config";
 import { globalSignal } from "./utils/globals";
 import * as vscode from "vscode";
+import path from "path";
 import { effect } from "@preact/signals-core";
 import { firebaseConfig, firebaseRC, getConfigPath } from "./core/config";
 
@@ -56,10 +57,12 @@ export function registerOptions(context: ExtensionContext): vscode.Disposable {
 
     const config = firebaseConfig.value?.tryReadValue;
     if (config) {
+      const cwd = config.projectDir ?? previous.cwd;
       currentOptions.value = {
         ...previous,
+        cwd,
         config,
-        configPath: `${previous.cwd}/firebase.json`,
+        configPath: path.join(cwd, "firebase.json"),
       };
     } else {
       currentOptions.value = {

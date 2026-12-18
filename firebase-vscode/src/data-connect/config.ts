@@ -62,8 +62,15 @@ export async function registerDataConnectConfigs(
       DataConnectConfigsError
     >(
       async (config) => {
+        if (!config) {
+          return new ResultValue<
+            ResolvedDataConnectConfigs | undefined,
+            DataConnectConfigsError
+          >(undefined);
+        }
         const configs = await _readDataConnectConfigs(
           readFdcFirebaseJson(config),
+          config.projectDir,
         );
 
         return new ResultValue<
@@ -127,7 +134,10 @@ export async function registerDataConnectConfigs(
 /** @internal */
 export async function _readDataConnectConfigs(
   fdcConfig: DataConnectMultiple,
+  projectDir?: string,
 ): Promise<Result<ResolvedDataConnectConfigs | undefined>> {
+  const resolvedProjectDir = projectDir ?? getConfigPath();
+
   async function mapConnector(connectorDirPath: string) {
     const connectorYaml = await readConnectorYaml(connectorDirPath).catch(
       (err: unknown) => {
@@ -195,14 +205,19 @@ export async function _readDataConnectConfigs(
       dataConnectYaml,
       resolvedConnectors,
       dataConnectYaml.location,
+      resolvedProjectDir,
     );
   }
 
   return Result.guard(async () => {
     const dataConnects = await Promise.all(
       fdcConfig
-        // Paths may be relative to the firebase.json file.
-        .map((relative) => asAbsolutePath(relative.source, getConfigPath()!))
+        // Paths are relative to the selected firebase.json file's directory.
+        .map((relative) =>
+          resolvedProjectDir
+            ? asAbsolutePath(relative.source, resolvedProjectDir)
+            : path.normalize(relative.source),
+        )
         .map(async (absolutePath) => {
           try {
             return await mapDataConnect(absolutePath);
@@ -220,11 +235,14 @@ export async function _readDataConnectConfigs(
         }),
     );
 
-    return new ResolvedDataConnectConfigs(dataConnects);
+    return new ResolvedDataConnectConfigs(dataConnects, resolvedProjectDir);
   });
 }
 
 function asAbsolutePath(relativePath: string, from: string): string {
+  if (path.isAbsolute(relativePath)) {
+    return path.normalize(relativePath);
+  }
   return path.normalize(path.join(from, relativePath));
 }
 
@@ -245,6 +263,7 @@ export class ResolvedDataConnectConfig {
     readonly value: DeepReadOnly<DataConnectYaml>,
     readonly resolvedConnectors: ResolvedConnectorYaml[],
     readonly dataConnectLocation: string,
+    readonly projectDir?: string,
   ) {}
 
   get connectorIds(): string[] {
@@ -310,7 +329,10 @@ export class ResolvedDataConnectConfig {
 
 /** The fully resolved `dataconnect.yaml` and its connectors */
 export class ResolvedDataConnectConfigs {
-  constructor(readonly values: DeepReadOnly<ResolvedDataConnectConfig[]>) {}
+  constructor(
+    readonly values: DeepReadOnly<ResolvedDataConnectConfig[]>,
+    readonly projectDir?: string,
+  ) {}
 
   get serviceIds(): string[] {
     return this.values.map((config) => config.value.serviceId);

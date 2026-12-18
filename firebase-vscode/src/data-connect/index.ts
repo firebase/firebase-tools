@@ -13,7 +13,7 @@ import {
 import { registerConnectors } from "./connectors";
 import { currentProjectId } from "../core/project";
 import { isTest } from "../utils/env";
-import { setupLanguageClient } from "./language-client";
+import { LanguageClientManager } from "./language-client";
 import { EmulatorsController } from "../core/emulators";
 import { registerFdcDeploy } from "./deploy";
 import * as graphql from "graphql";
@@ -24,7 +24,6 @@ import {
 } from "./config";
 import { locationToRange } from "../utils/graphql";
 import { Result } from "../result";
-import { LanguageClient } from "vscode-languageclient/node";
 import { registerTerminalTasks } from "./terminal";
 import { registerWebview } from "../webview";
 import { DataConnectToolkit } from "./toolkit";
@@ -164,23 +163,18 @@ export function registerFdc(
   const configureSdkCodeLensProvider = new ConfigureSdkCodeLensProvider();
 
   // activate FDC toolkit
-  // activate language client/serer
-  let client: LanguageClient;
+  // activate language client/server
   const lsOutputChannel: vscode.OutputChannel =
     vscode.window.createOutputChannel("Firebase GraphQL Language Server");
+  const languageClientManager = new LanguageClientManager(
+    context,
+    lsOutputChannel,
+  );
 
   // setup new language client on config change
-  context.subscriptions.push({
-    dispose: effect(() => {
-      const configs = dataConnectConfigs.value?.tryReadValue;
-      if (client) {
-        client.stop();
-      }
-      if (configs && configs.values.length > 0) {
-        client = setupLanguageClient(context, configs, lsOutputChannel);
-        vscode.commands.executeCommand("fdc-graphql.start");
-      }
-    }),
+  const lsConfigSub = effect(() => {
+    const configs = dataConnectConfigs.value?.tryReadValue;
+    void languageClientManager.updateConfigs(configs);
   });
 
   const selectedProjectStatus = vscode.window.createStatusBarItem(
@@ -257,10 +251,8 @@ export function registerFdc(
       [{ scheme: "file", language: "yaml", pattern: "**/connector.yaml" }],
       configureSdkCodeLensProvider,
     ),
-    {
-      dispose: () => {
-        client.stop();
-      },
-    },
+    languageClientManager,
+    { dispose: lsConfigSub },
+    lsOutputChannel,
   );
 }
