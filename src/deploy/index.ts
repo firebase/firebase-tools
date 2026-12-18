@@ -27,6 +27,7 @@ import { Context as HostingContext } from "./hosting/context";
 import { addPinnedFunctionsToOnlyString, hasPinnedFunctions } from "./hosting/prepare";
 import { requirePermissions } from "../requirePermissions";
 import { Options } from "../options";
+import { checkBillingForTargets } from "./checkBilling";
 import { HostingConfig } from "../firebaseConfig";
 import {
   Context as DataConnectContext,
@@ -185,6 +186,8 @@ export const deploy = async function (
   const postdeploys: Chain = [];
   const startTime = Date.now();
 
+  await checkBillingForTargets(projectId, targetNames, options);
+
   if (targetNames.includes("hosting") && isDeployingWebFramework(options)) {
     experiments.assertEnabled("webframeworks", "deploy a web framework from source");
     await prepareFrameworks("deploy", targetNames, context, options);
@@ -237,6 +240,7 @@ export const deploy = async function (
 
   let result = "predeploys_error";
   try {
+    await checkBillingForTargets(projectId, targetNames, options);
     await chain(predeploys, context, options, payload);
     result = "prepares_error";
     await chain(prepares, context, options, payload);

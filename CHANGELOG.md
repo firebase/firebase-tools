@@ -1,2 +1,3 @@
+- Added a pre-flight Blaze billing plan check to `firebase deploy` before build and packaging steps, and surfaced Blaze plan requirements during `firebase init`. (#10751)
 - Fixed `.env` values written by the CLI for function params and extensions being truncated at `#`, trimmed, split across lines, or joined to the previous line when read back.
 - Fixed `firebase deploy --only` running `predeploy` and `postdeploy` hooks for all functions codebases when deploying multiple functions from the same codebase. (#11475)

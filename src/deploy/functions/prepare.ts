@@ -61,6 +61,7 @@ import { assertExhaustive, partition, mapObject } from "../../functional";
 import { prepareDynamicExtensions } from "../extensions/prepare";
 import { Context as ExtContext, Payload as ExtPayload } from "../extensions/args";
 import { DeployOptions } from "..";
+import { checkBillingForTargets } from "../checkBilling";
 import * as prompt from "../../prompt";
 import * as iam from "../../gcp/iam";
 import * as scheduler from "../../gcp/cloudscheduler";
@@ -245,7 +246,8 @@ export async function prepare(
     logLabeledBullet("functions", `preparing codebase ${clc.bold(codebase)} for deployment`);
   }
 
-  // ===Phase 0. Check that minimum APIs required for function deploys are enabled.
+  // ===Phase 0. Check billing and minimum APIs required for function deploys.
+  await checkBillingForTargets(projectId, ["functions"], options);
   const checkAPIsEnabled = await Promise.all([
     ensureApiEnabled.ensure(projectId, functionsOrigin(), "functions"),
     ensureApiEnabled.check(projectId, runtimeconfigOrigin(), "runtimeconfig", /* silent=*/ true),

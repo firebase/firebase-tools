@@ -31,6 +31,7 @@ import * as args from "./args";
 import * as projectUtils from "../../projectUtils";
 import * as prepareFunctionsUpload from "./prepareFunctionsUpload";
 import * as prompts from "./prompts";
+import * as checkBilling from "../checkBilling";
 import { DeployOptions } from "..";
 
 describe("partition env helper", () => {
@@ -2019,6 +2020,7 @@ describe("prepare", () => {
       sandbox = sinon.createSandbox();
       sandbox.stub(ensureApiEnabled, "ensure").resolves();
       sandbox.stub(ensureApiEnabled, "check").resolves(false);
+      sandbox.stub(checkBilling, "checkBillingForTargets").resolves();
       sandbox.stub(ensure, "cloudBuildEnabled").resolves();
       sandbox.stub(functionsConfig, "getFirebaseConfig").resolves({ projectId: "test-project" });
       sandbox.stub(backend, "existingBackend").resolves(backend.empty());
@@ -2092,6 +2094,44 @@ describe("prepare", () => {
       await prepare.prepare({} as args.Context, createDeployOptions(), {} as args.Payload);
 
       expect(writeResolvedSecretRefsStub).to.not.have.been.called;
+    });
+  });
+
+  describe("pre-flight billing check", () => {
+    let sandbox: sinon.SinonSandbox;
+    let checkBillingStub: sinon.SinonStub;
+    let cloudBuildStub: sinon.SinonStub;
+
+    beforeEach(() => {
+      sandbox = sinon.createSandbox();
+      checkBillingStub = sandbox
+        .stub(checkBilling, "checkBillingForTargets")
+        .rejects(new FirebaseError("Cloud Functions deployment requires Blaze", { exit: 1 }));
+      cloudBuildStub = sandbox.stub(ensure, "cloudBuildEnabled").resolves();
+    });
+
+    afterEach(() => {
+      sandbox.restore();
+    });
+
+    it("fails before cloudBuildEnabled and codebase loading when billing check rejects", async () => {
+      const options = {
+        project: "test-project",
+        projectNumber: "123456789",
+        config: {
+          src: {
+            functions: [{ source: "functions", codebase: "default" }],
+          },
+          path: (p: string) => `/mock/project/${p}`,
+          projectDir: "/mock/project",
+        },
+      } as unknown as Options;
+
+      await expect(
+        prepare.prepare({} as args.Context, options, {} as args.Payload),
+      ).to.be.rejectedWith(FirebaseError, /Cloud Functions deployment requires Blaze/);
+      expect(checkBillingStub).to.have.been.calledOnceWith("test-project", ["functions"], options);
+      expect(cloudBuildStub).to.not.have.been.called;
     });
   });
 });

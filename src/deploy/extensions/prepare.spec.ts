@@ -1,11 +1,13 @@
 import { expect } from "chai";
 import * as sinon from "sinon";
 
-import { prepareDynamicExtensions } from "./prepare";
+import { prepare, prepareDynamicExtensions } from "./prepare";
 import * as planner from "./planner";
 import * as projectUtils from "../../projectUtils";
 import * as extensionsHelper from "../../extensions/extensionsHelper";
 import * as requirePermissions from "../../requirePermissions";
+import * as cloudbilling from "../../gcp/cloudbilling";
+import { FirebaseError } from "../../error";
 import { Context, Payload } from "./args";
 import * as v2FunctionHelper from "./v2FunctionHelper";
 import * as tos from "../../extensions/tos";
@@ -89,6 +91,44 @@ describe("Extensions prepare", () => {
       wantDynamicStub.restore();
       v2apistub.restore();
       tosStub.restore();
+    });
+  });
+
+  describe("prepare", () => {
+    let sandbox: sinon.SinonSandbox;
+    let checkBillingEnabledStub: sinon.SinonStub;
+    let ensureExtensionsApiEnabledStub: sinon.SinonStub;
+
+    beforeEach(() => {
+      sandbox = sinon.createSandbox();
+      sandbox.stub(projectUtils, "needProjectId").returns("test-project");
+      checkBillingEnabledStub = sandbox.stub(cloudbilling, "checkBillingEnabled").resolves(true);
+      ensureExtensionsApiEnabledStub = sandbox
+        .stub(extensionsHelper, "ensureExtensionsApiEnabled")
+        .resolves();
+    });
+
+    afterEach(() => {
+      sandbox.restore();
+    });
+
+    it("fails fast before enabling APIs or planning when project is on Spark plan in nonInteractive mode", async () => {
+      checkBillingEnabledStub.resolves(false);
+      const context: Context = {};
+      const payload: Payload = {};
+      const options = {
+        nonInteractive: true,
+        config: {
+          get: () => ({}),
+          projectDir: "/mock/project",
+        },
+      } as any;
+
+      await expect(prepare(context, options, payload)).to.be.rejectedWith(
+        FirebaseError,
+        /Extensions require the Blaze plan/,
+      );
+      expect(ensureExtensionsApiEnabledStub).to.not.have.been.called;
     });
   });
 });
