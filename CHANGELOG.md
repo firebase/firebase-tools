@@ -1,2 +1,3 @@
 - Fixed `.env` values written by the CLI for function params and extensions being truncated at `#`, trimmed, split across lines, or joined to the previous line when read back.
 - Fixed `firebase deploy --only` running `predeploy` and `postdeploy` hooks for all functions codebases when deploying multiple functions from the same codebase. (#11475)
+- The emulators now warn at start-up when `HTTPS_PROXY`/`HTTP_PROXY` would send requests between emulators through the proxy, and name the hosts to add to `NO_PROXY`/`no_proxy`. (#4386)
