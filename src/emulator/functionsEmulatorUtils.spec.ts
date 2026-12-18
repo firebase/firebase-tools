@@ -1,5 +1,7 @@
 import { expect } from "chai";
 import * as chokidar from "chokidar";
+import * as fs from "fs";
+import * as os from "os";
 import * as path from "path";
 import { createIgnoredFilter } from "./functionsEmulator";
 import {
@@ -9,6 +11,7 @@ import {
   compareVersionStrings,
   parseRuntimeVersion,
   isLocalHost,
+  isAsyncEntryError,
 } from "./functionsEmulatorUtils";
 
 describe("FunctionsEmulatorUtils", () => {
@@ -185,6 +188,104 @@ describe("FunctionsEmulatorUtils", () => {
         expect(isLocalHost(t.href)).to.eq(t.expected);
       });
     }
+  });
+
+  describe("isAsyncEntryError", () => {
+    const MESSAGE =
+      "require() cannot be used on an ESM graph with top-level await. Use import() instead. " +
+      "To see where the top-level await comes from, use --experimental-print-required-tla.";
+    let dir: string;
+
+    beforeEach(() => {
+      dir = fs.mkdtempSync(path.join(os.tmpdir(), "async-entry-"));
+    });
+
+    afterEach(() => {
+      fs.rmSync(dir, { recursive: true, force: true });
+    });
+
+    function write(file: string, contents = ""): string {
+      const filePath = path.join(dir, file);
+      fs.mkdirSync(path.dirname(filePath), { recursive: true });
+      fs.writeFileSync(filePath, contents);
+      return filePath;
+    }
+
+    function asyncModuleError(from?: string, requiring?: string): Error {
+      let message = MESSAGE;
+      if (from) {
+        message += `\n  From ${from} `;
+      }
+      if (requiring) {
+        message += `\n  Requiring ${requiring} `;
+      }
+      return new Error(message);
+    }
+
+    it("should be true when the Requiring line names the entry", () => {
+      const entry = write("index.js");
+      write("package.json", "{}");
+
+      expect(isAsyncEntryError(asyncModuleError(undefined, entry), entry)).to.be.true;
+    });
+
+    it("should be false when the Requiring line names a dependency, even in an ESM package", () => {
+      const entry = write("index.js");
+      write("package.json", JSON.stringify({ type: "module" }));
+
+      expect(isAsyncEntryError(asyncModuleError(entry, path.join(dir, "dep.mjs")), entry)).to.be
+        .false;
+    });
+
+    it("should be false without a Requiring line when the entry is CommonJS", () => {
+      const entry = write("index.js", 'module.exports = require("./dep.mjs");\n');
+      write("package.json", JSON.stringify({ main: "index.js" }));
+
+      expect(isAsyncEntryError(asyncModuleError(), entry)).to.be.false;
+    });
+
+    it("should be true without a Requiring line when an entry with no package type uses ESM syntax", () => {
+      write("package.json", JSON.stringify({ main: "index.js" }));
+      const topLevelAwait = write("index.js", "await Promise.resolve();\n");
+      const exported = write("exported.js", "export const a = 1;\n");
+
+      expect(isAsyncEntryError(asyncModuleError(), topLevelAwait)).to.be.true;
+      expect(isAsyncEntryError(asyncModuleError(), exported)).to.be.true;
+    });
+
+    it("should be false without a Requiring line when the package type is commonjs, whatever the syntax", () => {
+      write("package.json", JSON.stringify({ type: "commonjs" }));
+      const entry = write("index.js", "export const a = 1;\n");
+
+      expect(isAsyncEntryError(asyncModuleError(), entry)).to.be.false;
+    });
+
+    it("should be true without a Requiring line when the package type is module", () => {
+      const entry = write("index.js");
+      write("package.json", JSON.stringify({ type: "module" }));
+
+      expect(isAsyncEntryError(asyncModuleError(), entry)).to.be.true;
+    });
+
+    it("should follow the file extension over the package type without a Requiring line", () => {
+      write("package.json", JSON.stringify({ type: "module" }));
+      const mjs = write("cjs-pkg/index.mjs");
+      write("cjs-pkg/package.json", "{}");
+      const cjs = write("index.cjs");
+
+      expect(isAsyncEntryError(asyncModuleError(), mjs)).to.be.true;
+      expect(isAsyncEntryError(asyncModuleError(), cjs)).to.be.false;
+    });
+
+    it("should use the nearest package.json without a Requiring line", () => {
+      write("package.json", JSON.stringify({ type: "module" }));
+      const inherited = write("lib/index.js");
+      const overridden = write("nested/lib/index.js");
+      write("nested/package.json", JSON.stringify({ type: "commonjs" }));
+
+      expect(isAsyncEntryError(asyncModuleError(), inherited)).to.be.true;
+      expect(isAsyncEntryError(asyncModuleError(), overridden)).to.be.false;
+    });
   });
 
   describe("createIgnoredFilter", () => {

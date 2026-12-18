@@ -11,7 +11,7 @@ import { EmulatorLog } from "./types";
 import { getErrMsg, getErrStack } from "../error";
 import { Constants } from "./constants";
 import { findModuleRoot, FunctionsRuntimeBundle, SignatureType } from "./functionsEmulatorShared";
-import { compareVersionStrings, isLocalHost } from "./functionsEmulatorUtils";
+import { compareVersionStrings, isAsyncEntryError, isLocalHost } from "./functionsEmulatorUtils";
 import { EventUtils } from "./events/types";
 
 interface RequestWithRawBody extends express.Request {
@@ -763,7 +763,11 @@ async function loadTriggers(): Promise<any> {
   } catch (err: unknown) {
     if (typeof err === "object" && err !== null && "code" in err) {
       const code = (err as { code: unknown }).code;
-      if (code !== "ERR_REQUIRE_ESM") {
+      if (
+        (code !== "ERR_REQUIRE_ESM" && code !== "ERR_REQUIRE_ASYNC_MODULE") ||
+        (code === "ERR_REQUIRE_ASYNC_MODULE" &&
+          !isAsyncEntryError(err as unknown as Error, require.resolve(process.cwd())))
+      ) {
         // Try to run diagnostics to see what could've gone wrong before rethrowing the error.
         await moduleResolutionDetective(err as unknown as Error);
         throw err;
