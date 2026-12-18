@@ -12,14 +12,50 @@ export async function firstWhereDefined<T>(
 export function firstWhere<T>(
   signal: Signal<T> | ReadonlySignal<T>,
   predicate: (value: T) => boolean,
+  abortSignal?: AbortSignal,
 ): Promise<T> {
-  return new Promise((resolve) => {
-    const dispose = signal.subscribe((value) => {
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    let dispose: (() => void) | undefined;
+
+    const cleanup = () => {
+      abortSignal?.removeEventListener("abort", onAbort);
+      dispose?.();
+    };
+
+    const onAbort = () => {
+      if (settled) {
+        return;
+      }
+      settled = true;
+      cleanup();
+      reject(new Error("Aborted"));
+    };
+
+    if (abortSignal?.aborted) {
+      onAbort();
+      return;
+    }
+
+    abortSignal?.addEventListener("abort", onAbort, { once: true });
+
+    dispose = signal.subscribe((value) => {
+      if (settled) {
+        return;
+      }
       if (predicate(value)) {
+        settled = true;
+        abortSignal?.removeEventListener("abort", onAbort);
+        dispose?.();
         resolve(value);
-        dispose();
       }
     });
+
+    // `@preact/signals` invokes `subscribe` synchronously with the initial value
+    // before `dispose` is assigned, so ensure we unsubscribe if it matched immediately.
+    if (settled) {
+      dispose();
+    }
   });
 }
 

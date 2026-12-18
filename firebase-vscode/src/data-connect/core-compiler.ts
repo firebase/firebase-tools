@@ -12,6 +12,11 @@ type CompilerResponse = { result?: { errors?: GraphqlError[] } };
 
 const fdcDiagnosticCollection =
   vscode.languages.createDiagnosticCollection("Dataconnect");
+
+export function clearCompilerDiagnostics() {
+  fdcDiagnosticCollection.clear();
+}
+
 /**
  *
  * @param fdcEndpoint FDC Emulator endpoint
@@ -19,27 +24,84 @@ const fdcDiagnosticCollection =
 export async function runDataConnectCompiler(
   configs: ResolvedDataConnectConfigs,
   fdcEndpoint: string,
-) {
-  const obsErrors = await getCompilerStream(configs, fdcEndpoint);
-  const obsConverter = {
-    next(nextCompilerResponse: CompilerResponse) {
-      if (nextCompilerResponse.result && nextCompilerResponse.result.errors) {
-        fdcDiagnosticCollection.clear();
-        const diagnostics = convertGQLErrorToDiagnostic(
-          configs,
-          nextCompilerResponse.result.errors,
-        );
-        fdcDiagnosticCollection.set(diagnostics);
-      }
-    },
-    error(e: Error) {
-      console.log("Stream closed with: ", e);
-    },
-    complete() {
-      console.log("Stream Closed");
+  externalSignal?: AbortSignal,
+): Promise<vscode.Disposable> {
+  if (!configs?.values.length) {
+    clearCompilerDiagnostics();
+    return { dispose: () => undefined };
+  }
+
+  const abortController = new AbortController();
+  let disposed = false;
+  let subscription: { unsubscribe: () => void } | undefined;
+
+  const onExternalAbort = () => {
+    disposed = true;
+    abortController.abort();
+    subscription?.unsubscribe();
+  };
+
+  if (externalSignal) {
+    if (externalSignal.aborted) {
+      return { dispose: () => undefined };
+    }
+    externalSignal.addEventListener("abort", onExternalAbort, { once: true });
+  }
+
+  try {
+    const obsErrors = await getCompilerStream(
+      configs,
+      fdcEndpoint,
+      abortController.signal,
+    );
+    if (disposed || abortController.signal.aborted) {
+      return {
+        dispose: () => {
+          externalSignal?.removeEventListener("abort", onExternalAbort);
+        },
+      };
+    }
+
+    const obsConverter = {
+      next(nextCompilerResponse: CompilerResponse) {
+        if (disposed) {
+          return;
+        }
+        if (nextCompilerResponse.result && nextCompilerResponse.result.errors) {
+          fdcDiagnosticCollection.clear();
+          const diagnostics = convertGQLErrorToDiagnostic(
+            configs,
+            nextCompilerResponse.result.errors,
+          );
+          fdcDiagnosticCollection.set(diagnostics);
+        }
+      },
+      error(e: Error) {
+        if (!disposed) {
+          console.log("Stream closed with: ", e);
+        }
+      },
+      complete() {
+        if (!disposed) {
+          console.log("Stream Closed");
+        }
+      },
+    };
+    subscription = obsErrors.subscribe(obsConverter);
+  } catch (err) {
+    if (!disposed && !abortController.signal.aborted) {
+      console.log("Stream failed to connect with error: ", err);
+    }
+  }
+
+  return {
+    dispose: () => {
+      disposed = true;
+      externalSignal?.removeEventListener("abort", onExternalAbort);
+      abortController.abort();
+      subscription?.unsubscribe();
     },
   };
-  obsErrors.subscribe(obsConverter);
 }
 
 function convertGQLErrorToDiagnostic(
@@ -94,6 +156,37 @@ function locationToRange(location: { line: number; column: number }): Range {
   return new Range(pos1, pos2);
 }
 
+async function abortableBackOff<T>(
+  fn: () => Promise<T>,
+  abortSignal?: AbortSignal,
+): Promise<T> {
+  const backoffPromise = backOff(fn, {
+    retry: () => !abortSignal?.aborted,
+  });
+  if (!abortSignal) {
+    return backoffPromise;
+  }
+  if (abortSignal.aborted) {
+    throw new Error("Aborted");
+  }
+  // Keep backoffPromise handled if we bail early while sleeping between retries.
+  backoffPromise.catch(() => undefined);
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => reject(new Error("Aborted"));
+    abortSignal.addEventListener("abort", onAbort, { once: true });
+    backoffPromise.then(
+      (val) => {
+        abortSignal.removeEventListener("abort", onAbort);
+        resolve(val);
+      },
+      (err) => {
+        abortSignal.removeEventListener("abort", onAbort);
+        reject(err);
+      },
+    );
+  });
+}
+
 /**
  * Calls the DataConnect.StreamCompileErrors api.
  * Converts ReadableStream into Observable
@@ -102,22 +195,35 @@ function locationToRange(location: { line: number; column: number }): Range {
 export async function getCompilerStream(
   configs: ResolvedDataConnectConfigs,
   dataConnectEndpoint: string,
+  abortSignal?: AbortSignal,
 ): Promise<Observable<CompilerResponse>> {
   try {
     // TODO: eventually support multiple services
     const serviceId = configs.serviceIds[0];
-    const resp = await backOff(() =>
-      fetch(
+    if (!serviceId || abortSignal?.aborted) {
+      return of({});
+    }
+    const resp = await abortableBackOff(() => {
+      if (abortSignal?.aborted) {
+        return Promise.reject(new Error("Aborted"));
+      }
+      return fetch(
         dataConnectEndpoint + `/emulator/stream_errors?serviceId=${serviceId}`,
         {
+          signal: abortSignal as any,
           headers: {
             Accept: "application/json",
             "Content-Type": "application/json",
             "x-mantle-admin": "all",
           },
         },
-      ),
-    );
+      );
+    }, abortSignal);
+
+    if (abortSignal?.aborted || !resp.body) {
+      (resp.body as any)?.destroy?.();
+      return of({});
+    }
 
     function fromStream(
       stream: NodeJS.ReadableStream,
@@ -132,6 +238,10 @@ export async function getCompilerStream(
         }
 
         function errorHandler(err: any) {
+          if (abortSignal?.aborted) {
+            observer.complete();
+            return;
+          }
           observer.error(JSON.parse(err));
         }
 
@@ -149,12 +259,15 @@ export async function getCompilerStream(
           stream.removeListener(dataEventName, dataHandler);
           stream.removeListener("error", errorHandler);
           stream.removeListener(finishEventName, endHandler);
+          (stream as any)?.destroy?.();
         };
       });
     }
-    return fromStream(resp.body!);
+    return fromStream(resp.body);
   } catch (err) {
-    console.log("Stream failed to connect with error: ", err);
+    if (!abortSignal?.aborted) {
+      console.log("Stream failed to connect with error: ", err);
+    }
     return of({});
   }
 }
