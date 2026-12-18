@@ -1,1 +1,2 @@
 - Fixed `firebase deploy --only` running `predeploy` and `postdeploy` hooks for all functions codebases when deploying multiple functions from the same codebase. (#11475)
+- Fixed `firestore:delete` failing to delete documents whose path contains `+` or other URL-reserved characters. (#5228)
