@@ -1,15 +1,40 @@
 // https://github.com/supabase-community/pg-gateway
 
-import { DebugLevel, PGlite, PGliteOptions } from "@electric-sql/pglite";
-// Unfortunately, we need to dynamically import the Postgres extensions.
-// They are only available as ESM, and if we import them normally,
-// our tsconfig will convert them to requires, which will cause errors
-// during module resolution.
-const { dynamicImport } = require(true && "../../dynamicImport");
+import { DebugLevel, Extension, PGlite, PGliteOptions } from "@electric-sql/pglite";
 import * as net from "node:net";
 import { Readable, Writable } from "node:stream";
 import * as fs from "fs";
 import * as path from "node:path";
+import { pathToFileURL } from "node:url";
+import * as zlib from "node:zlib";
+
+// Built with `new Function` so neither tsc nor ts-node (which transpiles
+// src/dynamicImport.js under mocha) can rewrite import() into require().
+// eslint-disable-next-line @typescript-eslint/no-implied-eval
+const importModule = new Function("url", "return import(url)") as (url: string) => Promise<unknown>;
+
+/* eslint-disable camelcase */
+declare const __webpack_require__: unknown;
+declare const __non_webpack_require__: NodeRequire;
+const nodeRequire: NodeRequire =
+  typeof __webpack_require__ === "function" ? __non_webpack_require__ : require;
+/* eslint-enable camelcase */
+
+function loadEsm<T>(specifier: string): Promise<T> {
+  return importModule(pathToFileURL(nodeRequire.resolve(specifier)).href) as Promise<T>;
+}
+
+interface VectorModule {
+  vector: Extension;
+}
+
+interface UuidOsspModule {
+  uuid_ossp: Extension;
+}
+
+interface PgDumpModule {
+  pgDump: (opts: { pg: PGlite; args?: string[] }) => Promise<Blob>;
+}
 
 import {
   getMessages,
@@ -37,6 +62,59 @@ END
 $do$;`;
 
 const decoder = new StringDecoder();
+
+const PG16_VERSION = "16";
+const TAR_BLOCK_SIZE = 512;
+const GZIP_MAGIC_BYTE_0 = 0x1f;
+const GZIP_MAGIC_BYTE_1 = 0x8b;
+
+/**
+ * Reads `PG_VERSION` from a tar or gzipped tar buffer created by PGlite's `dumpDataDir`.
+ */
+export function getTarPgVersion(archive: Buffer): string | undefined {
+  let tarBuf = archive;
+  if (archive.length >= 2 && archive[0] === GZIP_MAGIC_BYTE_0 && archive[1] === GZIP_MAGIC_BYTE_1) {
+    try {
+      tarBuf = zlib.gunzipSync(archive);
+    } catch {
+      return undefined;
+    }
+  }
+
+  let offset = 0;
+  while (offset + TAR_BLOCK_SIZE <= tarBuf.length) {
+    const header = tarBuf.subarray(offset, offset + TAR_BLOCK_SIZE);
+    if (header.every((b) => b === 0)) {
+      break;
+    }
+    const name = header.subarray(0, 100).toString("utf8").replace(/\0.*$/, "");
+    const prefix = header.subarray(345, 500).toString("utf8").replace(/\0.*$/, "");
+    const fullName = prefix ? `${prefix}/${name}` : name;
+    const sizeOctal = header.subarray(124, 136).toString("utf8").replace(/\0.*$/, "").trim();
+    const size = sizeOctal ? parseInt(sizeOctal, 8) : 0;
+    if (!Number.isFinite(size) || size < 0) {
+      break;
+    }
+    if (
+      (fullName === "PG_VERSION" ||
+        fullName === "./PG_VERSION" ||
+        fullName.endsWith("/PG_VERSION")) &&
+      size > 0 &&
+      size < 64
+    ) {
+      const dataStart = offset + TAR_BLOCK_SIZE;
+      if (dataStart + size <= tarBuf.length) {
+        return tarBuf
+          .subarray(dataStart, dataStart + size)
+          .toString("utf8")
+          .trim();
+      }
+      return undefined;
+    }
+    offset += TAR_BLOCK_SIZE + Math.ceil(size / TAR_BLOCK_SIZE) * TAR_BLOCK_SIZE;
+  }
+  return undefined;
+}
 
 export class PostgresServer {
   private baseDataDirectory?: string;
@@ -113,10 +191,20 @@ export class PostgresServer {
     return this.db;
   }
 
-  private async getExtensions() {
-    const vector = (await dynamicImport("@electric-sql/pglite/vector")).vector;
-    const uuidOssp = (await dynamicImport("@electric-sql/pglite/contrib/uuid_ossp")).uuid_ossp;
-    return { vector, uuidOssp };
+  private async getExtensions(): Promise<{ vector: Extension; uuidOssp: Extension }> {
+    const [vectorMod, uuidOsspMod] = await Promise.all([
+      loadEsm<VectorModule>("@electric-sql/pglite/vector"),
+      loadEsm<UuidOsspModule>("@electric-sql/pglite/contrib/uuid_ossp"),
+    ]);
+    return { vector: vectorMod.vector, uuidOssp: uuidOsspMod.uuid_ossp };
+  }
+
+  private async getPg16Extensions(): Promise<{ vector: Extension; uuidOssp: Extension }> {
+    const [vectorMod, uuidOsspMod] = await Promise.all([
+      loadEsm<VectorModule>("pglite-2/vector"),
+      loadEsm<UuidOsspModule>("pglite-2/contrib/uuid_ossp"),
+    ]);
+    return { vector: vectorMod.vector, uuidOssp: uuidOsspMod.uuid_ossp };
   }
 
   public async clearDb(): Promise<void> {
@@ -131,64 +219,126 @@ export class PostgresServer {
     fs.writeFileSync(exportPath, new Uint8Array(arrayBuff));
   }
 
-  private async migrateDb(pgliteArgs: PGliteOptions): Promise<PGlite> {
-    if (!this.baseDataDirectory) {
-      throw new FirebaseError("Cannot migrate database without a data directory.");
+  private hasPg16DataDir(): boolean {
+    if (!this.baseDataDirectory || !fs.existsSync(this.baseDataDirectory)) {
+      return false;
     }
-
-    // 1. Import old PGlite and pgDump
-    const { PGlite: PGlite02 } = await dynamicImport("pglite-2");
-    const pgDump = (await dynamicImport("@electric-sql/pglite-tools/pg_dump")).pgDump;
-
-    // 2. Open old DB with old PGlite
-
-    logger.info("Opening database with Postgres 16...");
-    const extensions = await this.getExtensions();
-    const dataDir = this.baseDataDirectory;
-    const oldDb = new PGlite02({ ...pgliteArgs, dataDir });
-    await oldDb.waitReady;
-
-    const oldVersion = await (oldDb as PGlite).query<{ version: string }>("SELECT version();");
-    logger.debug(`Old database version: ${oldVersion.rows[0].version}`);
-    if (!oldVersion.rows[0].version.includes("PostgreSQL 16")) {
-      await oldDb.close();
-      throw new FirebaseError("Migration started, but DB version is not PostgreSQL 16.");
+    const versionFilePath = path.join(this.baseDataDirectory, "PG_VERSION");
+    if (!fs.existsSync(versionFilePath)) {
+      return false;
     }
+    const version = fs.readFileSync(versionFilePath, "utf-8").trim();
+    logger.debug(`Found Postgres version file with version: ${version}`);
+    return version === PG16_VERSION;
+  }
 
-    // 3. Dump data
-    logger.info("Dumping data from old database...");
-    const dumpDir = await oldDb.dumpDataDir("none");
-    const tempOldDb = await PGlite02.create({
-      loadDataDir: dumpDir,
-      extensions,
-    });
-
-    const dumpResult = await pgDump({ pg: tempOldDb, args: ["--verbose", "--verbose"] });
-    await tempOldDb.close();
-    await oldDb.close();
-
-    // 4. Move old dataDir to pg16 directory
-    logger.info(`Moving old database directory to ${this.baseDataDirectory}/pg16...`);
-    const pg16Dir = this.getVersionedDataDir(16)!;
+  private archivePg16DataDir(): void {
+    const pg16Dir = this.getVersionedDataDir(16);
+    if (!this.baseDataDirectory || !pg16Dir) {
+      return;
+    }
+    const pg17Dir = this.getVersionedDataDir(17);
+    if (pg17Dir && fs.existsSync(pg17Dir)) {
+      fs.rmSync(pg17Dir, { force: true, recursive: true });
+    }
+    if (fs.existsSync(pg16Dir)) {
+      fs.rmSync(pg16Dir, { force: true, recursive: true });
+    }
+    logger.info(`Moving old database directory to ${pg16Dir}...`);
     moveAll(this.baseDataDirectory, pg16Dir);
     logger.info(
       "If you need to use an older version of the Firebase CLI, you can restore from that directory.",
     );
+  }
 
-    // 5. Create new DB with new PGlite
+  private async dumpPg16Db(db: PGlite): Promise<string> {
+    const oldVersion = await db.query<{ version: string }>("SELECT version();");
+    logger.debug(`Old database version: ${oldVersion.rows[0].version}`);
+    if (!oldVersion.rows[0].version.includes("PostgreSQL 16")) {
+      throw new FirebaseError("Migration started, but DB version is not PostgreSQL 16.");
+    }
+
+    logger.info("Dumping data from old database...");
+    const { pgDump } = await loadEsm<PgDumpModule>("@electric-sql/pglite-tools/pg_dump");
+    const dumpResult = await pgDump({ pg: db, args: ["--verbose", "--verbose"] });
+    return dumpResult.text();
+  }
+
+  private async importSqlIntoPg17(dumpText: string, pg17Dir?: string): Promise<PGlite> {
     logger.info("Creating new database with Postgres 17...");
-    const pg17Dir = this.getVersionedDataDir(17)!;
-    const newDb = new PGlite({ ...pgliteArgs, dataDir: pg17Dir });
+    if (pg17Dir && !fs.existsSync(pg17Dir)) {
+      fs.mkdirSync(pg17Dir, { recursive: true });
+    }
+    const newDb = new PGlite({
+      debug: this.debug,
+      extensions: await this.getExtensions(),
+      dataDir: pg17Dir,
+    });
     await newDb.waitReady;
 
-    // 6. Import data
     logger.info("Importing data into new database...");
-    const dumpText = await dumpResult.text();
     await newDb.exec(dumpText);
     await newDb.exec("SET SEARCH_PATH = public;");
 
     logger.info("Postgres database migration successful.");
     return newDb;
+  }
+
+  private async migrateDb(): Promise<PGlite> {
+    if (!this.baseDataDirectory) {
+      throw new FirebaseError("Cannot migrate database without a data directory.");
+    }
+
+    type PGlite02Module = typeof import("pglite-2");
+    const { PGlite: PGlite02 } = await loadEsm<PGlite02Module>("pglite-2");
+    logger.info("Opening database with Postgres 16...");
+    const extensions = await this.getPg16Extensions();
+    const oldDb = new PGlite02({
+      debug: this.debug,
+      extensions,
+      dataDir: this.baseDataDirectory,
+    });
+
+    let dumpText: string;
+    try {
+      await oldDb.waitReady;
+      const dumpDir = await oldDb.dumpDataDir("none");
+      const tempOldDb = await PGlite02.create({
+        loadDataDir: dumpDir,
+        extensions,
+      });
+      try {
+        dumpText = await this.dumpPg16Db(tempOldDb as unknown as PGlite);
+      } finally {
+        await tempOldDb.close();
+      }
+    } finally {
+      await oldDb.close();
+    }
+
+    this.archivePg16DataDir();
+    return this.importSqlIntoPg17(dumpText, this.getVersionedDataDir(17));
+  }
+
+  private async migratePg16Tarball(file: File, pg17Dir?: string): Promise<PGlite> {
+    type PGlite02Module = typeof import("pglite-2");
+    const { PGlite: PGlite02 } = await loadEsm<PGlite02Module>("pglite-2");
+    logger.info("Opening imported database with Postgres 16...");
+    const extensions = await this.getPg16Extensions();
+    const oldDb = await PGlite02.create({
+      loadDataDir: file,
+      debug: this.debug,
+      extensions,
+    });
+
+    let dumpText: string;
+    try {
+      dumpText = await this.dumpPg16Db(oldDb as unknown as PGlite);
+    } finally {
+      await oldDb.close();
+    }
+
+    return this.importSqlIntoPg17(dumpText, pg17Dir);
   }
 
   // When we upgrade Postgres versions, we need to migrate old data. To make this simpler,
@@ -208,32 +358,37 @@ export class PostgresServer {
     };
 
     const pg17Dir = this.getVersionedDataDir(17);
-    // First, ensure that the data directory exists - PGLite tries to do this but doesn't do so recursively
-    if (pg17Dir && !fs.existsSync(pg17Dir)) {
-      fs.mkdirSync(pg17Dir, { recursive: true });
-    }
 
     if (this.importPath) {
       logger.debug(`Importing from ${this.importPath}`);
-      const rf = fs.readFileSync(this.importPath) as unknown as BlobPart;
-      const file = new File([rf], this.importPath);
+      const rf = fs.readFileSync(this.importPath);
+      const file = new File([rf as unknown as BlobPart], this.importPath);
+
+      if (pg17Dir && fs.existsSync(pg17Dir)) {
+        fs.rmSync(pg17Dir, { force: true, recursive: true });
+      }
+      if (this.hasPg16DataDir()) {
+        this.archivePg16DataDir();
+      }
+
+      if (getTarPgVersion(rf) === PG16_VERSION) {
+        logger.info(
+          "Detected a Postgres 16 export from an older version of firebase-tools. Migrating to Postgres 17...",
+        );
+        return this.migratePg16Tarball(file, pg17Dir);
+      }
+
       baseArgs.loadDataDir = file;
+    } else if (this.hasPg16DataDir()) {
+      logger.info(
+        "Detected a Postgres 16 data directory from an older version of firebase-tools. Migrating to Postgres 17...",
+      );
+      return this.migrateDb();
     }
 
-    // Detect and handle migration from older versions. Originally, we did not do versioned subdirectories,
-    // so we just check the base directory here
-    if (this.baseDataDirectory && fs.existsSync(this.baseDataDirectory)) {
-      const versionFilePath = path.join(this.baseDataDirectory, "PG_VERSION");
-      if (fs.existsSync(versionFilePath)) {
-        const version = fs.readFileSync(versionFilePath, "utf-8").trim();
-        logger.debug(`Found Postgres version file with version: ${version}`);
-        if (version === "16") {
-          logger.info(
-            "Detected a Postgres 16 data directory from an older version of firebase-tools. Migrating to Postgres 17...",
-          );
-          return this.migrateDb(baseArgs);
-        }
-      }
+    // First, ensure that the data directory exists - PGLite tries to do this but doesn't do so recursively
+    if (pg17Dir && !fs.existsSync(pg17Dir)) {
+      fs.mkdirSync(pg17Dir, { recursive: true });
     }
 
     try {
