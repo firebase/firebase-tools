@@ -5,6 +5,35 @@ import { queryCollection, StructuredQuery } from "../../../gcp/firestore";
 import { convertInputToValue, firestoreDocumentToJson } from "./converter";
 import { Emulators } from "../../../emulator/types";
 
+type ParsedCollectionPath =
+  | { ok: true; parentPath?: string; collectionId: string }
+  | { ok: false; error: string };
+
+function parseCollectionPath(collectionPath: string): ParsedCollectionPath {
+  const normalizedPath = collectionPath.trim().replace(/^\/+|\/+$/g, "");
+  if (!normalizedPath) {
+    return { ok: false, error: "Must supply at least one collection path." };
+  }
+
+  const segments = normalizedPath.split("/");
+  if (segments.some((s) => !s)) {
+    return {
+      ok: false,
+      error: `Invalid collection path "${collectionPath}": path segments must not be empty.`,
+    };
+  }
+  if (segments.length % 2 === 0) {
+    return {
+      ok: false,
+      error: `Invalid collection path "${collectionPath}": expected a collection path with an odd number of segments (e.g. "collection" or "parentCollection/parentDocument/collection"), got ${segments.length}.`,
+    };
+  }
+
+  const collectionId = segments[segments.length - 1];
+  const parentPath = segments.length > 1 ? segments.slice(0, -1).join("/") : undefined;
+  return { ok: true, parentPath, collectionId };
+}
+
 export const query_collection = tool(
   "firestore",
   {
@@ -94,11 +123,17 @@ export const query_collection = tool(
   ) => {
     // database ??= "(default)";
 
-    if (!collection_path || !collection_path.length)
+    if (!collection_path || !collection_path.length) {
       return mcpError("Must supply at least one collection path.");
+    }
+
+    const parsedPath = parseCollectionPath(collection_path);
+    if (!parsedPath.ok) {
+      return mcpError(parsedPath.error);
+    }
 
     const structuredQuery: StructuredQuery = {
-      from: [{ collectionId: collection_path, allDescendants: false }],
+      from: [{ collectionId: parsedPath.collectionId, allDescendants: false }],
     };
     if (filters) {
       structuredQuery.where = {
@@ -143,7 +178,13 @@ export const query_collection = tool(
       emulatorUrl = await host.getEmulatorUrl(Emulators.FIRESTORE);
     }
 
-    const { documents } = await queryCollection(projectId, structuredQuery, database, emulatorUrl);
+    const { documents } = await queryCollection(
+      projectId,
+      structuredQuery,
+      database,
+      emulatorUrl,
+      parsedPath.parentPath,
+    );
 
     const docs = documents.map(firestoreDocumentToJson);
 
