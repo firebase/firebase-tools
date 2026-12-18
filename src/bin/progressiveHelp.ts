@@ -1,5 +1,6 @@
 import * as clc from "colorette";
 import { CLIClient } from "../command";
+import * as experiments from "../experiments";
 import { logger } from "../logger";
 
 const NAMESPACE_DESCRIPTIONS: Record<string, string> = {
@@ -8,6 +9,13 @@ const NAMESPACE_DESCRIPTIONS: Record<string, string> = {
   apps: "manage Firebase apps",
   auth: "manage Firebase Auth",
   crashlytics: "manage Crashlytics symbols and mappings",
+  "crashlytics:events": "list and view Crashlytics events",
+  "crashlytics:heapdumps": "manage Crashlytics heap dump collection for Android apps",
+  "crashlytics:issues": "view Crashlytics issue details",
+  "crashlytics:mappingfile": "generate and upload Android mapping files",
+  "crashlytics:reports": "list and view Crashlytics reports",
+  "crashlytics:sourcemap": "upload JavaScript source maps",
+  "crashlytics:symbols": "upload native symbol files",
   database: "manage Realtime Database",
   dataconnect: "manage Data Connect resources",
   emulators: "start and manage local Firebase emulators",
@@ -20,6 +28,17 @@ const NAMESPACE_DESCRIPTIONS: Record<string, string> = {
   remoteconfig: "manage Remote Config",
   target: "manage deploy targets",
 };
+
+/**
+ * Returns the description for a namespace, falling back to a generic one for
+ * namespaces without an entry in NAMESPACE_DESCRIPTIONS.
+ */
+export function getNamespaceDescription(ns: string): string {
+  if (ns === "crashlytics" && experiments.isEnabled("crashlyticscli")) {
+    return "investigate Crashlytics issues, events, and reports, and manage symbols and mappings";
+  }
+  return NAMESPACE_DESCRIPTIONS[ns] || `manage ${ns} resources`;
+}
 
 export interface CommanderCommand {
   helpInformation: (this: CommanderCommand) => string;
@@ -89,9 +108,8 @@ export function setupProgressiveHelp(client: CLIClient): void {
   // specific progressive help.
   for (const ns of allNamespaces) {
     if (!existingNames.has(ns)) {
-      const description = NAMESPACE_DESCRIPTIONS[ns] || `manage ${ns} resources`;
       const nsCmd = program.command(ns);
-      nsCmd.description(description);
+      nsCmd.description(getNamespaceDescription(ns));
       nsCmd.action(() => {
         nsCmd.outputHelp();
       });
