@@ -229,7 +229,7 @@ async function registerFirebaseConfig(
 
       disposable = configWatcher?.onDidChange((uri) => {
         // ignore changes from firebase.json files that are not the selected one
-        if (uri.fsPath !== configUri.fsPath) {
+        if (uri.fsPath === configUri.fsPath) {
           firebaseConfig.value = _readFirebaseConfig(configUri);
         }
       });
