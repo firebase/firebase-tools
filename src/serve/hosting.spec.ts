@@ -1,6 +1,12 @@
 import { expect } from "chai";
+import * as fs from "node:fs";
+import * as os from "node:os";
+import * as path from "node:path";
+import * as portfinder from "portfinder";
 import * as sinon from "sinon";
 import * as superstatic from "superstatic";
+import * as supertest from "supertest";
+import * as tcpPortUsed from "tcp-port-used";
 import * as portUtils from "../emulator/portUtils";
 import * as hostingConfig from "../hosting/config";
 import * as implicitInit from "../hosting/implicitInit";
@@ -11,9 +17,6 @@ import { Writable } from "stream";
 import { once } from "events";
 import { Server } from "http";
 import { AddressInfo } from "net";
-import * as fs from "fs/promises";
-import * as os from "os";
-import * as path from "path";
 
 const realSuperstatic = superstatic.server;
 const realCreateDestroyer = utils.createDestroyer;
@@ -235,12 +238,12 @@ describe("hosting", () => {
     });
 
     it("should close both real HTTP listeners after serving multiple sites", async () => {
-      const directory = await fs.mkdtemp(path.join(os.tmpdir(), "firebase-hosting-stop-"));
+      const directory = await fs.promises.mkdtemp(path.join(os.tmpdir(), "firebase-hosting-stop-"));
       const servers: Server[] = [];
       const destroyers: (() => Promise<void>)[] = [];
       try {
-        await fs.writeFile(path.join(directory, "index.html"), "multi-site hosting");
-        await fs.writeFile(path.join(directory, "firebase.json"), "{}");
+        await fs.promises.writeFile(path.join(directory, "index.html"), "multi-site hosting");
+        await fs.promises.writeFile(path.join(directory, "firebase.json"), "{}");
         hostingConfigStub.returns([
           { site: "site-one", public: "." },
           { site: "site-two", public: "." },
@@ -274,7 +277,7 @@ describe("hosting", () => {
         expect(servers.map((server) => server.listening)).to.deep.equal([false, false]);
       } finally {
         await Promise.all(destroyers.map((destroy) => destroy()));
-        await fs.rm(directory, { recursive: true, force: true });
+        await fs.promises.rm(directory, { recursive: true, force: true });
       }
     });
 
@@ -293,5 +296,96 @@ describe("hosting", () => {
       await hosting.stop();
       expect(destroyer).to.not.have.been.called;
     });
+  });
+
+  describe("explicit configuration", () => {
+    let originalCwd: string | undefined;
+    let tempDir: string | undefined;
+
+    beforeEach(() => {
+      sandbox.restore();
+      sandbox.stub(implicitInit, "implicitInit").resolves({
+        json: JSON.stringify({ projectId: "demo-project" }),
+        js: "",
+        emulatorsJs: "",
+      });
+      sandbox.stub(requireHostingSite, "requireHostingSite").resolves();
+      sandbox.stub(Writable.prototype, "_write").callsFake((_chunk, _encoding, cb) => cb());
+
+      originalCwd = process.cwd();
+      tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "firebase-hosting-explicit-config-"));
+      fs.mkdirSync(path.join(tempDir, "public"));
+      fs.writeFileSync(path.join(tempDir, "public", "index.html"), "explicit config");
+      process.chdir(tempDir);
+    });
+
+    afterEach(async () => {
+      try {
+        await hosting.stop();
+      } finally {
+        if (originalCwd) {
+          process.chdir(originalCwd);
+          originalCwd = undefined;
+        }
+        if (tempDir) {
+          fs.rmSync(tempDir, { recursive: true, force: true });
+          tempDir = undefined;
+        }
+        sandbox.restore();
+      }
+    });
+
+    for (const filename of ["firebase.json", "superstatic.json"]) {
+      it(`should not inherit headers or rewrites from ${filename} in cwd`, async () => {
+        if (!tempDir) {
+          throw new Error("Expected tempDir to be initialized");
+        }
+        const diskHostingConfig = {
+          public: "public",
+          headers: [{ source: "**", headers: [{ key: "X-From-Disk", value: "leaked" }] }],
+          rewrites: [{ source: "**", destination: "/index.html" }],
+        };
+        if (filename === "superstatic.json") {
+          // detectProjectRoot() requires a firebase.json in the project root.
+          fs.writeFileSync(
+            path.join(tempDir, "firebase.json"),
+            JSON.stringify({ hosting: { public: "public" } }),
+          );
+        }
+        fs.writeFileSync(
+          path.join(tempDir, filename),
+          JSON.stringify(
+            filename === "firebase.json" ? { hosting: diskHostingConfig } : diskHostingConfig,
+          ),
+        );
+
+        const port = await portfinder.getPortPromise({ host: "127.0.0.1" });
+        const { ports } = await hosting.start({
+          host: "127.0.0.1",
+          port,
+          cwd: tempDir,
+          projectRoot: tempDir,
+          site: "test-site",
+          config: {
+            src: {
+              hosting: {
+                public: "public",
+                redirects: [{ source: "/go", destination: "/index.html" }],
+              },
+            },
+          },
+          rc: { requireTarget: () => [] },
+        });
+
+        await tcpPortUsed.waitUntilUsedOnHost(ports[0], "127.0.0.1", 20, 5000);
+        const client = supertest(`http://127.0.0.1:${ports[0]}`);
+
+        const indexRes = await client.get("/index.html").expect(200, "explicit config");
+        expect(indexRes.header).to.not.have.property("x-from-disk");
+
+        await client.get("/go").expect(301).expect("Location", "/index.html");
+        await client.get("/missing").expect(404);
+      });
+    }
   });
 });
