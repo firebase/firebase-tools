@@ -141,7 +141,7 @@ function reduceEventsToServices(services: Array<Service>, endpoint: backend.Endp
 }
 
 /** Checks whether the given endpoint is a Genkit callable function. */
-function isGenkitEndpoint(endpoint: backend.Endpoint): boolean {
+export function isGenkitEndpoint(endpoint: backend.Endpoint): boolean {
   return (
     backend.isCallableTriggered(endpoint) && endpoint.callableTrigger.genkitAction !== undefined
   );
@@ -189,6 +189,8 @@ export async function obtainDefaultComputeServiceAgentBindings(
  * @param projectNumber project number
  * @param want backend that we want to deploy
  * @param have backend that we have currently deployed
+ * @param dryRun if true, report the roles that would be granted without granting them
+ * @param accountsToCreate declarative security accounts that this deploy will create
  */
 export async function ensureGenkitMonitoringRoles(
   projectId: string,
@@ -196,8 +198,16 @@ export async function ensureGenkitMonitoringRoles(
   want: backend.Backend,
   have: backend.Backend,
   dryRun?: boolean,
+  accountsToCreate: string[] = [],
 ): Promise<void> {
-  const wantEndpoints = backend.allEndpoints(want).filter(isGenkitEndpoint);
+  // An account created by declarative security does not exist yet, so the release phase grants
+  // its roles after creating it.
+  const wantEndpoints = backend
+    .allEndpoints(want)
+    .filter(isGenkitEndpoint)
+    .filter(
+      (endpoint) => !endpoint.serviceAccount || !accountsToCreate.includes(endpoint.serviceAccount),
+    );
   const newEndpoints = wantEndpoints.filter(backend.missingEndpoint(have));
 
   if (newEndpoints.length === 0) {
