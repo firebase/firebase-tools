@@ -10,6 +10,7 @@ import * as args from "./args";
 import * as gcs from "../../gcp/storage";
 import * as gcf from "../../gcp/cloudfunctions";
 import * as gcfv2 from "../../gcp/cloudfunctionsv2";
+import * as runv2 from "../../gcp/runv2";
 import * as proto from "../../gcp/proto";
 import * as backend from "./backend";
 import * as experiments from "../../experiments";
@@ -17,8 +18,6 @@ import * as supported from "./runtimes/supported";
 import { findEndpoint } from "./backend";
 import { deploy as extDeploy } from "../extensions";
 import { getErrMsg } from "../../error";
-import { getProjectNumber } from "../../getProjectNumber";
-import * as path from "path";
 
 setGracefulCleanup();
 
@@ -61,7 +60,6 @@ export function createReadStream(filePath: string): NodeJS.ReadableStream {
 
 export async function uploadSourceV2(
   projectId: string,
-  projectNumber: string,
   source: args.Source,
   wantBackend: backend.Backend,
 ): Promise<gcfv2.StorageSource | undefined> {
@@ -107,48 +105,20 @@ export async function uploadSourceV2(
     return storageSource;
   }
 
-  // Future behavior: BYO bucket if we're using the Cloud Run API directly because it does not provide a source upload API.
-  // We use this behavior whenever the "functionsrunapionly" experiment is enabled for now just to help vet the codepath incrementally.
-  // Using project number to ensure we don't exceed the bucket name length limit (in addition to PII controversy).
-  const baseName = `firebase-functions-src-${projectNumber}`;
-  const bucketName = await gcs.upsertBucket({
-    product: "functions",
+  const targetEndpoint = v2Endpoints[0];
+  const serviceId =
+    targetEndpoint.runServiceId || runv2.functionNameToServiceName(targetEndpoint.id);
+  return runv2.uploadSource({
     projectId,
-    createMessage: `Creating Cloud Storage bucket in ${region} to store Functions source code uploads at ${baseName}...`,
-    req: {
-      baseName,
-      location: region,
-      purposeLabel: `functions-source-${region.toLowerCase()}`,
-      lifecycle: {
-        rule: [
-          {
-            action: { type: "Delete" },
-            // Delete objects after 1 day. A safe default to avoid unbounded storage costs;
-            // consider making this configurable in the future.
-            condition: { age: 1 },
-          },
-        ],
-      },
-    },
+    location: region,
+    serviceId,
+    filePath: uploadOpts.file,
+    stream: uploadOpts.stream,
   });
-  const objectPath = `${source.functionsSourceV2Hash}${path.extname(source.functionsSourceV2!)}`;
-  const uploaded = await gcs.upload(
-    uploadOpts,
-    `${bucketName}/${objectPath}`,
-    undefined,
-    true /* ignoreQuotaProject */,
-  );
-  const storageSource: gcfv2.StorageSource = {
-    bucket: bucketName,
-    object: objectPath,
-  };
-  proto.copyIfPresent(storageSource, uploaded, "generation");
-  return storageSource;
 }
 
 async function uploadCodebase(
   context: args.Context,
-  projectNumber: string,
   codebase: string,
   wantBackend: backend.Backend,
 ): Promise<void> {
@@ -160,7 +130,7 @@ async function uploadCodebase(
   const uploads: Promise<unknown>[] = [];
   try {
     uploads.push(uploadSourceV1(context.projectId, source, wantBackend));
-    uploads.push(uploadSourceV2(context.projectId, projectNumber, source, wantBackend));
+    uploads.push(uploadSourceV2(context.projectId, source, wantBackend));
 
     const [sourceUrl, storage] = await Promise.all(uploads);
     if (sourceUrl) {
@@ -206,8 +176,7 @@ export async function deploy(
       if (shouldUploadBeSkipped(context, wantBackend, haveBackend, compareRuntime)) {
         continue;
       }
-      const projectNumber = options.projectNumber || (await getProjectNumber(context.projectId));
-      uploads.push(uploadCodebase(context, projectNumber, codebase, wantBackend));
+      uploads.push(uploadCodebase(context, codebase, wantBackend));
     }
     await Promise.all(uploads);
   }

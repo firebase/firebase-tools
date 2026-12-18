@@ -1,10 +1,13 @@
 import { expect } from "chai";
 import * as sinon from "sinon";
+import { Readable } from "stream";
 
+import nock from "../test/helpers/nock";
 import * as runv2 from "./runv2";
 import * as backend from "../deploy/functions/backend";
 import { latest } from "../deploy/functions/runtimes/supported";
 import { CODEBASE_LABEL } from "../functions/constants";
+import { runOrigin } from "../api";
 import { Client } from "../apiv2";
 import { FirebaseError } from "../error";
 import * as poller from "../operation-poller";
@@ -726,6 +729,120 @@ describe("runv2", () => {
         operationResourceName: "operations/op2",
         masterTimeout: 60000,
       });
+    });
+  });
+
+  describe("uploadSource", () => {
+    afterEach(() => {
+      nock.cleanAll();
+    });
+
+    it("uploads a tar.gz archive via Cloud Run uploadSource API and returns cloudStorageSource", async () => {
+      const expectedSource: runv2.StorageSource = {
+        bucket: "run-sources-123456-us-central1",
+        object: "services/functionid/123.tar.gz",
+        generation: "987654",
+      };
+      const scope = nock(runOrigin())
+        .post(
+          `/upload/v2/projects/${PROJECT_ID}/locations/${LOCATION}:uploadSource`,
+          "archive-bytes",
+        )
+        .query({ service: SERVICE_ID })
+        .matchHeader("content-type", "application/gzip")
+        .reply(200, { cloudStorageSource: expectedSource });
+
+      const result = await runv2.uploadSource({
+        projectId: PROJECT_ID,
+        location: LOCATION,
+        serviceId: SERVICE_ID,
+        filePath: "/tmp/source.tar.gz",
+        stream: Readable.from(["archive-bytes"]),
+      });
+
+      expect(result).to.deep.equal(expectedSource);
+      expect(scope.isDone()).to.be.true;
+    });
+
+    it("uses application/zip content-type for zip archives", async () => {
+      const expectedSource: runv2.StorageSource = {
+        bucket: "run-sources-123456-us-central1",
+        object: "services/functionid/123.zip",
+        generation: "42",
+      };
+      const scope = nock(runOrigin())
+        .post(`/upload/v2/projects/${PROJECT_ID}/locations/${LOCATION}:uploadSource`, "zip-bytes")
+        .query({ service: SERVICE_ID })
+        .matchHeader("content-type", "application/zip")
+        .reply(200, { cloudStorageSource: expectedSource });
+
+      const result = await runv2.uploadSource({
+        projectId: PROJECT_ID,
+        location: LOCATION,
+        serviceId: SERVICE_ID,
+        filePath: "/tmp/source.zip",
+        stream: Readable.from(["zip-bytes"]),
+      });
+
+      expect(result).to.deep.equal(expectedSource);
+      expect(scope.isDone()).to.be.true;
+    });
+
+    it("uses application/octet-stream content-type for other extensions", async () => {
+      const expectedSource: runv2.StorageSource = {
+        bucket: "run-sources-123456-us-central1",
+        object: "services/functionid/123",
+      };
+      const scope = nock(runOrigin())
+        .post(`/upload/v2/projects/${PROJECT_ID}/locations/${LOCATION}:uploadSource`, "raw-bytes")
+        .query({ service: SERVICE_ID })
+        .matchHeader("content-type", "application/octet-stream")
+        .reply(200, { cloudStorageSource: expectedSource });
+
+      const result = await runv2.uploadSource({
+        projectId: PROJECT_ID,
+        location: LOCATION,
+        serviceId: SERVICE_ID,
+        filePath: "/tmp/source.bin",
+        stream: Readable.from(["raw-bytes"]),
+      });
+
+      expect(result).to.deep.equal(expectedSource);
+      expect(scope.isDone()).to.be.true;
+    });
+
+    it("throws FirebaseError when response omits cloudStorageSource", async () => {
+      nock(runOrigin())
+        .post(`/upload/v2/projects/${PROJECT_ID}/locations/${LOCATION}:uploadSource`)
+        .query({ service: SERVICE_ID })
+        .reply(200, {});
+
+      await expect(
+        runv2.uploadSource({
+          projectId: PROJECT_ID,
+          location: LOCATION,
+          serviceId: SERVICE_ID,
+          filePath: "/tmp/source.tar.gz",
+          stream: Readable.from(["archive-bytes"]),
+        }),
+      ).to.be.rejectedWith(FirebaseError, /cloudStorageSource/);
+    });
+
+    it("propagates HTTP errors from the uploadSource API", async () => {
+      nock(runOrigin())
+        .post(`/upload/v2/projects/${PROJECT_ID}/locations/${LOCATION}:uploadSource`)
+        .query({ service: SERVICE_ID })
+        .reply(403, { error: { message: "Permission denied" } });
+
+      await expect(
+        runv2.uploadSource({
+          projectId: PROJECT_ID,
+          location: LOCATION,
+          serviceId: SERVICE_ID,
+          filePath: "/tmp/source.tar.gz",
+          stream: Readable.from(["archive-bytes"]),
+        }),
+      ).to.be.rejectedWith(FirebaseError);
     });
   });
 });
