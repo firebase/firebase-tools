@@ -887,6 +887,7 @@ export class Fabricator {
     // A failed create never reached setV2InvokerCreate, so finish it the way a create would.
     if (failedCreate) {
       await this.setV2InvokerCreate(endpoint, serviceName);
+      await this.verifyV2Rollout({ endpoint, serviceName });
       return;
     }
     let invoker: string[] | undefined;
@@ -918,6 +919,124 @@ export class Fabricator {
       await this.executor
         .run(() => run.setInvokerUpdate(endpoint.project, serviceName, invokerUpdate))
         .catch(rethrowAs(endpoint, "set invoker"));
+    }
+
+    await this.verifyV2Rollout({ endpoint, serviceName });
+  }
+
+  /**
+   * Verifies that the Cloud Run service underlying a 2nd gen function rolled out
+   * the latest revision and is routing traffic to it.
+   */
+  private async verifyV2Rollout(opts: {
+    endpoint: backend.Endpoint;
+    serviceName: string;
+  }): Promise<void> {
+    const { endpoint, serviceName } = opts;
+    let service: run.Service;
+    try {
+      service = await run.getService(serviceName);
+    } catch (err: unknown) {
+      logger.debug(
+        `Failed to fetch Cloud Run service ${serviceName} to verify revision rollout: ${getErrMsg(err)}`,
+      );
+      return;
+    }
+
+    const status = service?.status;
+    if (!status) {
+      return;
+    }
+
+    if (
+      service.metadata?.generation !== undefined &&
+      status.observedGeneration !== service.metadata.generation
+    ) {
+      logger.debug(
+        `Skipping rollout check for ${serviceName}: observedGeneration ${status.observedGeneration} does not match generation ${service.metadata.generation}.`,
+      );
+      return;
+    }
+
+    const conditions = status.conditions || [];
+    const readyCondition = conditions.find((c) => c.type === "Ready");
+    const configsReadyCondition = conditions.find((c) => c.type === "ConfigurationsReady");
+    if (readyCondition?.status === "Unknown" || configsReadyCondition?.status === "Unknown") {
+      logger.debug(`Skipping rollout check for ${serviceName}: service is still reconciling.`);
+      return;
+    }
+
+    const latestCreated = status.latestCreatedRevisionName;
+    const latestReady = status.latestReadyRevisionName;
+    const traffic = status.traffic || [];
+    const serviceId = endpoint.runServiceId || utils.last(serviceName.split("/")) || endpoint.id;
+    const label = helper.getFunctionLabel(endpoint);
+    const servingRevisions = traffic
+      .filter((t): t is run.TrafficTarget & { revisionName: string } => {
+        return (t.percent ?? 0) > 0 && !!t.revisionName;
+      })
+      .map((t) => t.revisionName);
+
+    const rolloutFailed =
+      configsReadyCondition?.status === "False" ||
+      readyCondition?.status === "False" ||
+      (!!latestCreated && !!latestReady && latestReady !== latestCreated);
+
+    if (rolloutFailed) {
+      const reasonDetail =
+        configsReadyCondition?.status === "False"
+          ? configsReadyCondition.message || configsReadyCondition.reason
+          : readyCondition?.status === "False"
+            ? readyCondition.message || readyCondition.reason
+            : undefined;
+      const revisionSummary = latestCreated
+        ? ` (latest created revision: ${latestCreated}${latestReady ? `, latest ready revision: ${latestReady}` : ""})`
+        : "";
+      const parts = [
+        `Cloud Run revision rollout failed for functions[${label}]${revisionSummary}.`,
+      ];
+      if (reasonDetail) {
+        parts.push(reasonDetail);
+      }
+      if (servingRevisions.length > 0) {
+        parts.push(`Previous revision(s) still serving traffic: ${servingRevisions.join(", ")}.`);
+      }
+      if (latestCreated) {
+        parts.push(
+          `Inspect the failed revision with: gcloud run revisions describe ${latestCreated} --region=${endpoint.region}`,
+        );
+      }
+      const hasLatestTraffic = traffic.some((t) => t.latestRevision && (t.percent ?? 0) > 0);
+      if (!hasLatestTraffic && servingRevisions.length > 0) {
+        parts.push(
+          `If traffic is pinned to an older revision, route traffic to the latest healthy revision with: gcloud run services update-traffic ${serviceId} --region=${endpoint.region} --to-latest`,
+        );
+      }
+      const message = parts.join(" ");
+      logger.error(message);
+      throw new reporter.DeploymentError(
+        endpoint,
+        "update",
+        new FirebaseError(message, { exit: 1 }),
+      );
+    }
+
+    if (latestCreated && traffic.length > 0) {
+      const receivesTraffic = traffic.some(
+        (t) =>
+          (t.percent ?? 0) > 0 &&
+          (t.revisionName === latestCreated || (t.latestRevision && latestReady === latestCreated)),
+      );
+      if (!receivesTraffic) {
+        const servingText = servingRevisions.length
+          ? ` Traffic is still routed to ${servingRevisions.join(", ")}.`
+          : "";
+        utils.logLabeledWarning(
+          "functions",
+          `functions[${label}] Cloud Run did not route traffic to the new revision (${latestCreated}).${servingText} ` +
+            `To route traffic to the latest revision, run: gcloud run services update-traffic ${serviceId} --region=${endpoint.region} --to-latest`,
+        );
+      }
     }
   }
 
