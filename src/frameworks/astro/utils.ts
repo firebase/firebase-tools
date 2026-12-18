@@ -11,21 +11,43 @@ export function getBootstrapScript() {
   return `const entry = import('./server/entry.mjs');\nexport const handle = async (req, res) => (await entry).handler(req, res)`;
 }
 
+interface AstroAdapter {
+  name: string;
+  hooks?: Record<string, unknown>;
+}
+
+interface AstroConfig {
+  outDir: URL | string;
+  publicDir: URL | string;
+  output: "static" | "server" | "hybrid";
+  adapter?: AstroAdapter;
+}
+
+interface AstroConfigModule {
+  resolveConfig: (
+    inlineConfig: { root: string },
+    command: string,
+  ) => Promise<{ astroConfig: AstroConfig }>;
+  openConfig: (options: {
+    cmd: string;
+    cwd: string;
+    logging: unknown;
+  }) => Promise<{ astroConfig: AstroConfig }>;
+}
+
 export async function getConfig(cwd: string) {
   const astroDirectory = dirname(require.resolve("astro/package.json", { paths: [cwd] }));
   const version = getAstroVersion(cwd);
 
-  let config;
+  let config: AstroConfig;
   const configPath = join(astroDirectory, "dist", "core", "config", "config.js");
   if (gte(version!, "2.9.7")) {
-    const { resolveConfig } = await dynamicImport(configPath);
+    const { resolveConfig }: AstroConfigModule = await dynamicImport(configPath);
     const { astroConfig } = await resolveConfig({ root: cwd }, "build");
     config = astroConfig;
   } else {
-    const { openConfig }: typeof import("astro/dist/core/config/config") =
-      await dynamicImport(configPath);
-    const logging: any = undefined; // TODO figure out the types here
-    const { astroConfig } = await openConfig({ cmd: "build", cwd, logging });
+    const { openConfig }: AstroConfigModule = await dynamicImport(configPath);
+    const { astroConfig } = await openConfig({ cmd: "build", cwd, logging: undefined });
     config = astroConfig;
   }
   return {
