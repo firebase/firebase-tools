@@ -1864,6 +1864,145 @@ describe("prepare", () => {
       );
     });
 
+    describe("declarative security task queue self-actAs", () => {
+      let hasServiceAccountRoleStub: sinon.SinonStub;
+      const managedSA = "firebase-fn-123@project.iam.gserviceaccount.com";
+      const taskQueueEndpoint: backend.Endpoint = {
+        ...ENDPOINT,
+        id: "queueFn",
+        entryPoint: "queueFn",
+        httpsTrigger: undefined,
+        taskQueueTrigger: {},
+      } as unknown as backend.Endpoint;
+
+      beforeEach(() => {
+        hasServiceAccountRoleStub = sinon.stub(iam, "hasServiceAccountRole").resolves(false);
+      });
+
+      it("checks iam.serviceAccounts.setIamPolicy when enrolling with a task queue function", async () => {
+        const want = backend.of({ ...taskQueueEndpoint });
+        want.requiredRoles = ["roles/cloudtasks.enqueuer"];
+        const have = backend.empty();
+
+        const result = await prepare.discoverSecurityDetails("default", want, have, "project");
+
+        expect(testIamPermissionsStub).to.have.been.calledWith("project", [
+          "resourcemanager.projects.setIamPolicy",
+          "iam.serviceAccounts.create",
+          "iam.serviceAccounts.setIamPolicy",
+        ]);
+        expect(result.hasSelfActAs).to.be.false;
+      });
+
+      it("checks hasServiceAccountRole when etag matches and codebase needs self-actAs", async () => {
+        const etag = iam.computeRolesEtag(["roles/cloudtasks.enqueuer"]);
+        const existingQueue: backend.Endpoint = {
+          ...taskQueueEndpoint,
+          serviceAccount: managedSA,
+          labels: { "firebase-declarative-security-etag": etag },
+        };
+        const want = backend.of({ ...existingQueue, labels: { ...existingQueue.labels } });
+        want.requiredRoles = ["roles/cloudtasks.enqueuer"];
+        const have = backend.of(existingQueue);
+
+        const result = await prepare.discoverSecurityDetails("default", want, have, "project");
+
+        expect(hasServiceAccountRoleStub).to.have.been.calledOnceWith({
+          projectId: "project",
+          targetServiceAccount: managedSA,
+          member: `serviceAccount:${managedSA}`,
+          role: iam.SERVICE_ACCOUNT_USER_ROLE,
+        });
+        expect(testIamPermissionsStub).to.have.been.calledOnceWith("project", [
+          "iam.serviceAccounts.setIamPolicy",
+        ]);
+        expect(result.hasSelfActAs).to.be.false;
+      });
+
+      it("skips setIamPolicy check when etag matches and self-actAs is already granted", async () => {
+        hasServiceAccountRoleStub.resolves(true);
+        const etag = iam.computeRolesEtag(["roles/cloudtasks.enqueuer"]);
+        const existingQueue: backend.Endpoint = {
+          ...taskQueueEndpoint,
+          serviceAccount: managedSA,
+          labels: { "firebase-declarative-security-etag": etag },
+        };
+        const want = backend.of({ ...existingQueue, labels: { ...existingQueue.labels } });
+        want.requiredRoles = ["roles/cloudtasks.enqueuer"];
+        const have = backend.of(existingQueue);
+
+        const result = await prepare.discoverSecurityDetails("default", want, have, "project");
+
+        expect(testIamPermissionsStub).to.not.have.been.called;
+        expect(result.hasSelfActAs).to.be.true;
+      });
+
+      it("throws IAM admin error when a task queue function is added without getIamPolicy access", async () => {
+        hasServiceAccountRoleStub.rejects(new FirebaseError("Permission denied", { status: 403 }));
+        const etag = iam.computeRolesEtag(["roles/viewer"]);
+        const existingHttp: backend.Endpoint = {
+          ...ENDPOINT,
+          serviceAccount: managedSA,
+          labels: { "firebase-declarative-security-etag": etag },
+        };
+        const want = backend.of(
+          { ...existingHttp, labels: { ...existingHttp.labels } },
+          { ...taskQueueEndpoint },
+        );
+        want.requiredRoles = ["roles/viewer"];
+        const have = backend.of(existingHttp);
+
+        await expect(
+          prepare.discoverSecurityDetails("default", want, have, "project"),
+        ).to.be.rejectedWith(
+          FirebaseError,
+          /declarative security roles for codebase default have changed/,
+        );
+      });
+
+      it("does not block routine deploys without getIamPolicy access when task queue state is unchanged", async () => {
+        hasServiceAccountRoleStub.rejects(new FirebaseError("Permission denied", { status: 403 }));
+        const etag = iam.computeRolesEtag(["roles/cloudtasks.enqueuer"]);
+        const existingQueue: backend.Endpoint = {
+          ...taskQueueEndpoint,
+          serviceAccount: managedSA,
+          labels: { "firebase-declarative-security-etag": etag },
+        };
+        const want = backend.of({ ...existingQueue, labels: { ...existingQueue.labels } });
+        want.requiredRoles = ["roles/cloudtasks.enqueuer"];
+        const have = backend.of(existingQueue);
+
+        const result = await prepare.discoverSecurityDetails("default", want, have, "project");
+
+        expect(testIamPermissionsStub).to.not.have.been.called;
+        expect(result.hasSelfActAs).to.be.true;
+      });
+
+      it("checks hasServiceAccountRole when roles change and cloudtasks.enqueuer was removed", async () => {
+        hasServiceAccountRoleStub.resolves(true);
+        (resourcemanager.getServiceAccountRoles as sinon.SinonStub).resolves([
+          "roles/cloudtasks.enqueuer",
+        ]);
+        const oldEtag = iam.computeRolesEtag(["roles/cloudtasks.enqueuer"]);
+        const existingHttp: backend.Endpoint = {
+          ...ENDPOINT,
+          serviceAccount: managedSA,
+          labels: { "firebase-declarative-security-etag": oldEtag },
+        };
+        const want = backend.of({ ...existingHttp, labels: { ...existingHttp.labels } });
+        want.requiredRoles = ["roles/viewer"];
+        const have = backend.of(existingHttp);
+
+        const result = await prepare.discoverSecurityDetails("default", want, have, "project");
+
+        expect(hasServiceAccountRoleStub).to.have.been.calledOnce;
+        expect(testIamPermissionsStub).to.have.been.calledWith("project", [
+          "iam.serviceAccounts.setIamPolicy",
+        ]);
+        expect(result.hasSelfActAs).to.be.true;
+      });
+    });
+
     describe("API enablement checks", () => {
       it("should throw actionable error when both iam and cloudresourcemanager APIs are disabled", async () => {
         checkApiStub.resolves(false);

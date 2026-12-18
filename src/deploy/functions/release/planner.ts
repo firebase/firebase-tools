@@ -10,6 +10,7 @@ import { FirebaseError } from "../../../error";
 import * as utils from "../../../utils";
 import * as backend from "../backend";
 import * as ensure from "../ensure";
+import { needsSelfActAs } from "../prepare";
 import * as v2events from "../../../functions/events/v2";
 
 export interface EndpointUpdate {
@@ -37,6 +38,8 @@ export interface ActiveSecurityPlan {
   managedServiceAccount: string;
   rolesToAdd?: string[];
   rolesToRemove?: string[];
+  grantSelfActAs?: boolean;
+  revokeSelfActAs?: boolean;
   serviceAccountToCreate?: string;
   serviceAccountToDelete?: undefined;
 }
@@ -45,6 +48,8 @@ export interface InactiveSecurityPlan {
   managedServiceAccount?: undefined;
   rolesToAdd?: undefined;
   rolesToRemove?: undefined;
+  grantSelfActAs?: undefined;
+  revokeSelfActAs?: undefined;
   serviceAccountToCreate?: undefined;
   serviceAccountToDelete?: string;
 }
@@ -63,6 +68,7 @@ export interface PlanArgs {
   haveRoles?: string[];
   existingManagedSA?: string;
   managedSA?: string;
+  hasSelfActAs?: boolean;
   compareRuntime?: boolean; // true if firebase.json sets the codebase's runtime
 }
 
@@ -179,6 +185,8 @@ export async function createDeploymentPlan(args: PlanArgs): Promise<CodebasePlan
   const roles = haveRoles || [];
   let rolesToAdd: string[] | undefined;
   let rolesToRemove: string[] | undefined;
+  let grantSelfActAs: boolean | undefined;
+  let revokeSelfActAs: boolean | undefined;
   let serviceAccountToCreate: string | undefined;
   let serviceAccountToDelete: string | undefined;
 
@@ -189,6 +197,12 @@ export async function createDeploymentPlan(args: PlanArgs): Promise<CodebasePlan
   if (requiredRoles && hasWantEndpoints) {
     rolesToAdd = requiredRoles.filter((r) => !roles.includes(r));
     rolesToRemove = roles.filter((r) => !requiredRoles.includes(r));
+    const wantSelfActAs = needsSelfActAs(wantBackend);
+    if (wantSelfActAs && !args.hasSelfActAs) {
+      grantSelfActAs = true;
+    } else if (!wantSelfActAs && args.hasSelfActAs && !isPartiallyFiltered) {
+      revokeSelfActAs = true;
+    }
     if (!existingManagedSA && managedSA) {
       serviceAccountToCreate = managedSA;
     }
@@ -247,6 +261,8 @@ export async function createDeploymentPlan(args: PlanArgs): Promise<CodebasePlan
       secretAccessPlan,
       rolesToAdd,
       rolesToRemove,
+      grantSelfActAs,
+      revokeSelfActAs,
       serviceAccountToCreate,
       managedServiceAccount: managedSA,
     };
