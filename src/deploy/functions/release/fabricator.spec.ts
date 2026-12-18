@@ -26,6 +26,7 @@ import { deepCopy } from "@angular-devkit/core";
 import * as gce from "../../../gcp/computeEngine";
 import * as iam from "../../../gcp/iam";
 import * as resourcemanager from "../../../gcp/resourceManager";
+import * as utils from "../../../utils";
 
 describe("Fabricator", () => {
   // Stub all GCP APIs to make sure this test is hermetic
@@ -1175,6 +1176,175 @@ describe("Fabricator", () => {
         // do nothing, error is expected
       }
       await expect(sc.withToken(async (t) => t)).to.eventually.equal("magic token");
+    });
+
+    function makeRunService(overrides: Partial<runNS.ServiceStatus> = {}): runNS.Service {
+      return {
+        apiVersion: "serving.knative.dev/v1",
+        kind: "Service",
+        metadata: {
+          name: "service",
+          namespace: "project",
+          generation: 2,
+        },
+        spec: {
+          template: {
+            metadata: { name: "service-00002-abc" },
+            spec: { containers: [] },
+          },
+          traffic: [{ latestRevision: true, percent: 100 }],
+        },
+        status: {
+          observedGeneration: 2,
+          conditions: [
+            {
+              type: "Ready",
+              status: "True",
+              reason: "",
+              message: "",
+              lastTransitionTime: "",
+              severity: "Info",
+            },
+            {
+              type: "ConfigurationsReady",
+              status: "True",
+              reason: "",
+              message: "",
+              lastTransitionTime: "",
+              severity: "Info",
+            },
+          ],
+          latestCreatedRevisionName: "service-00002-abc",
+          latestReadyRevisionName: "service-00002-abc",
+          traffic: [
+            {
+              revisionName: "service-00002-abc",
+              latestRevision: true,
+              percent: 100,
+            },
+          ],
+          url: "https://service.run.app",
+          address: { url: "https://service.run.app" },
+          ...overrides,
+        },
+      };
+    }
+
+    it("succeeds without warning when Cloud Run routes traffic to the new revision", async () => {
+      const warnStub = sinon.stub(utils, "logLabeledWarning");
+      gcfv2.updateFunction.resolves({ name: "op", done: false });
+      poller.pollOperation.resolves({
+        serviceConfig: { service: "projects/p/locations/europe-west1/services/my-svc" },
+      });
+      run.getService.resolves(makeRunService());
+      const ep = endpoint({ httpsTrigger: {} }, { platform: "gcfv2", region: "europe-west1" });
+
+      await fab.updateV2Function(ep, new scraper.SourceTokenScraper());
+      expect(run.getService).to.have.been.calledOnceWithExactly(
+        "projects/p/locations/europe-west1/services/my-svc",
+      );
+      expect(warnStub).to.not.have.been.called;
+    });
+
+    it("throws DeploymentError when Cloud Run latestReadyRevisionName lags behind latestCreatedRevisionName", async () => {
+      gcfv2.updateFunction.resolves({ name: "op", done: false });
+      poller.pollOperation.resolves({
+        serviceConfig: { service: "projects/p/locations/europe-west1/services/telegramwebhook" },
+      });
+      run.getService.resolves(
+        makeRunService({
+          latestCreatedRevisionName: "telegramwebhook-00073-qid",
+          latestReadyRevisionName: "telegramwebhook-00052-kog",
+          conditions: [
+            {
+              type: "Ready",
+              status: "False",
+              reason: "HealthCheckFailed",
+              message: "Container failed startup probe",
+              lastTransitionTime: "",
+              severity: "Error",
+            },
+            {
+              type: "ConfigurationsReady",
+              status: "False",
+              reason: "HealthCheckFailed",
+              message: "Container failed startup probe",
+              lastTransitionTime: "",
+              severity: "Error",
+            },
+          ],
+          traffic: [{ revisionName: "telegramwebhook-00052-kog", percent: 100 }],
+        }),
+      );
+      const ep = endpoint(
+        { httpsTrigger: {} },
+        { platform: "gcfv2", id: "telegramWebhook", region: "europe-west1" },
+      );
+
+      await expect(fab.updateV2Function(ep, new scraper.SourceTokenScraper())).to.be.rejectedWith(
+        reporter.DeploymentError,
+        "update",
+      );
+    });
+
+    it("warns when Cloud Run traffic is pinned to a previous revision", async () => {
+      const warnStub = sinon.stub(utils, "logLabeledWarning");
+      gcfv2.updateFunction.resolves({ name: "op", done: false });
+      poller.pollOperation.resolves({
+        serviceConfig: { service: "projects/p/locations/europe-west1/services/telegramwebhook" },
+      });
+      run.getService.resolves(
+        makeRunService({
+          latestCreatedRevisionName: "telegramwebhook-00073-qid",
+          latestReadyRevisionName: "telegramwebhook-00073-qid",
+          traffic: [{ revisionName: "telegramwebhook-00052-kog", percent: 100 }],
+        }),
+      );
+      const ep = endpoint(
+        { httpsTrigger: {} },
+        { platform: "gcfv2", id: "telegramWebhook", region: "europe-west1" },
+      );
+
+      await fab.updateV2Function(ep, new scraper.SourceTokenScraper());
+      expect(warnStub).to.have.been.calledOnceWith(
+        "functions",
+        sinon.match(
+          "gcloud run services update-traffic telegramwebhook --region=europe-west1 --to-latest",
+        ),
+      );
+      expect(warnStub.firstCall.args[1]).to.include("telegramwebhook-00073-qid");
+      expect(warnStub.firstCall.args[1]).to.include("telegramwebhook-00052-kog");
+    });
+
+    it("skips rollout verification if Cloud Run service is still reconciling", async () => {
+      const warnStub = sinon.stub(utils, "logLabeledWarning");
+      gcfv2.updateFunction.resolves({ name: "op", done: false });
+      poller.pollOperation.resolves({
+        serviceConfig: { service: "projects/p/locations/europe-west1/services/my-svc" },
+      });
+      const reconcilingService = makeRunService({
+        observedGeneration: 1,
+        latestCreatedRevisionName: "my-svc-00002-new",
+        latestReadyRevisionName: "my-svc-00001-old",
+      });
+      run.getService.resolves(reconcilingService);
+      const ep = endpoint({ httpsTrigger: {} }, { platform: "gcfv2", region: "europe-west1" });
+
+      await fab.updateV2Function(ep, new scraper.SourceTokenScraper());
+      expect(warnStub).to.not.have.been.called;
+    });
+
+    it("ignores run.getService errors so missing Cloud Run read permissions do not block deploy", async () => {
+      const warnStub = sinon.stub(utils, "logLabeledWarning");
+      gcfv2.updateFunction.resolves({ name: "op", done: false });
+      poller.pollOperation.resolves({
+        serviceConfig: { service: "projects/p/locations/europe-west1/services/my-svc" },
+      });
+      run.getService.rejects(new Error("403 Permission denied"));
+      const ep = endpoint({ httpsTrigger: {} }, { platform: "gcfv2", region: "europe-west1" });
+
+      await fab.updateV2Function(ep, new scraper.SourceTokenScraper());
+      expect(warnStub).to.not.have.been.called;
     });
   });
 
