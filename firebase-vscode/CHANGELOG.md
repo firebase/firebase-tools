@@ -1,5 +1,7 @@
 ## NEXT
 
+- Fixed a bug where SQL Connect could start with a nested `firebase.json` instead of the one at the workspace root. (#11465)
+
 ## 2.4.8
 
 - Update internal `firebase-tools` dependency to 15.40.0
