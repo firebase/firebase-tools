@@ -22,6 +22,11 @@ const client = new Client({
   apiVersion: API_VERSION,
 });
 
+const uploadClient = new Client({
+  urlPrefix: runOrigin(),
+  auth: true,
+});
+
 export interface Scaling {
   // N.B. Intentionally omitting revision min/max instance; we should
   // never use them.
@@ -178,6 +183,54 @@ export interface StorageSource {
   generation?: string;
 }
 
+export interface UploadSourceOptions {
+  projectId: string;
+  location: string;
+  serviceId: string;
+  filePath: string;
+  stream: NodeJS.ReadableStream;
+}
+
+export interface UploadSourceResponse {
+  cloudStorageSource: StorageSource;
+}
+
+function archiveContentType(filePath: string): string {
+  if (filePath.endsWith(".tar.gz") || filePath.endsWith(".tgz")) {
+    return "application/gzip";
+  }
+  if (filePath.endsWith(".zip")) {
+    return "application/zip";
+  }
+  return "application/octet-stream";
+}
+
+/**
+ * Uploads a source archive through Cloud Run's native `uploadSource` API.
+ */
+export async function uploadSource(options: UploadSourceOptions): Promise<StorageSource> {
+  const { projectId, location, serviceId, filePath, stream } = options;
+  const res = await uploadClient.request<NodeJS.ReadableStream, UploadSourceResponse>({
+    method: "POST",
+    path: `/upload/${API_VERSION}/projects/${projectId}/locations/${location}:uploadSource`,
+    queryParams: {
+      service: serviceId,
+    },
+    headers: {
+      "Content-Type": archiveContentType(filePath),
+    },
+    responseType: "json",
+    body: stream,
+    skipLog: { body: true },
+  });
+  if (!res.body?.cloudStorageSource) {
+    throw new FirebaseError("Cloud Run uploadSource response did not include cloudStorageSource.", {
+      exit: 2,
+    });
+  }
+  return res.body.cloudStorageSource;
+}
+
 /**
  * Updates an existing Cloud Run service.
  * Tracks the long-running operation until completion.
@@ -320,8 +373,10 @@ export async function listServices(projectId: string, functionsOnly = true): Pro
   return allServices;
 }
 
-// TODO: Replace with real version:
-function functionNameToServiceName(id: string): string {
+/**
+ * Converts a Firebase function ID to a valid Cloud Run service name.
+ */
+export function functionNameToServiceName(id: string): string {
   return id.toLowerCase().replace(/_/g, "-");
 }
 

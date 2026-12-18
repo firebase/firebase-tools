@@ -1,5 +1,6 @@
 import { expect } from "chai";
 import * as sinon from "sinon";
+import { Readable } from "stream";
 
 import * as args from "./args";
 import * as backend from "./backend";
@@ -7,6 +8,7 @@ import * as checkIam from "./checkIam";
 import * as deploy from "./deploy";
 import * as gcs from "../../gcp/storage";
 import * as gcfv2 from "../../gcp/cloudfunctionsv2";
+import * as runv2 from "../../gcp/runv2";
 import * as experiments from "../../experiments";
 import { Options } from "../../options";
 
@@ -229,13 +231,21 @@ describe("deploy", () => {
     let gcsUploadStub: sinon.SinonStub;
     let gcsUpsertBucketStub: sinon.SinonStub;
     let gcfv2GenerateUploadUrlStub: sinon.SinonStub;
+    let runv2UploadSourceStub: sinon.SinonStub;
     let createReadStreamStub: sinon.SinonStub;
+    let mockStream: Readable;
     let experimentEnabled: boolean;
     let dartExperimentEnabled: boolean;
 
     const SOURCE: args.Source = {
       functionsSourceV2: "source.zip",
       functionsSourceV2Hash: "source-hash",
+    };
+
+    const RUN_STORAGE_SOURCE: runv2.StorageSource = {
+      bucket: "run-sources-123456-region",
+      object: "services/id/source.tar.gz",
+      generation: "99",
     };
 
     before(() => {
@@ -257,7 +267,9 @@ describe("deploy", () => {
           object: "source-hash.zip",
         },
       });
-      createReadStreamStub = sinon.stub(deploy, "createReadStream").returns("stream" as any);
+      runv2UploadSourceStub = sinon.stub(runv2, "uploadSource").resolves(RUN_STORAGE_SOURCE);
+      mockStream = Readable.from(["stream"]);
+      createReadStreamStub = sinon.stub(deploy, "createReadStream").returns(mockStream);
     });
 
     afterEach(() => {
@@ -265,87 +277,52 @@ describe("deploy", () => {
     });
 
     describe("with functionsrunapionly experiment enabled", () => {
-      const PROJECT_NUMBER = "123456";
-      const BUCKET_NAME = `firebase-functions-src-${PROJECT_NUMBER}`;
-
       before(() => experiments.setEnabled("functionsrunapionly", true));
 
-      it("should call gcs.upsertBucket and gcs.upload for gcfv2 functions", async () => {
-        const wantBackend = backend.of({ ...ENDPOINT, platform: "gcfv2" });
-        gcsUpsertBucketStub.resolves(BUCKET_NAME);
+      it("should call runv2.uploadSource for gcfv2 functions", async () => {
+        const wantBackend = backend.of({ ...ENDPOINT, id: "my_Func", platform: "gcfv2" });
 
-        const result = await deploy.uploadSourceV2("project", PROJECT_NUMBER, SOURCE, wantBackend);
+        const result = await deploy.uploadSourceV2("project", SOURCE, wantBackend);
 
-        expect(result).to.deep.equal({
-          bucket: BUCKET_NAME,
-          object: "source-hash.zip",
-          generation: "1",
-        });
-        expect(gcsUpsertBucketStub).to.be.calledOnceWith({
-          product: "functions",
-          projectId: "project",
-          createMessage: `Creating Cloud Storage bucket in region to store Functions source code uploads at ${BUCKET_NAME}...`,
-          req: {
-            baseName: BUCKET_NAME,
-            location: "region",
-            purposeLabel: "functions-source-region",
-            lifecycle: { rule: [{ action: { type: "Delete" }, condition: { age: 1 } }] },
-          },
-        });
+        expect(result).to.deep.equal(RUN_STORAGE_SOURCE);
         expect(createReadStreamStub).to.be.calledOnceWith("source.zip");
-        expect(gcsUploadStub).to.be.calledOnceWith(
-          { file: "source.zip", stream: "stream" },
-          `${BUCKET_NAME}/source-hash.zip`,
-          undefined,
-          true,
-        );
+        expect(runv2UploadSourceStub).to.be.calledOnceWith({
+          projectId: "project",
+          location: "region",
+          serviceId: "my-func",
+          filePath: "source.zip",
+          stream: mockStream,
+        });
+        expect(gcsUpsertBucketStub).not.to.be.called;
+        expect(gcsUploadStub).not.to.be.called;
         expect(gcfv2GenerateUploadUrlStub).not.to.be.called;
       });
 
-      it("should call gcs.upsertBucket and gcs.upload for run functions", async () => {
-        const wantBackend = backend.of({ ...ENDPOINT, platform: "run" });
-        gcsUpsertBucketStub.resolves(BUCKET_NAME);
-
-        const result = await deploy.uploadSourceV2("project", PROJECT_NUMBER, SOURCE, wantBackend);
-
-        expect(result).to.deep.equal({
-          bucket: BUCKET_NAME,
-          object: "source-hash.zip",
-          generation: "1",
+      it("should call runv2.uploadSource for run functions", async () => {
+        const wantBackend = backend.of({
+          ...ENDPOINT,
+          platform: "run",
+          runServiceId: "custom-service-id",
         });
-        expect(gcsUpsertBucketStub).to.be.calledOnceWith({
-          product: "functions",
+        const tarSource: args.Source = {
+          functionsSourceV2: "source.tar.gz",
+          functionsSourceV2Hash: "source-hash",
+        };
+
+        const result = await deploy.uploadSourceV2("project", tarSource, wantBackend);
+
+        expect(result).to.deep.equal(RUN_STORAGE_SOURCE);
+        expect(createReadStreamStub).to.be.calledOnceWith("source.tar.gz");
+        expect(runv2UploadSourceStub).to.be.calledOnceWith({
           projectId: "project",
-          createMessage: `Creating Cloud Storage bucket in region to store Functions source code uploads at ${BUCKET_NAME}...`,
-          req: {
-            baseName: BUCKET_NAME,
-            location: "region",
-            purposeLabel: "functions-source-region",
-            lifecycle: { rule: [{ action: { type: "Delete" }, condition: { age: 1 } }] },
-          },
+          location: "region",
+          serviceId: "custom-service-id",
+          filePath: "source.tar.gz",
+          stream: mockStream,
         });
-        expect(createReadStreamStub).to.be.calledOnceWith("source.zip");
-        expect(gcsUploadStub).to.be.calledOnceWith(
-          { file: "source.zip", stream: "stream" },
-          `${BUCKET_NAME}/source-hash.zip`,
-          undefined,
-          true,
-        );
+        expect(gcsUpsertBucketStub).not.to.be.called;
+        expect(gcsUploadStub).not.to.be.called;
         expect(gcfv2GenerateUploadUrlStub).not.to.be.called;
-      });
-
-      it("should omit generation when gcs.upload omits generation", async () => {
-        const wantBackend = backend.of({ ...ENDPOINT, platform: "gcfv2" });
-        gcsUpsertBucketStub.resolves(BUCKET_NAME);
-        gcsUploadStub.resolves({});
-
-        const result = await deploy.uploadSourceV2("project", PROJECT_NUMBER, SOURCE, wantBackend);
-
-        expect(result).to.deep.equal({
-          bucket: BUCKET_NAME,
-          object: "source-hash.zip",
-        });
-        expect(result).to.not.have.property("generation");
       });
     });
 
@@ -355,7 +332,7 @@ describe("deploy", () => {
       it("should call gcfv2.generateUploadUrl and gcs.upload and include object generation", async () => {
         const wantBackend = backend.of({ ...ENDPOINT, platform: "gcfv2" });
 
-        const result = await deploy.uploadSourceV2("project", "123456", SOURCE, wantBackend);
+        const result = await deploy.uploadSourceV2("project", SOURCE, wantBackend);
 
         expect(result).to.deep.equal({
           bucket: "gcf-sources-123-us-central1",
@@ -365,12 +342,35 @@ describe("deploy", () => {
         expect(gcfv2GenerateUploadUrlStub).to.be.calledOnceWith("project", "region");
         expect(createReadStreamStub).to.be.calledOnceWith("source.zip");
         expect(gcsUploadStub).to.be.calledOnceWith(
-          { file: "source.zip", stream: "stream" },
+          { file: "source.zip", stream: mockStream },
           "https://storage.googleapis.com/upload/url",
           undefined,
           true,
         );
         expect(gcsUpsertBucketStub).not.to.be.called;
+        expect(runv2UploadSourceStub).not.to.be.called;
+      });
+
+      it("should call runv2.uploadSource for run functions", async () => {
+        const wantBackend = backend.of({ ...ENDPOINT, platform: "run" });
+        const tarSource: args.Source = {
+          functionsSourceV2: "source.tar.gz",
+          functionsSourceV2Hash: "source-hash",
+        };
+
+        const result = await deploy.uploadSourceV2("project", tarSource, wantBackend);
+
+        expect(result).to.deep.equal(RUN_STORAGE_SOURCE);
+        expect(runv2UploadSourceStub).to.be.calledOnceWith({
+          projectId: "project",
+          location: "region",
+          serviceId: "id",
+          filePath: "source.tar.gz",
+          stream: mockStream,
+        });
+        expect(gcsUpsertBucketStub).not.to.be.called;
+        expect(gcsUploadStub).not.to.be.called;
+        expect(gcfv2GenerateUploadUrlStub).not.to.be.called;
       });
 
       it("should override pre-upload generation with generation from gcs.upload", async () => {
@@ -385,7 +385,7 @@ describe("deploy", () => {
         });
         gcsUploadStub.resolves({ generation: "1730285369954566" });
 
-        const result = await deploy.uploadSourceV2("project", "123456", SOURCE, wantBackend);
+        const result = await deploy.uploadSourceV2("project", SOURCE, wantBackend);
 
         expect(result).to.deep.equal({
           bucket: "gcf-sources-123-us-central1",
@@ -398,7 +398,7 @@ describe("deploy", () => {
         const wantBackend = backend.of({ ...ENDPOINT, platform: "gcfv2" });
         gcsUploadStub.resolves({});
 
-        const result = await deploy.uploadSourceV2("project", "123456", SOURCE, wantBackend);
+        const result = await deploy.uploadSourceV2("project", SOURCE, wantBackend);
 
         expect(result).to.deep.equal({
           bucket: "gcf-sources-123-us-central1",
@@ -409,34 +409,33 @@ describe("deploy", () => {
     });
 
     context("with dartfunctions experiment enabled", () => {
-      const PROJECT_NUMBER = "123456";
-      const BUCKET_NAME = `firebase-functions-src-\${PROJECT_NUMBER}`;
-
       beforeEach(() => {
         experiments.setEnabled("functionsrunapionly", false);
         experiments.setEnabled("dartfunctions", true);
       });
 
-      it("should call gcs.upsertBucket and gcs.upload for dart functions", async () => {
+      it("should call runv2.uploadSource for dart functions", async () => {
         const wantBackend = backend.of({ ...ENDPOINT, platform: "gcfv2", runtime: "dart3" as any });
-        gcsUpsertBucketStub.resolves(BUCKET_NAME);
 
-        const result = await deploy.uploadSourceV2("project", PROJECT_NUMBER, SOURCE, wantBackend);
+        const result = await deploy.uploadSourceV2("project", SOURCE, wantBackend);
 
-        expect(result).to.deep.equal({
-          bucket: BUCKET_NAME,
-          object: "source-hash.zip",
-          generation: "1",
+        expect(result).to.deep.equal(RUN_STORAGE_SOURCE);
+        expect(runv2UploadSourceStub).to.be.calledOnceWith({
+          projectId: "project",
+          location: "region",
+          serviceId: "id",
+          filePath: "source.zip",
+          stream: mockStream,
         });
-        expect(gcsUpsertBucketStub).to.be.calledOnce;
-        expect(gcsUploadStub).to.be.calledOnce;
+        expect(gcsUpsertBucketStub).not.to.be.called;
+        expect(gcsUploadStub).not.to.be.called;
         expect(gcfv2GenerateUploadUrlStub).not.to.be.called;
       });
 
       it("should call gcfv2.generateUploadUrl and gcs.upload for non-dart functions", async () => {
         const wantBackend = backend.of({ ...ENDPOINT, platform: "gcfv2", runtime: "nodejs16" });
 
-        const result = await deploy.uploadSourceV2("project", PROJECT_NUMBER, SOURCE, wantBackend);
+        const result = await deploy.uploadSourceV2("project", SOURCE, wantBackend);
 
         expect(result).to.deep.equal({
           bucket: "gcf-sources-123-us-central1",
@@ -446,6 +445,7 @@ describe("deploy", () => {
         expect(gcfv2GenerateUploadUrlStub).to.be.calledOnce;
         expect(gcsUploadStub).to.be.calledOnce;
         expect(gcsUpsertBucketStub).not.to.be.called;
+        expect(runv2UploadSourceStub).not.to.be.called;
       });
     });
   });
