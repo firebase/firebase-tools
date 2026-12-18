@@ -6,6 +6,7 @@ import { dump } from "js-yaml";
 import { getAllAccounts } from "../../../auth";
 import { configstore } from "../../../configstore";
 import { detectApps } from "../../../appUtils";
+import { isTooBroadToScan } from "../../util/scanScope";
 
 interface EnvironmentTemplateValues {
   // The active project for this directory
@@ -117,7 +118,8 @@ export const get_environment = tool(
     const aliases = projectId ? getAliases({ rc }, projectId) : [];
     const geminiTosAccepted = !!configstore.get("gemini");
     const projectFileExists = config.projectFileExists("firebase.json");
-    const detectedApps = await detectApps(host.cachedProjectDir || process.cwd());
+    const appsDir = host.cachedProjectDir || process.cwd();
+    const detectedApps = isTooBroadToScan(appsDir) ? [] : await detectApps(appsDir);
     const allAccounts = getAllAccounts().map((account) => account.user.email);
 
     const detectedAppsMap: { [appId: string]: string } = {};

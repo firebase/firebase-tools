@@ -1,5 +1,7 @@
 import { expect } from "chai";
 import * as mockfs from "mock-fs";
+import * as os from "os";
+import * as path from "path";
 import nock from "../../../test/helpers/nock";
 import { isCrashlyticsAvailable } from "./availability";
 import { McpContext } from "../../types";
@@ -537,4 +539,23 @@ describe("isCrashlyticsAvailable", () => {
 
     expect(result).to.be.true;
   });
+
+  for (const [label, dir] of [
+    ["the home directory", os.homedir()],
+    ["the filesystem root", path.parse(os.homedir()).root],
+  ]) {
+    it(`should not scan ${label} even when it holds a Crashlytics app`, async () => {
+      mockfs({
+        [path.join(os.homedir(), "code", "android")]: {
+          "build.gradle":
+            "dependencies { implementation 'com.google.firebase:firebase-crashlytics' }",
+          src: { main: {} },
+        },
+      });
+
+      const result = await isCrashlyticsAvailable(mockContext(dir));
+
+      expect(result).to.be.false;
+    });
+  }
 });
