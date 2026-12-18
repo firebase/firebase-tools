@@ -2479,6 +2479,9 @@ describe("Fabricator", () => {
     let addServiceAccountRolesStub: sinon.SinonStub;
     let removeServiceAccountRolesStub: sinon.SinonStub;
     let deleteServiceAccountStub: sinon.SinonStub;
+    let grantServiceAccountRoleStub: sinon.SinonStub;
+    let revokeServiceAccountRoleStub: sinon.SinonStub;
+    let testIamPermissionsStub: sinon.SinonStub;
 
     beforeEach(() => {
       createServiceAccountStub = sinon.stub(iam, "createServiceAccount").resolves();
@@ -2487,7 +2490,11 @@ describe("Fabricator", () => {
         .stub(resourcemanager, "removeServiceAccountRoles")
         .resolves();
       deleteServiceAccountStub = sinon.stub(iam, "deleteServiceAccount").resolves();
-      sinon.stub(iam, "testIamPermissions").resolves({ passed: true } as any);
+      grantServiceAccountRoleStub = sinon.stub(iam, "grantServiceAccountRole").resolves();
+      revokeServiceAccountRoleStub = sinon.stub(iam, "revokeServiceAccountRole").resolves();
+      testIamPermissionsStub = sinon
+        .stub(iam, "testIamPermissions")
+        .resolves({ passed: true } as any);
     });
 
     it("should create SA and grant roles in grantNewRoles", async () => {
@@ -2661,6 +2668,86 @@ describe("Fabricator", () => {
         "test-project",
         "firebase-fn-123@my-proj.iam.gserviceaccount.com",
       );
+    });
+
+    it("should grant self-actAs role on managed SA before project roles when grantSelfActAs is set", async () => {
+      const sa = "firebase-fn-123@my-proj.iam.gserviceaccount.com";
+      const plan: planner.CodebasePlan = {
+        plannedBackend: backend.empty(),
+        regionalChangesets: {},
+        serviceAccountToCreate: sa,
+        managedServiceAccount: sa,
+        rolesToAdd: ["roles/cloudtasks.enqueuer"],
+        grantSelfActAs: true,
+      };
+
+      await fab.grantNewRoles(plan, "default");
+
+      expect(grantServiceAccountRoleStub).to.have.been.calledOnceWith({
+        projectId: "test-project",
+        targetServiceAccount: sa,
+        member: `serviceAccount:${sa}`,
+        role: iam.SERVICE_ACCOUNT_USER_ROLE,
+      });
+      expect(grantServiceAccountRoleStub).to.have.been.calledBefore(addServiceAccountRolesStub);
+    });
+
+    it("should clean up newly created SA if grantSelfActAs fails", async () => {
+      const sa = "firebase-fn-123@my-proj.iam.gserviceaccount.com";
+      grantServiceAccountRoleStub.rejects(new Error("Permission denied"));
+
+      const plan: planner.CodebasePlan = {
+        plannedBackend: backend.empty(),
+        regionalChangesets: {},
+        serviceAccountToCreate: sa,
+        managedServiceAccount: sa,
+        rolesToAdd: ["roles/cloudtasks.enqueuer"],
+        grantSelfActAs: true,
+      };
+
+      await expect(fab.grantNewRoles(plan, "default")).to.be.rejectedWith(FirebaseError);
+      expect(addServiceAccountRolesStub).to.not.have.been.called;
+      expect(deleteServiceAccountStub).to.have.been.calledWith("test-project", sa);
+    });
+
+    it("should check iam.serviceAccounts.setIamPolicy in grantNewRoles when only revoking self-actAs", async () => {
+      const sa = "firebase-fn-123@my-proj.iam.gserviceaccount.com";
+      testIamPermissionsStub.resolves({
+        passed: false,
+        allowed: [],
+        missing: ["iam.serviceAccounts.setIamPolicy"],
+      });
+
+      const plan: planner.CodebasePlan = {
+        plannedBackend: backend.empty(),
+        regionalChangesets: {},
+        managedServiceAccount: sa,
+        revokeSelfActAs: true,
+      };
+
+      await expect(fab.grantNewRoles(plan, "default")).to.be.rejectedWith(FirebaseError);
+      expect(testIamPermissionsStub).to.have.been.calledOnceWith("test-project", [
+        "iam.serviceAccounts.setIamPolicy",
+      ]);
+    });
+
+    it("should revoke self-actAs role on managed SA in removeOldRoles when revokeSelfActAs is set", async () => {
+      const sa = "firebase-fn-123@my-proj.iam.gserviceaccount.com";
+      const plan: planner.CodebasePlan = {
+        plannedBackend: backend.empty(),
+        regionalChangesets: {},
+        managedServiceAccount: sa,
+        revokeSelfActAs: true,
+      };
+
+      await fab.removeOldRoles(plan, "default");
+
+      expect(revokeServiceAccountRoleStub).to.have.been.calledOnceWith({
+        projectId: "test-project",
+        targetServiceAccount: sa,
+        member: `serviceAccount:${sa}`,
+        role: iam.SERVICE_ACCOUNT_USER_ROLE,
+      });
     });
   });
 });

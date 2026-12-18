@@ -799,6 +799,105 @@ describe("planner", () => {
       expect(plan.serviceAccountToCreate).to.be.undefined;
       expect(plan.serviceAccountToDelete).to.be.undefined;
     });
+
+    describe("task queue self-actAs", () => {
+      const managedSA = "firebase-fn-123@my-project.iam.gserviceaccount.com";
+
+      it("sets grantSelfActAs when codebase has a task queue function and lacks self-actAs", async () => {
+        const wantBackend = backend.of(func("queue", "region", { taskQueueTrigger: {} }));
+        wantBackend.requiredRoles = ["roles/viewer"];
+
+        const plan = await planner.createDeploymentPlan({
+          wantBackend,
+          haveBackend: backend.empty(),
+          codebase,
+          projectId: "my-project",
+          haveRoles: [],
+          managedSA,
+          hasSelfActAs: false,
+        });
+
+        expect(plan.grantSelfActAs).to.be.true;
+        expect(plan.revokeSelfActAs).to.be.undefined;
+      });
+
+      it("sets grantSelfActAs when codebase declares roles/cloudtasks.enqueuer and lacks self-actAs", async () => {
+        const wantBackend = backend.of(func("httpFn", "region"));
+        wantBackend.requiredRoles = ["roles/cloudtasks.enqueuer"];
+
+        const plan = await planner.createDeploymentPlan({
+          wantBackend,
+          haveBackend: backend.empty(),
+          codebase,
+          projectId: "my-project",
+          haveRoles: [],
+          managedSA,
+          hasSelfActAs: false,
+        });
+
+        expect(plan.grantSelfActAs).to.be.true;
+        expect(plan.revokeSelfActAs).to.be.undefined;
+      });
+
+      it("does not set grantSelfActAs when self-actAs is already granted", async () => {
+        const wantBackend = backend.of(func("queue", "region", { taskQueueTrigger: {} }));
+        wantBackend.requiredRoles = ["roles/cloudtasks.enqueuer"];
+
+        const plan = await planner.createDeploymentPlan({
+          wantBackend,
+          haveBackend: wantBackend,
+          codebase,
+          projectId: "my-project",
+          haveRoles: ["roles/cloudtasks.enqueuer"],
+          existingManagedSA: managedSA,
+          managedSA,
+          hasSelfActAs: true,
+        });
+
+        expect(plan.grantSelfActAs).to.be.undefined;
+        expect(plan.revokeSelfActAs).to.be.undefined;
+      });
+
+      it("sets revokeSelfActAs on full deploy when task queue and enqueuer role are removed", async () => {
+        const wantBackend = backend.of(func("httpFn", "region"));
+        wantBackend.requiredRoles = ["roles/viewer"];
+        const haveBackend = backend.of(func("queue", "region", { taskQueueTrigger: {} }));
+
+        const plan = await planner.createDeploymentPlan({
+          wantBackend,
+          haveBackend,
+          codebase,
+          projectId: "my-project",
+          haveRoles: ["roles/viewer"],
+          existingManagedSA: managedSA,
+          managedSA,
+          hasSelfActAs: true,
+        });
+
+        expect(plan.grantSelfActAs).to.be.undefined;
+        expect(plan.revokeSelfActAs).to.be.true;
+      });
+
+      it("does not set revokeSelfActAs during a partially filtered deploy", async () => {
+        const wantBackend = backend.of(func("httpFn", "region"));
+        wantBackend.requiredRoles = ["roles/viewer"];
+        const haveBackend = backend.of(func("queue", "region", { taskQueueTrigger: {} }));
+
+        const plan = await planner.createDeploymentPlan({
+          wantBackend,
+          haveBackend,
+          codebase,
+          projectId: "my-project",
+          filters: [{ codebase, idChunks: ["httpFn"] }],
+          haveRoles: ["roles/viewer"],
+          existingManagedSA: managedSA,
+          managedSA,
+          hasSelfActAs: true,
+        });
+
+        expect(plan.revokeSelfActAs).to.be.undefined;
+      });
+    });
   });
 
   describe("checkForUnsafeUpdate", () => {

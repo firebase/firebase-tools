@@ -1,8 +1,10 @@
 import { expect } from "chai";
+import * as sinon from "sinon";
 import nock from "../test/helpers/nock";
 
-import { resourceManagerOrigin } from "../api";
+import { resourceManagerOrigin, iamOrigin } from "../api";
 import { FirebaseError } from "../error";
+import * as utils from "../utils";
 import * as iam from "./iam";
 
 const BINDING = {
@@ -13,6 +15,7 @@ const BINDING = {
 describe("iam", () => {
   afterEach(() => {
     nock.cleanAll();
+    sinon.restore();
   });
 
   describe("mergeBindings", () => {
@@ -364,6 +367,192 @@ describe("iam", () => {
         const etag1 = iam.computeRolesEtag(["roles/viewer"]);
         const etag2 = iam.computeRolesEtag(["roles/editor"]);
         expect(etag1).to.not.equal(etag2);
+      });
+    });
+
+    describe("service account IAM policy", () => {
+      const PROJECT_ID = "test-project";
+      const EMAIL = `firebase-fn-123@${PROJECT_ID}.iam.gserviceaccount.com`;
+      const MEMBER = `serviceAccount:${EMAIL}`;
+      const POLICY_PATH = `/v1/projects/${PROJECT_ID}/serviceAccounts/${EMAIL}`;
+      const origRetryWithBackoff = utils.retryWithBackoff;
+
+      beforeEach(() => {
+        sinon
+          .stub(utils, "retryWithBackoff")
+          .callsFake((fn, opts) => origRetryWithBackoff(fn, { ...opts, delay: 1, maxDelay: 5 }));
+      });
+
+      it("hasServiceAccountRole returns true when unconditional binding exists", async () => {
+        nock(iamOrigin())
+          .post(`${POLICY_PATH}:getIamPolicy`)
+          .reply(200, {
+            etag: "etag1",
+            version: 1,
+            bindings: [{ role: iam.SERVICE_ACCOUNT_USER_ROLE, members: [MEMBER] }],
+          });
+
+        const hasRole = await iam.hasServiceAccountRole({
+          projectId: PROJECT_ID,
+          targetServiceAccount: EMAIL,
+          member: MEMBER,
+          role: iam.SERVICE_ACCOUNT_USER_ROLE,
+        });
+
+        expect(hasRole).to.be.true;
+        expect(nock.isDone()).to.be.true;
+      });
+
+      it("hasServiceAccountRole ignores conditional bindings and returns false when missing", async () => {
+        nock(iamOrigin())
+          .post(`${POLICY_PATH}:getIamPolicy`)
+          .reply(200, {
+            etag: "etag1",
+            version: 3,
+            bindings: [
+              {
+                role: iam.SERVICE_ACCOUNT_USER_ROLE,
+                members: [MEMBER],
+                condition: { title: "temp", expression: "true" },
+              },
+            ],
+          });
+
+        const hasRole = await iam.hasServiceAccountRole({
+          projectId: PROJECT_ID,
+          targetServiceAccount: EMAIL,
+          member: MEMBER,
+          role: iam.SERVICE_ACCOUNT_USER_ROLE,
+        });
+
+        expect(hasRole).to.be.false;
+        expect(nock.isDone()).to.be.true;
+      });
+
+      it("grantServiceAccountRole adds the binding when missing", async () => {
+        const expectedPolicy: iam.Policy = {
+          etag: "etag2",
+          version: 1,
+          bindings: [{ role: iam.SERVICE_ACCOUNT_USER_ROLE, members: [MEMBER] }],
+        };
+
+        nock(iamOrigin())
+          .post(`${POLICY_PATH}:getIamPolicy`)
+          .reply(200, { etag: "etag1", version: 1, bindings: [] });
+        nock(iamOrigin())
+          .post(`${POLICY_PATH}:setIamPolicy`, {
+            policy: {
+              etag: "etag1",
+              version: 1,
+              bindings: [{ role: iam.SERVICE_ACCOUNT_USER_ROLE, members: [MEMBER] }],
+            },
+          })
+          .reply(200, expectedPolicy);
+
+        const result = await iam.grantServiceAccountRole({
+          projectId: PROJECT_ID,
+          targetServiceAccount: EMAIL,
+          member: MEMBER,
+          role: iam.SERVICE_ACCOUNT_USER_ROLE,
+        });
+
+        expect(result).to.deep.equal(expectedPolicy);
+        expect(nock.isDone()).to.be.true;
+      });
+
+      it("grantServiceAccountRole skips setIamPolicy when binding already exists", async () => {
+        const existingPolicy: iam.Policy = {
+          etag: "etag1",
+          version: 1,
+          bindings: [{ role: iam.SERVICE_ACCOUNT_USER_ROLE, members: [MEMBER] }],
+        };
+
+        nock(iamOrigin()).post(`${POLICY_PATH}:getIamPolicy`).reply(200, existingPolicy);
+
+        const result = await iam.grantServiceAccountRole({
+          projectId: PROJECT_ID,
+          targetServiceAccount: EMAIL,
+          member: MEMBER,
+          role: iam.SERVICE_ACCOUNT_USER_ROLE,
+        });
+
+        expect(result).to.deep.equal(existingPolicy);
+        expect(nock.isDone()).to.be.true;
+      });
+
+      it("grantServiceAccountRole retries transient 404 propagation and 409 conflict errors", async () => {
+        const expectedPolicy: iam.Policy = {
+          etag: "etag2",
+          version: 1,
+          bindings: [{ role: iam.SERVICE_ACCOUNT_USER_ROLE, members: [MEMBER] }],
+        };
+
+        nock(iamOrigin())
+          .post(`${POLICY_PATH}:getIamPolicy`)
+          .reply(404, { error: { code: 404, message: "Unknown service account" } });
+        nock(iamOrigin())
+          .post(`${POLICY_PATH}:getIamPolicy`)
+          .reply(200, { etag: "etag1", version: 1, bindings: [] });
+        nock(iamOrigin())
+          .post(`${POLICY_PATH}:setIamPolicy`)
+          .reply(409, { error: { code: 409, message: "Concurrent policy change" } });
+        nock(iamOrigin())
+          .post(`${POLICY_PATH}:getIamPolicy`)
+          .reply(200, { etag: "etag1b", version: 1, bindings: [] });
+        nock(iamOrigin()).post(`${POLICY_PATH}:setIamPolicy`).reply(200, expectedPolicy);
+
+        const result = await iam.grantServiceAccountRole({
+          projectId: PROJECT_ID,
+          targetServiceAccount: EMAIL,
+          member: MEMBER,
+          role: iam.SERVICE_ACCOUNT_USER_ROLE,
+        });
+
+        expect(result).to.deep.equal(expectedPolicy);
+        expect(nock.isDone()).to.be.true;
+      });
+
+      it("revokeServiceAccountRole removes unconditional binding and leaves conditional ones", async () => {
+        const conditionalBinding: iam.Binding = {
+          role: iam.SERVICE_ACCOUNT_USER_ROLE,
+          members: [MEMBER],
+          condition: { title: "temp", expression: "true" },
+        };
+        const expectedPolicy: iam.Policy = {
+          etag: "etag2",
+          version: 3,
+          bindings: [conditionalBinding],
+        };
+
+        nock(iamOrigin())
+          .post(`${POLICY_PATH}:getIamPolicy`)
+          .reply(200, {
+            etag: "etag1",
+            version: 3,
+            bindings: [
+              { role: iam.SERVICE_ACCOUNT_USER_ROLE, members: [MEMBER] },
+              conditionalBinding,
+            ],
+          });
+        nock(iamOrigin())
+          .post(`${POLICY_PATH}:setIamPolicy`, {
+            policy: {
+              etag: "etag1",
+              version: 3,
+              bindings: [conditionalBinding],
+            },
+          })
+          .reply(200, expectedPolicy);
+
+        const result = await iam.revokeServiceAccountRole({
+          projectId: PROJECT_ID,
+          targetServiceAccount: EMAIL,
+          member: MEMBER,
+          role: iam.SERVICE_ACCOUNT_USER_ROLE,
+        });
+
+        expect(result).to.deep.equal(expectedPolicy);
+        expect(nock.isDone()).to.be.true;
       });
     });
   });

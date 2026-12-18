@@ -41,7 +41,7 @@ import { needProjectId, needProjectNumber } from "../../projectUtils";
 import { logger } from "../../logger";
 import { ensureTriggerRegions } from "./triggerRegionHelper";
 import { ensureServiceAgentRoles, ensureGenkitMonitoringRoles } from "./checkIam";
-import { FirebaseError, getErrMsg, getErrStack } from "../../error";
+import { FirebaseError, getErrMsg, getErrStack, getError } from "../../error";
 
 import {
   configForCodebase,
@@ -68,13 +68,25 @@ import * as resourcemanager from "../../gcp/resourceManager";
 
 export const EVENTARC_SOURCE_ENV = "EVENTARC_CLOUD_EVENT_SOURCE";
 export const DECLARATIVE_SECURITY_ETAG_LABEL = "firebase-declarative-security-etag";
+export const CLOUD_TASKS_ENQUEUER_ROLE = "roles/cloudtasks.enqueuer";
+
+/**
+ * Returns true if a declarative-security codebase needs `roles/iam.serviceAccountUser` on its
+ * own managed service account so functions can enqueue Cloud Tasks using an OIDC token.
+ */
+export function needsSelfActAs(want: backend.Backend): boolean {
+  return (
+    backend.someEndpoint(want, backend.isTaskQueueTriggered) ||
+    Boolean(want.requiredRoles?.includes(CLOUD_TASKS_ENQUEUER_ROLE))
+  );
+}
 
 /**
  * Discovers and coordinates declarative security details for a codebase.
  * Mutates `want` Backend to populate managed service account and etag labels.
  *
  * Returns security metadata based on deployment state:
- * - **Enrolling / Active**: Returns `{ haveRoles, haveRolesEtag, existingManagedSA, managedSA, newEtag }`.
+ * - **Enrolling / Active**: Returns `{ haveRoles, haveRolesEtag, existingManagedSA, managedSA, newEtag, hasSelfActAs }`.
  * - **Unenrolling (Opting Out)**: Returns `{ existingManagedSA, haveRolesEtag }` so planner can schedule role revocation.
  * - **Deleting All Functions**: Returns `{ existingManagedSA, ...(haveRolesEtag ? { haveRolesEtag } : {}) }` so planner can delete the SA.
  * - **Inactive**: Returns `{}` when declarative security is not used in `want` or `have`.
@@ -91,6 +103,7 @@ export async function discoverSecurityDetails(
   existingManagedSA?: string;
   managedSA?: string;
   newEtag?: string;
+  hasSelfActAs?: boolean;
 }> {
   const requiredRoles = want.requiredRoles;
   // Note: On partial first rollouts (where at least one function successfully deployed),
@@ -175,19 +188,58 @@ export async function discoverSecurityDetails(
     endpoint.labels[DECLARATIVE_SECURITY_ETAG_LABEL] = newEtag;
   }
 
+  const wantNeedsSelfActAs = needsSelfActAs(want);
+  const haveHadTaskQueue = backend.someEndpoint(have, backend.isTaskQueueTriggered);
+
   if (haveRolesEtag && haveRolesEtag === newEtag) {
+    let hasSelfActAs = wantNeedsSelfActAs;
+    if (wantNeedsSelfActAs || haveHadTaskQueue) {
+      try {
+        hasSelfActAs = await iam.hasServiceAccountRole({
+          projectId,
+          targetServiceAccount: managedSA,
+          member: `serviceAccount:${managedSA}`,
+          role: iam.SERVICE_ACCOUNT_USER_ROLE,
+        });
+      } catch (err: unknown) {
+        if (haveHadTaskQueue !== backend.someEndpoint(want, backend.isTaskQueueTriggered)) {
+          throw new FirebaseError(
+            `The declarative security roles for codebase ${codebase} have changed, but you do not have access to see what has changed. Please ask an IAM administrator to perform the next deploy.`,
+            { original: getError(err) },
+          );
+        }
+        logger.debug(
+          `Could not inspect self-actAs IAM binding on ${managedSA}; assuming configured:`,
+          err,
+        );
+      }
+      if (hasSelfActAs !== wantNeedsSelfActAs) {
+        const iamResult = await iam.testIamPermissions(projectId, [
+          "iam.serviceAccounts.setIamPolicy",
+        ]);
+        if (!iamResult.passed) {
+          throw new FirebaseError(
+            `You do not have access to make the policy changes required in codebase ${codebase} deploy. Please ask an IAM administrator to perform the next deploy.`,
+          );
+        }
+      }
+    }
     return {
       haveRoles: requiredRoles,
       haveRolesEtag,
       existingManagedSA,
       managedSA,
       newEtag,
+      hasSelfActAs,
     };
   }
 
   const permissionsToTest = ["resourcemanager.projects.setIamPolicy"];
   if (!existingManagedSA) {
     permissionsToTest.push("iam.serviceAccounts.create");
+    if (wantNeedsSelfActAs) {
+      permissionsToTest.push("iam.serviceAccounts.setIamPolicy");
+    }
   }
   const iamResult = await iam.testIamPermissions(projectId, permissionsToTest);
   if (!iamResult.passed) {
@@ -203,14 +255,33 @@ export async function discoverSecurityDetails(
   }
 
   let haveRoles: string[] = [];
+  let hasSelfActAs = false;
   if (existingManagedSA) {
     try {
       haveRoles = await resourcemanager.getServiceAccountRoles(projectId, managedSA);
-    } catch (err: any) {
+      if (wantNeedsSelfActAs || haveHadTaskQueue || haveRoles.includes(CLOUD_TASKS_ENQUEUER_ROLE)) {
+        hasSelfActAs = await iam.hasServiceAccountRole({
+          projectId,
+          targetServiceAccount: managedSA,
+          member: `serviceAccount:${managedSA}`,
+          role: iam.SERVICE_ACCOUNT_USER_ROLE,
+        });
+      }
+    } catch (err: unknown) {
       throw new FirebaseError(
         `The declarative security roles for codebase ${codebase} have changed, but you do not have access to see what has changed. Please ask an IAM administrator to perform the next deploy.`,
-        { original: err },
+        { original: getError(err) },
       );
+    }
+    if (hasSelfActAs !== wantNeedsSelfActAs) {
+      const saIamResult = await iam.testIamPermissions(projectId, [
+        "iam.serviceAccounts.setIamPolicy",
+      ]);
+      if (!saIamResult.passed) {
+        throw new FirebaseError(
+          `You do not have access to make the policy changes required in codebase ${codebase} deploy. Please ask an IAM administrator to perform the next deploy.`,
+        );
+      }
     }
   }
 
@@ -220,6 +291,7 @@ export async function discoverSecurityDetails(
     existingManagedSA,
     managedSA,
     newEtag,
+    hasSelfActAs,
   };
 }
 
