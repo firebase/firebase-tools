@@ -221,7 +221,6 @@
     "@types/ws": "^8.18.1",
     "@typescript-eslint/eslint-plugin": "^5.9.0",
     "@typescript-eslint/parser": "^5.9.0",
-    "astro": "^2.2.3",
     "chai": "^4.3.4",
     "chai-as-promised": "^7.1.1",
     "deep-equal-in-any-order": "^2.0.6",
@@ -256,7 +255,7 @@
     "ts-node": "^10.4.0",
     "typescript": "^5.3.3",
     "typescript-json-schema": "^0.65.1",
-    "vite": "^8.3.1",
+    "vite": "^8.4.0",
     "vite-plugin-singlefile": "^2.3.3"
   },
   "overrides": {
