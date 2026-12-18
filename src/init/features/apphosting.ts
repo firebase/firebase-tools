@@ -16,9 +16,11 @@ import { Config } from "../../config";
 import { FirebaseError } from "../../error";
 import { AppHostingSingle } from "../../firebaseConfig";
 import { ensureApiEnabled } from "../../gcp/apphosting";
+import { SPEND_CAP_SERVICE_IDS } from "../../gcp/billingbudgets";
 import { isBillingEnabled } from "../../gcp/cloudbilling";
 import { Options } from "../../options";
 import { input, select } from "../../prompt";
+import { promptSpendCap } from "./spendCaps";
 
 import { readTemplateSync } from "../../templates";
 import * as utils from "../../utils";
@@ -136,6 +138,15 @@ export async function doSetup(setup: Setup, config: Config, options: Options): P
     path.join(absRootDir, "apphosting.yaml"),
     APPHOSTING_YAML_TEMPLATE,
   );
+
+  await promptSpendCap({
+    setup,
+    options,
+    serviceId: SPEND_CAP_SERVICE_IDS.CLOUD_RUN,
+    serviceName: "Cloud Run (App Hosting)",
+    serviceLabel: "App Hosting",
+    logPrefix: "apphosting",
+  });
 
   utils.logSuccess("Firebase initialization complete!");
 }

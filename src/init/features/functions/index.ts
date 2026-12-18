@@ -14,6 +14,9 @@ import {
 } from "../../../functions/projectConfig";
 import { FirebaseError } from "../../../error";
 import { functionsOrigin, runtimeconfigOrigin } from "../../../api";
+import { SPEND_CAP_SERVICE_IDS } from "../../../gcp/billingbudgets";
+import { Setup } from "../..";
+import { promptSpendCap } from "../spendCaps";
 import * as supported from "../../../deploy/functions/runtimes/supported";
 import * as experiments from "../../../experiments";
 
@@ -237,4 +240,18 @@ export async function actuate(setup: any, config: Config): Promise<void> {
     return require(`./${String(setup.languageOverride)}`).setup(setup, config);
   }
   return require(`./${String(setup.functions.languageChoice)}`).setup(setup, config);
+}
+
+/**
+ * Checks or prompts to configure a monthly spend cap after Functions setup completes.
+ */
+export async function postSetup(setup: Setup, _config: Config, options: Options): Promise<void> {
+  await promptSpendCap({
+    setup,
+    options,
+    serviceId: SPEND_CAP_SERVICE_IDS.CLOUD_FUNCTIONS,
+    serviceName: "Cloud Run functions (Functions)",
+    serviceLabel: "Cloud Functions",
+    logPrefix: "functions",
+  });
 }
