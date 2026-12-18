@@ -3,6 +3,7 @@ import { Client } from "../apiv2";
 import { logger } from "../logger";
 import { Duration, assertOneOf, durationFromSeconds } from "./proto";
 import { FirebaseError } from "../error";
+import { encodeResourcePath } from "../firestore/util";
 
 const prodOnlyClient = new Client({
   auth: true,
@@ -268,7 +269,7 @@ export async function queryCollection(
  */
 export async function deleteDocument(doc: any, emulatorUrl?: string): Promise<any> {
   const apiClient = getClient(emulatorUrl);
-  return apiClient.delete(doc.name);
+  return apiClient.delete(encodeResourcePath(doc.name));
 }
 
 /**
