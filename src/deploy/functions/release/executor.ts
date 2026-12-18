@@ -32,20 +32,23 @@ export const isServiceUnavailable: RetryPredicate = (err: any): boolean =>
 export const isTransientError: RetryPredicate = (err: any): boolean =>
   isQuotaExhaustion(err) || isConflict(err) || isServiceUnavailable(err);
 
-const MANAGED_SERVICE_ACCOUNT_REGEX = /\bfirebase-fn-[0-9]+@/i;
+// Matches dynamically provisioned declarative security SAs (firebase-fn-*) and
+// GCP per-product service agents (P4SAs, e.g. service-<num>@gcp-sa-*.iam.gserviceaccount.com).
+const PROVISIONED_SERVICE_ACCOUNT_REGEX =
+  /\b(?:firebase-fn-[0-9]+@|service-[0-9]+@gcp-sa-[a-z0-9-]+\.iam\.gserviceaccount\.com\b)/i;
 
 export const isServiceAccountPropagationError: RetryPredicate = (err: any): boolean => {
   const code = parseErrorCode(err);
-  // Newly created service accounts take time to propagate across IAM systems.
-  // When downstream services (such as Eventarc trigger creation or Cloud Run service creation)
-  // validate the request, an unpropagated service account fails validation and is reported as:
-  // - HTTP 400 (INVALID_ARGUMENT: "The request was invalid: invalid service account ... provided")
+  // Newly created service accounts and P4SAs take time to propagate across IAM systems.
+  // When downstream services (such as Eventarc trigger creation, Cloud Run service creation,
+  // or Cloud Run setIamPolicy) validate the request, an unpropagated service account fails
+  // validation and is reported as:
+  // - HTTP 400 (INVALID_ARGUMENT: "invalid service account ... provided" or "Service account ... does not exist")
   // - HTTP 403 (PERMISSION_DENIED: "Permission 'iam.serviceaccounts.actAs' denied on service account ... (or it may not exist)")
-  // rather than HTTP 404 (which is reserved for missing API URL resources).
+  // - HTTP 404 (NOT_FOUND: service account not found)
   //
   // To avoid false positives on user typos or real permission errors with custom service accounts,
-  // retries are restricted to declarative security service accounts (firebase-fn-[0-9]+@),
-  // which are provisioned dynamically on the fly during deployment.
+  // retries are restricted to dynamically provisioned declarative security SAs and GCP P4SAs.
   if (code !== 404 && code !== 400 && code !== 403) {
     return false;
   }
@@ -66,7 +69,7 @@ export const isServiceAccountPropagationError: RetryPredicate = (err: any): bool
   }
   const hasSa = message.includes("serviceaccount") || message.includes("service account");
 
-  if (!hasSa || !MANAGED_SERVICE_ACCOUNT_REGEX.test(message)) {
+  if (!hasSa || !PROVISIONED_SERVICE_ACCOUNT_REGEX.test(message)) {
     return false;
   }
 
@@ -75,9 +78,10 @@ export const isServiceAccountPropagationError: RetryPredicate = (err: any): bool
   }
 
   // Eventarc trigger validation reports an unpropagated service account as HTTP 400
-  // ("The request was invalid: invalid service account ... provided").
+  // ("The request was invalid: invalid service account ... provided"), and Cloud Run
+  // setIamPolicy reports an unpropagated P4SA as HTTP 400 ("Service account ... does not exist").
   if (code === 400) {
-    return message.includes("invalid service account");
+    return message.includes("invalid service account") || message.includes("does not exist");
   }
 
   // Cloud Run service validation reports an unpropagated service account as HTTP 403

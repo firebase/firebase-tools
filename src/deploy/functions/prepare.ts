@@ -18,6 +18,7 @@ import {
   artifactRegistryDomain,
   runtimeconfigOrigin,
   cloudRunApiOrigin,
+  dataconnectOrigin,
   eventarcOrigin,
   pubsubOrigin,
   storageOrigin,
@@ -54,7 +55,7 @@ import {
   ValidatedSingle,
 } from "../../functions/projectConfig";
 import { AUTH_BLOCKING_EVENTS } from "../../functions/events/v1";
-import { generateServiceIdentity } from "../../gcp/serviceusage";
+import { generateServiceIdentity, generateServiceIdentityAndPoll } from "../../gcp/serviceusage";
 import { applyBackendHashToBackends } from "./cache/applyHash";
 import { allEndpoints, Backend } from "./backend";
 import { assertExhaustive, partition, mapObject } from "../../functional";
@@ -1129,6 +1130,15 @@ export async function ensureAllRequiredAPIsEnabled(
       "functions",
       /* silent=*/ false,
     );
+  }
+
+  // Provision the Firebase SQL Connect P4SA before Cloud Run IAM invoker grants run,
+  // since custom resolver functions may be deployed before SQL Connect itself.
+  if (backend.someEndpoint(wantBackend, backend.isDataConnectGraphqlTriggered)) {
+    const dataConnectApiOrigin = dataconnectOrigin();
+    const dataConnectService = new URL(dataConnectApiOrigin).hostname;
+    await ensureApiEnabled.ensure(projectNumber, dataConnectApiOrigin, "functions");
+    await generateServiceIdentityAndPoll(projectNumber, dataConnectService, "functions");
   }
 }
 
