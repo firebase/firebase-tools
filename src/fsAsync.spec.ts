@@ -147,6 +147,34 @@ describe("fsAsync", () => {
       return expect(gotFileNames).to.deep.equal(expectFiles);
     });
 
+    it("should match ignoreStrings case-sensitively, with or without supportGitIgnore", async () => {
+      // "Foo" matches a Foo folder at any depth, but not a foo folder.
+      const testDir = path.join(os.tmpdir(), crypto.randomBytes(10).toString("hex"));
+      for (const file of ["Foo/a.txt", "x/Foo/b.txt", "y/foo/c.txt"]) {
+        fs.mkdirsSync(path.join(testDir, path.dirname(file)));
+        fs.writeFileSync(path.join(testDir, file), file);
+      }
+
+      try {
+        for (const supportGitIgnore of [false, true]) {
+          const results = await fsAsync.readdirRecursive({
+            path: testDir,
+            ignoreStrings: ["Foo"],
+            supportGitIgnore,
+          });
+
+          const gotFileNames = results.map((r) =>
+            path.relative(testDir, r.name).split(path.sep).join("/"),
+          );
+          expect(gotFileNames, `supportGitIgnore: ${String(supportGitIgnore)}`).to.deep.equal([
+            "y/foo/c.txt",
+          ]);
+        }
+      } finally {
+        rmSync(testDir, { recursive: true, force: true });
+      }
+    });
+
     it("should support .gitignore files in subdirectories dynamically", async () => {
       const testDir = path.join(os.tmpdir(), crypto.randomBytes(10).toString("hex"));
       fs.mkdirSync(testDir);
