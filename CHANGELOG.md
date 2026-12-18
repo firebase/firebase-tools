@@ -1,2 +1,3 @@
 - Fixed `.env` values written by the CLI for function params and extensions being truncated at `#`, trimmed, split across lines, or joined to the previous line when read back.
 - Fixed `firebase deploy --only` running `predeploy` and `postdeploy` hooks for all functions codebases when deploying multiple functions from the same codebase. (#11475)
+- App Hosting deploys now fail with a clear error when the zipped source is over the CLI's 117.6 MB upload limit, instead of `Unable to parse JSON: SyntaxError: Unexpected token '<'`. (#8740)
