@@ -12,9 +12,11 @@ import { ValueOrError } from "../../common/messaging/protocol";
 import { firstWhereDefined, onChange } from "../utils/signal";
 import { Result, ResultError, ResultValue } from "../result";
 import { FirebaseConfig } from "../firebaseConfig";
-import { computed, effect } from "@preact/signals-react";
+import { batch, computed, effect } from "@preact/signals-react";
 
 const NODE_MODULES_GLOB = "**/node_modules";
+
+export const SELECTED_CONFIG_STATE_KEY = "firebase.selectedFirebaseConfigUri";
 
 export const allFirebaseConfigsUris = globalSignal<Array<vscode.Uri>>([]);
 
@@ -110,8 +112,10 @@ function notifyFirebaseConfig(broker: ExtensionBrokerImpl) {
   });
 }
 
-function displayStringForUri(uri: vscode.Uri) {
-  return vscode.workspace.asRelativePath(uri);
+function displayStringForUri(uri: vscode.Uri): string {
+  const asRelPath =
+    workspace.value?.asRelativePath ?? vscode.workspace.asRelativePath;
+  return asRelPath(uri);
 }
 
 function notifyFirebaseConfigListChanged(broker: ExtensionBrokerImpl) {
@@ -167,14 +171,67 @@ async function registerRc(
   });
 }
 
+function isSameFsPath(a?: vscode.Uri, b?: vscode.Uri): boolean {
+  if (!a || !b) {
+    return a === b;
+  }
+  return path.normalize(a.fsPath) === path.normalize(b.fsPath);
+}
+
 async function registerFirebaseConfig(
   context: vscode.ExtensionContext,
   broker: ExtensionBrokerImpl,
 ) {
   const firebaseJsonPattern = "**/firebase.json";
-  allFirebaseConfigsUris.value = _sortConfigUris(
-    await findFiles(firebaseJsonPattern),
-  );
+  let hasExplicitSelection = false;
+
+  const clearPersistedSelection = () => {
+    hasExplicitSelection = false;
+    void context.workspaceState?.update(SELECTED_CONFIG_STATE_KEY, undefined);
+  };
+
+  const applyDiscoveredUris = (uris: vscode.Uri[]) => {
+    const sorted = _sortConfigUris(uris);
+    const persisted = context.workspaceState?.get<string>(
+      SELECTED_CONFIG_STATE_KEY,
+    );
+    const current = selectedFirebaseConfigUri.peek();
+
+    batch(() => {
+      allFirebaseConfigsUris.value = sorted;
+
+      if (hasExplicitSelection && current) {
+        const stillValid = sorted.find((u) => isSameFsPath(u, current));
+        if (stillValid) {
+          if (!isSameFsPath(stillValid, current)) {
+            selectedFirebaseConfigUri.value = stillValid;
+          }
+          return;
+        }
+        clearPersistedSelection();
+      } else if (persisted) {
+        const matched = sorted.find(
+          (u) =>
+            u.toString() === persisted ||
+            path.normalize(u.fsPath) === path.normalize(persisted),
+        );
+        if (matched && fs.existsSync(matched.fsPath)) {
+          hasExplicitSelection = true;
+          if (!isSameFsPath(matched, current)) {
+            selectedFirebaseConfigUri.value = matched;
+          }
+          return;
+        }
+        clearPersistedSelection();
+      }
+
+      if (!isSameFsPath(sorted[0], current)) {
+        selectedFirebaseConfigUri.value = sorted[0];
+      }
+    });
+  };
+
+  applyDiscoveredUris(await findFiles(firebaseJsonPattern));
 
   const configWatcher = await _createWatcher(firebaseJsonPattern);
   // Track the URI of any firebase.json in the project.
@@ -183,14 +240,13 @@ async function registerFirebaseConfig(
 
     // We don't listen to changes here, as we'll only watch the selected config.
     configWatcher.onDidCreate((addedUri) => {
-      allFirebaseConfigsUris.value = _sortConfigUris([
-        ...allFirebaseConfigsUris.value,
-        addedUri,
-      ]);
+      applyDiscoveredUris([...allFirebaseConfigsUris.peek(), addedUri]);
     });
     configWatcher.onDidDelete((deletedUri) => {
-      allFirebaseConfigsUris.value = allFirebaseConfigsUris.value.filter(
-        (uri) => uri.fsPath !== deletedUri.fsPath,
+      applyDiscoveredUris(
+        allFirebaseConfigsUris
+          .peek()
+          .filter((uri) => !isSameFsPath(uri, deletedUri)),
       );
     });
   }
@@ -200,6 +256,7 @@ async function registerFirebaseConfig(
   });
 
   // When no config is selected, or the selected config is deleted, select the first one.
+  // With no explicit pick, follow the highest-priority config when the list updates.
   context.subscriptions.push({
     dispose: effect(() => {
       const configUri = selectedFirebaseConfigUri.value;
@@ -207,10 +264,20 @@ async function registerFirebaseConfig(
       // config, the effect runs again and selects a new one.
       const allConfigUris = allFirebaseConfigsUris.value;
       if (configUri && fs.existsSync(configUri.fsPath)) {
+        if (
+          !hasExplicitSelection &&
+          allConfigUris[0] &&
+          !isSameFsPath(allConfigUris[0], configUri)
+        ) {
+          selectedFirebaseConfigUri.value = allConfigUris[0];
+        }
         return;
       }
 
-      if (allConfigUris[0] !== selectedFirebaseConfigUri.value) {
+      if (hasExplicitSelection) {
+        clearPersistedSelection();
+      }
+      if (!isSameFsPath(allConfigUris[0], configUri)) {
         selectedFirebaseConfigUri.value = allConfigUris[0];
       }
     }),
@@ -226,6 +293,7 @@ async function registerFirebaseConfig(
 
       const configUri = selectedFirebaseConfigUri.value;
       if (!configUri) {
+        firebaseConfig.value = undefined;
         return;
       }
 
@@ -257,8 +325,17 @@ async function registerFirebaseConfig(
   });
   context.subscriptions.push({
     dispose: broker.on("selectFirebaseConfig", (uri) => {
-      selectedFirebaseConfigUri.value = allFirebaseConfigsUris.value.find(
+      const match = allFirebaseConfigsUris.value.find(
         (u) => displayStringForUri(u) === uri,
+      );
+      if (!match) {
+        return;
+      }
+      hasExplicitSelection = true;
+      selectedFirebaseConfigUri.value = match;
+      void context.workspaceState?.update(
+        SELECTED_CONFIG_STATE_KEY,
+        match.toString(),
       );
     }),
   });

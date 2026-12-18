@@ -37,9 +37,34 @@ export function mock<T>(ref: Ref<T>, value: Partial<T> | undefined) {
   ref.value = fake as T;
 }
 
-export function createFakeContext(): vscode.ExtensionContext {
+function createFakeMemento(): vscode.Memento & {
+  setKeysForSync(keys: readonly string[]): void;
+} {
+  const store = new Map<string, unknown>();
+  return {
+    keys: () => Array.from(store.keys()),
+    get<T>(key: string, defaultValue?: T): T {
+      return (store.has(key) ? store.get(key) : defaultValue) as T;
+    },
+    async update(key: string, value: unknown): Promise<void> {
+      if (value === undefined) {
+        store.delete(key);
+      } else {
+        store.set(key, value);
+      }
+    },
+    setKeysForSync: () => undefined,
+  };
+}
+
+export function createFakeContext(
+  overrides: Partial<vscode.ExtensionContext> = {},
+): vscode.ExtensionContext {
   const context = createFake<vscode.ExtensionContext>({
     subscriptions: [],
+    workspaceState: createFakeMemento(),
+    globalState: createFakeMemento(),
+    ...overrides,
   });
 
   addTearDown(() => {

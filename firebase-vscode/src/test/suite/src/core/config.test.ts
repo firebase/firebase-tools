@@ -14,6 +14,7 @@ import {
   getConfigPath,
   getRootFolders,
   registerConfig,
+  SELECTED_CONFIG_STATE_KEY,
   selectedFirebaseConfigUri,
 } from "../../../../core/config";
 import { firebaseSuite, firebaseTest } from "../../../utils/test_hooks";
@@ -375,8 +376,8 @@ firebaseSuite("_createWatcher", () => {
 
 firebaseSuite("registerConfig", () => {
   let activeContexts: vscode.ExtensionContext[] = [];
-  const createContext = () => {
-    const ctx = createFakeContext();
+  const createContext = (overrides: Partial<vscode.ExtensionContext> = {}) => {
+    const ctx = createFakeContext(overrides);
     activeContexts.push(ctx);
     return ctx;
   };
@@ -397,7 +398,7 @@ firebaseSuite("registerConfig", () => {
       const expectedConfig = { emulators: { auth: { port: 9399 } } };
       const expectedRc = { projects: { default: "my-project" } };
       const broker = createTestBroker();
-      const workspaces = setupMockTestWorkspaces({
+      setupMockTestWorkspaces({
         firebaseRc: expectedRc,
         firebaseConfig: expectedConfig,
       });
@@ -405,9 +406,6 @@ firebaseSuite("registerConfig", () => {
       const context = createContext();
       await registerConfig(context, broker);
 
-      const expectedLabel = vscode.workspace.asRelativePath(
-        vscode.Uri.file(workspaces.byIndex(0)!.firebaseConfigPath),
-      );
       assert.deepEqual(
         broker.sentLogs.filter(
           (log) => log.message === "notifyFirebaseConfigListChanged",
@@ -417,8 +415,8 @@ firebaseSuite("registerConfig", () => {
             message: "notifyFirebaseConfigListChanged",
             args: [
               {
-                values: [expectedLabel],
-                selected: expectedLabel,
+                values: ["firebase.json"],
+                selected: "firebase.json",
               },
             ],
           },
@@ -771,4 +769,99 @@ firebaseSuite("registerConfig", () => {
       },
     ]);
   });
+
+  firebaseTest(
+    "persists explicit selection across reloads and clears stale key",
+    async () => {
+      const broker1 = createTestBroker();
+      const ws = setupMockTestWorkspaces({
+        firebaseConfig: { emulators: { auth: { port: 9001 } } },
+        files: {
+          "sub/firebase.json": JSON.stringify({
+            emulators: { auth: { port: 9002 } },
+          }),
+        },
+      });
+      const root = ws.byIndex(0)!.path;
+      const rootConfig = path.join(root, "firebase.json");
+      const subConfig = path.join(root, "sub/firebase.json");
+
+      const context1 = createContext();
+      await registerConfig(context1, broker1);
+      assert.equal(selectedFirebaseConfigUri.value?.fsPath, rootConfig);
+      assert.equal(
+        context1.workspaceState.get(SELECTED_CONFIG_STATE_KEY),
+        undefined,
+      );
+
+      // Explicit pick persists and survives reload sharing workspaceState.
+      broker1.simulateOn("selectFirebaseConfig", "sub/firebase.json");
+      assert.equal(selectedFirebaseConfigUri.value?.fsPath, subConfig);
+      assert.equal(
+        context1.workspaceState.get(SELECTED_CONFIG_STATE_KEY),
+        vscode.Uri.file(subConfig).toString(),
+      );
+
+      context1.subscriptions.forEach((s) => s.dispose());
+      context1.subscriptions.length = 0;
+      resetGlobals();
+
+      const broker2 = createTestBroker();
+      const context2 = createContext({
+        workspaceState: context1.workspaceState,
+      });
+      await registerConfig(context2, broker2);
+      assert.equal(selectedFirebaseConfigUri.value?.fsPath, subConfig);
+
+      // Deleting persisted config while closed clears key and selects root.
+      context2.subscriptions.forEach((s) => s.dispose());
+      context2.subscriptions.length = 0;
+      fs.rmSync(path.join(root, "sub"), { recursive: true, force: true });
+      resetGlobals();
+
+      const broker3 = createTestBroker();
+      const context3 = createContext({
+        workspaceState: context2.workspaceState,
+      });
+      await registerConfig(context3, broker3);
+      assert.equal(selectedFirebaseConfigUri.value?.fsPath, rootConfig);
+      assert.equal(
+        context3.workspaceState.get(SELECTED_CONFIG_STATE_KEY),
+        undefined,
+      );
+    },
+  );
+
+  firebaseTest(
+    "with no explicit pick, follows a newly created root firebase.json",
+    async () => {
+      const broker = createTestBroker();
+      const ws = setupMockTestWorkspaces({
+        files: {
+          "sub/firebase.json": JSON.stringify({
+            emulators: { auth: { port: 9002 } },
+          }),
+        },
+      });
+      const root = ws.byIndex(0)!.path;
+      const rootConfig = path.join(root, "firebase.json");
+      const subConfig = path.join(root, "sub/firebase.json");
+
+      const context = createContext();
+      await registerConfig(context, broker);
+      assert.equal(selectedFirebaseConfigUri.value?.fsPath, subConfig);
+
+      const configWatcher = ws.watchers.find(
+        (w) => w.pattern === "**/firebase.json",
+      );
+      assert.ok(configWatcher);
+      fs.writeFileSync(
+        rootConfig,
+        JSON.stringify({ emulators: { auth: { port: 9001 } } }),
+      );
+      configWatcher.fireCreate(vscode.Uri.file(rootConfig));
+
+      assert.equal(selectedFirebaseConfigUri.value?.fsPath, rootConfig);
+    },
+  );
 });
