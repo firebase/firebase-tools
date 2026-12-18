@@ -100,4 +100,58 @@ describe("DataConnectToolkitController", () => {
     expect(DataConnectToolkitController.isRunning).to.be.false;
     expect(DataConnectToolkitController.instance).to.be.undefined;
   });
+
+  it("notifies unexpected exit listeners once on post-start crash, but not on stop or startup exit", async () => {
+    const fakeChild1 = new EventEmitter();
+    const fakeChild2 = new EventEmitter();
+    const fakeChild3 = new EventEmitter();
+    let currentChild = fakeChild1;
+
+    sinon.stub(DataConnectEmulator.prototype, "start").resolves();
+    sinon.stub(DataConnectEmulator.prototype, "stop").callsFake(async () => {
+      currentChild.emit("exit", 0, "SIGINT");
+      await Promise.resolve();
+    });
+    sinon.stub(downloadableEmulators, "get").callsFake(() => ({
+      name: Emulators.DATACONNECT,
+      instance: currentChild as unknown as ChildProcess,
+      stdout: null,
+    }));
+
+    const waitStub = sinon.stub(portUtils, "waitForPortUsed");
+    waitStub.onFirstCall().returns(new Promise(() => undefined));
+    waitStub.onSecondCall().resolves();
+    waitStub.onThirdCall().resolves();
+
+    let exitCount = 0;
+    const unsubscribe = DataConnectToolkitController.onUnexpectedExit(() => {
+      exitCount++;
+    });
+
+    try {
+      // Startup exit must NOT notify unexpected exit listeners.
+      const startupPromise = DataConnectToolkitController.start(dummyArgs());
+      await Promise.resolve();
+      fakeChild1.emit("exit", 1, null);
+      await expect(startupPromise).to.be.rejectedWith("exited unexpectedly");
+      expect(exitCount).to.equal(0);
+
+      // Intentional stop() must NOT notify unexpected exit listeners.
+      currentChild = fakeChild2;
+      await DataConnectToolkitController.start(dummyArgs());
+      await DataConnectToolkitController.stop();
+      expect(exitCount).to.equal(0);
+
+      // Post-start crash/kill notifies exactly once even if both error and exit fire.
+      currentChild = fakeChild3;
+      await DataConnectToolkitController.start(dummyArgs());
+      fakeChild3.emit("error", new Error("killed"));
+      fakeChild3.emit("exit", null, "SIGKILL");
+      expect(exitCount).to.equal(1);
+      expect(DataConnectToolkitController.isRunning).to.be.false;
+      expect(DataConnectToolkitController.instance).to.be.undefined;
+    } finally {
+      unsubscribe();
+    }
+  });
 });

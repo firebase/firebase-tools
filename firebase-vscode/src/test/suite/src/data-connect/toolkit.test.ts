@@ -5,6 +5,7 @@ import * as vscode from "vscode";
 import { DataConnectToolkitController } from "../../../../../../src/emulator/dataconnectToolkitController";
 import { DataConnectToolkit } from "../../../../data-connect/toolkit";
 import {
+  refreshFirebaseConfigs,
   registerConfig,
   selectedFirebaseConfigUri,
 } from "../../../../core/config";
@@ -46,6 +47,141 @@ async function waitForCondition(
     await new Promise((r) => setTimeout(r, 10));
   }
 }
+
+firebaseSuite("DataConnectToolkit unexpected exit recovery", () => {
+  firebaseTest(
+    "restarts after unexpected exit, bounds crash loops, and recovers via refreshFirebaseConfigs",
+    async () => {
+      let running = false;
+      const runningDescriptor = Object.getOwnPropertyDescriptor(
+        DataConnectToolkitController,
+        "isRunning",
+      );
+      Object.defineProperty(DataConnectToolkitController, "isRunning", {
+        configurable: true,
+        get: () => running,
+        set: (v: boolean) => {
+          running = v;
+        },
+      });
+      let toolkit: DataConnectToolkit | undefined;
+      let context: vscode.ExtensionContext | undefined;
+      try {
+        sinon.restore();
+        dataConnectConfigs.value = undefined;
+        resetGlobals();
+        const exitListeners = new Set<() => void>();
+        sinon
+          .stub(DataConnectToolkitController, "onUnexpectedExit")
+          .callsFake((listener: () => void) => {
+            exitListeners.add(listener);
+            return () => exitListeners.delete(listener);
+          });
+        const simulateUnexpectedExit = () => {
+          running = false;
+          for (const listener of Array.from(exitListeners)) {
+            listener();
+          }
+        };
+
+        const startStub = sinon
+          .stub(DataConnectToolkitController, "start")
+          .callsFake(async () => {
+            assert.equal(
+              running,
+              false,
+              "Controller must be stopped before starting",
+            );
+            running = true;
+          });
+        const stopStub = sinon
+          .stub(DataConnectToolkitController, "stop")
+          .callsFake(async () => {
+            running = false;
+          });
+        sinon
+          .stub(DataConnectToolkitController, "getUrl")
+          .returns("http://127.0.0.1:1");
+        sinon
+          .stub(DataConnectToolkitController, "getVersion")
+          .returns("3.4.16");
+        const execCmdStub = sinon
+          .stub(vscode.commands, "executeCommand")
+          .resolves(undefined);
+
+        const broker = createTestBroker();
+        setupMockTestWorkspaces({
+          firebaseConfig: { dataconnect: { source: "./dataconnect" } },
+          files: {
+            "dataconnect/dataconnect.yaml": VALID_DATACONNECT_YAML("root-svc"),
+            "dataconnect/connectors/a/connector.yaml": `connectorId: "c1"\n`,
+            "hosting-only/firebase.json": JSON.stringify({
+              hosting: { public: "public" },
+            }),
+          },
+        });
+        context = createFakeContext();
+
+        await registerConfig(context, broker);
+        await registerDataConnectConfigs(context, broker);
+        toolkit = new DataConnectToolkit(broker, [10, 10]);
+
+        await waitForCondition(
+          () =>
+            startStub.callCount === 1 &&
+            execCmdStub.calledWith("firebase.dataConnect.executeIntrospection"),
+        );
+
+        // 1st unexpected exit -> auto-restarts and re-runs introspection.
+        execCmdStub.resetHistory();
+        simulateUnexpectedExit();
+        await waitForCondition(
+          () =>
+            startStub.callCount === 2 &&
+            running &&
+            execCmdStub.calledWith("firebase.dataConnect.executeIntrospection"),
+        );
+
+        // 2nd unexpected exit -> hits second auto-restart attempt.
+        simulateUnexpectedExit();
+        await waitForCondition(() => startStub.callCount === 3 && running);
+
+        // 3rd unexpected exit -> exceeds 2-retry cap, stays stopped.
+        simulateUnexpectedExit();
+        await new Promise((r) => setTimeout(r, 80));
+        assert.equal(startStub.callCount, 3);
+        assert.equal(running, false);
+
+        // Manual refresh (firebase.refresh) resets crash cap and restarts toolkit.
+        await refreshFirebaseConfigs();
+        await waitForCondition(() => startStub.callCount === 4 && running);
+
+        // Another refresh while healthy is a no-op (does not stop/restart).
+        const stopsBeforeHealthyRefresh = stopStub.callCount;
+        await refreshFirebaseConfigs();
+        await new Promise((r) => setTimeout(r, 50));
+        assert.equal(startStub.callCount, 4);
+        assert.equal(stopStub.callCount, stopsBeforeHealthyRefresh);
+      } finally {
+        toolkit?.dispose();
+        context?.subscriptions.forEach((s) => s.dispose());
+        if (context) {
+          context.subscriptions.length = 0;
+        }
+        if (runningDescriptor) {
+          Object.defineProperty(
+            DataConnectToolkitController,
+            "isRunning",
+            runningDescriptor,
+          );
+        }
+        sinon.restore();
+        dataConnectConfigs.value = undefined;
+        resetGlobals();
+      }
+    },
+  );
+});
 
 firebaseSuite("DataConnectToolkit lifecycle", () => {
   firebaseTest(

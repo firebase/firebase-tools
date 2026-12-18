@@ -173,14 +173,17 @@ async function registerRc(
 
 let activeRefreshFn: (() => Promise<void>) | undefined;
 
+export const configRefreshTrigger = globalSignal<number>(0);
+
 export async function refreshFirebaseConfigs(): Promise<void> {
   if (activeRefreshFn) {
     await activeRefreshFn();
-    return;
+  } else {
+    allFirebaseConfigsUris.value = _sortConfigUris(
+      await findFiles("**/firebase.json"),
+    );
   }
-  allFirebaseConfigsUris.value = _sortConfigUris(
-    await findFiles("**/firebase.json"),
-  );
+  configRefreshTrigger.value = configRefreshTrigger.peek() + 1;
 }
 
 function isSameFsPath(a?: vscode.Uri, b?: vscode.Uri): boolean {

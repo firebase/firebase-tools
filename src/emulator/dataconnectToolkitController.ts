@@ -13,6 +13,14 @@ export class DataConnectToolkitController {
   static instance: DataConnectEmulator | undefined;
   static isRunning = false;
   private static startGeneration = 0;
+  private static unexpectedExitListeners = new Set<() => void>();
+
+  static onUnexpectedExit(listener: () => void): () => void {
+    this.unexpectedExitListeners.add(listener);
+    return () => {
+      this.unexpectedExitListeners.delete(listener);
+    };
+  }
 
   static async start(args: DataConnectEmulatorArgs): Promise<void> {
     if (this.isRunning || this.instance) {
@@ -37,15 +45,26 @@ export class DataConnectToolkitController {
       const info = instance.getInfo();
       const child = get(Emulators.DATACONNECT)?.instance;
       if (child) {
-        const cleanupDeadProcess = (): void => {
-          if (this.instance === instance) {
-            this.instance = undefined;
-            this.isRunning = false;
+        const cleanupDeadProcess = (notifyUnexpected: boolean): void => {
+          if (this.instance !== instance) {
+            return;
+          }
+          const wasUnexpected = notifyUnexpected && this.startGeneration === gen;
+          this.instance = undefined;
+          this.isRunning = false;
+          if (wasUnexpected) {
+            for (const listener of Array.from(this.unexpectedExitListeners)) {
+              try {
+                listener();
+              } catch {
+                // Isolate listener failures from process state cleanup.
+              }
+            }
           }
         };
         let rejectOnEarlyExit: ((err: Error) => void) | undefined;
         const onEarlyExit = (code: number | null, signal: NodeJS.Signals | null): void => {
-          cleanupDeadProcess();
+          cleanupDeadProcess(false);
           rejectOnEarlyExit?.(
             new FirebaseError(
               `${name} exited unexpectedly during startup (${signal ?? `code ${String(code)}`}).`,
@@ -53,7 +72,7 @@ export class DataConnectToolkitController {
           );
         };
         const onEarlyError = (err: Error): void => {
-          cleanupDeadProcess();
+          cleanupDeadProcess(false);
           rejectOnEarlyExit?.(err);
         };
         child.once("exit", onEarlyExit);
@@ -77,8 +96,9 @@ export class DataConnectToolkitController {
           throw new FirebaseError(`${name} startup was cancelled.`);
         }
         // Keep exit/error cleanup active after startup in case the child crashes later.
-        child.once("exit", cleanupDeadProcess);
-        child.once("error", cleanupDeadProcess);
+        const onPostStartExit = (): void => cleanupDeadProcess(true);
+        child.once("exit", onPostStartExit);
+        child.once("error", onPostStartExit);
       } else {
         await portUtils.waitForPortUsed(info.port, connectableHostname(info.host), info.timeout);
         if (this.startGeneration !== gen || this.instance !== instance) {

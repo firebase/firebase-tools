@@ -1,8 +1,9 @@
 import * as path from "path";
 import * as vscode from "vscode";
 import { ExtensionBrokerImpl } from "../extension-broker";
-import { effect } from "@preact/signals-core";
+import { effect, signal } from "@preact/signals-core";
 import {
+  configRefreshTrigger,
   dataConnectConfigs,
   firebaseConfig,
   selectedFirebaseConfigUri,
@@ -21,6 +22,8 @@ import { getSettings } from "../utils/settings";
 import { firstWhere } from "../utils/signal";
 
 const DEFAULT_PORT = 50001;
+const AUTO_RESTART_WINDOW_MS = 60_000;
+const AUTO_RESTART_BACKOFF_MS: readonly number[] = [200, 1000, 3000];
 
 interface ToolkitTarget {
   config: Config;
@@ -38,10 +41,18 @@ export class DataConnectToolkit implements vscode.Disposable {
   private activeAbortController: AbortController | undefined;
   private compilerDisposable: vscode.Disposable | undefined;
   private disposed = false;
+  private readonly restartNonce = signal(0);
+  private recentUnexpectedExits: number[] = [];
+  private restartTimer: ReturnType<typeof setTimeout> | undefined;
 
-  constructor(readonly broker: ExtensionBrokerImpl) {
+  constructor(
+    readonly broker: ExtensionBrokerImpl,
+    private readonly restartBackoffMs: readonly number[] = AUTO_RESTART_BACKOFF_MS,
+  ) {
+    let lastRefreshTrigger = configRefreshTrigger.peek();
     this.subs.push(
       effect(() => {
+        this.restartNonce.value;
         const config = firebaseConfig.value?.tryReadValue;
         const configUri = selectedFirebaseConfigUri.value;
         const dcResult = dataConnectConfigs.value;
@@ -71,10 +82,26 @@ export class DataConnectToolkit implements vscode.Disposable {
           return;
         }
 
+        const keyChanged = nextTarget?.key !== this.desiredKey;
         this.desiredKey = nextTarget?.key;
+        this.clearRestartTimer();
+        if (keyChanged) {
+          this.recentUnexpectedExits = [];
+        }
         const gen = ++this.generation;
         this.abortPendingConnect();
         void this.enqueue(() => this.reconcile(nextTarget, gen));
+      }),
+      effect(() => {
+        const trigger = configRefreshTrigger.value;
+        if (trigger === lastRefreshTrigger) {
+          return;
+        }
+        lastRefreshTrigger = trigger;
+        this.ensureRunning();
+      }),
+      DataConnectToolkitController.onUnexpectedExit(() => {
+        this.handleUnexpectedExit();
       }),
       broker.on("getDocsLink", () => {
         if (!this.isFDCToolkitRunning()) {
@@ -83,6 +110,58 @@ export class DataConnectToolkit implements vscode.Disposable {
         broker.send("notifyDocksLink", this.getGeneratedDocsURL());
       }),
     );
+  }
+
+  private clearRestartTimer() {
+    if (this.restartTimer !== undefined) {
+      clearTimeout(this.restartTimer);
+      this.restartTimer = undefined;
+    }
+  }
+
+  private ensureRunning() {
+    if (this.disposed) {
+      return;
+    }
+    this.clearRestartTimer();
+    this.recentUnexpectedExits = [];
+    if (!this.isFDCToolkitRunning() && !this.reconciling) {
+      this.activeKey = undefined;
+      this.restartNonce.value = this.restartNonce.peek() + 1;
+    }
+  }
+
+  private handleUnexpectedExit() {
+    if (this.disposed) {
+      return;
+    }
+    this.activeKey = undefined;
+    this.abortPendingConnect();
+    this.disposeCompilerStream();
+
+    const now = Date.now();
+    this.recentUnexpectedExits = this.recentUnexpectedExits.filter(
+      (ts) => now - ts < AUTO_RESTART_WINDOW_MS,
+    );
+    const attempt = this.recentUnexpectedExits.length;
+    if (attempt >= this.restartBackoffMs.length) {
+      pluginLogger.error(
+        "SQL Connect toolkit exited unexpectedly too many times; run 'Firebase SQL Connect Extension: Refresh' to restart it.",
+      );
+      return;
+    }
+    this.recentUnexpectedExits.push(now);
+    const delayMs = this.restartBackoffMs[attempt];
+    pluginLogger.warn(
+      `SQL Connect toolkit exited unexpectedly; restarting in ${delayMs}ms (attempt ${attempt + 1}/${this.restartBackoffMs.length}).`,
+    );
+    this.clearRestartTimer();
+    this.restartTimer = setTimeout(() => {
+      this.restartTimer = undefined;
+      if (!this.disposed && !this.isFDCToolkitRunning() && !this.reconciling) {
+        this.restartNonce.value = this.restartNonce.peek() + 1;
+      }
+    }, delayMs);
   }
 
   private resolveTarget(
@@ -172,7 +251,10 @@ export class DataConnectToolkit implements vscode.Disposable {
         this.activeKey = target.key;
       } catch (e) {
         this.activeKey = undefined;
-        pluginLogger.error("Failed starting SQL Connect toolkit:", e);
+        pluginLogger.error(
+          "Failed starting SQL Connect toolkit (run 'Firebase SQL Connect Extension: Refresh' to retry):",
+          e,
+        );
         return;
       }
 
@@ -308,6 +390,7 @@ export class DataConnectToolkit implements vscode.Disposable {
   dispose() {
     this.disposed = true;
     this.generation++;
+    this.clearRestartTimer();
     this.abortPendingConnect();
     for (const sub of this.subs) {
       sub();
