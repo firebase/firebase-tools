@@ -3,6 +3,7 @@ import * as clc from "colorette";
 
 import { FirebaseError } from "../../error";
 import { getSecretVersion, SecretVersion } from "../../gcp/secretManager";
+import * as cloudtasks from "../../gcp/cloudtasks";
 import { logger } from "../../logger";
 import {
   EndpointFilter,
@@ -15,6 +16,7 @@ import * as fsutils from "../../fsutils";
 import * as backend from "./backend";
 import * as utils from "../../utils";
 import * as secrets from "../../functions/secrets";
+import { DEFAULT_CODEBASE } from "../../functions/projectConfig";
 import { assertExhaustive } from "../../functional";
 
 /**
@@ -89,13 +91,11 @@ function validateScheduledTimeout(ep: backend.Endpoint): void {
 }
 
 /** Validate that the configuration for endpoints are valid. */
-export function endpointsAreValid(
-  wantBackend: backend.Backend,
-  existingBackend?: backend.Backend,
-): void {
-  validateLifecycleHooks(wantBackend, existingBackend);
+export function endpointsAreValid(wantBackend: backend.Backend, codebase = DEFAULT_CODEBASE): void {
+  validateLifecycleHooks(wantBackend, codebase);
   const endpoints = backend.allEndpoints(wantBackend);
   functionIdsAreValid(endpoints);
+  taskQueueFunctionNamesAreValid(endpoints);
   validateTimeoutConfig(endpoints);
   for (const ep of endpoints) {
     validateScheduledTimeout(ep);
@@ -359,6 +359,32 @@ export function functionIdsAreValid(functions: { id: string; platform: string }[
 }
 
 /**
+ * Validate that task queue function names conform to Cloud Tasks queue ID naming rules.
+ * Unlike Cloud Functions, Cloud Tasks queue IDs (which we derive from the function name)
+ * cannot contain underscores. See
+ * https://cloud.google.com/tasks/docs/reference/rest/v2/projects.locations.queues#Queue
+ * @throws { FirebaseError } Task queue function names must be valid Cloud Tasks queue IDs.
+ */
+export function taskQueueFunctionNamesAreValid(endpoints: backend.Endpoint[]): void {
+  const invalidIds = [
+    ...new Set(
+      endpoints
+        .filter(backend.isTaskQueueTriggered)
+        .filter((ep) => !cloudtasks.isValidQueueId(ep.id))
+        .map((ep) => ep.id),
+    ),
+  ];
+  if (invalidIds.length !== 0) {
+    const msg =
+      `Task queue function name(s) ${invalidIds.join(", ")} cannot be used as ` +
+      `Cloud Tasks queue IDs. Rename each function to use only letters, numbers, and hyphens. ` +
+      `In Python, use camelCase (for example, myTaskFunction) or a single word. ` +
+      `Previously deployed functions with invalid names can be removed via firebase deploy or firebase functions:delete.`;
+    throw new FirebaseError(msg);
+  }
+}
+
+/**
  * Validate secret environment variables setting, if any.
  * A bad secret configuration can lead to a significant delay in function deploys.
  *
@@ -490,15 +516,12 @@ export function checkFiltersIntegrity(
 /** Validate that the lifecycle hooks target valid endpoints in the backend. */
 export function validateLifecycleHooks(
   wantBackend: backend.Backend,
-  existingBackend?: backend.Backend,
+  codebase = DEFAULT_CODEBASE,
 ): void {
   if (!wantBackend.lifecycleHooks) {
     return;
   }
-  const endpoints = [
-    ...backend.allEndpoints(wantBackend),
-    ...(existingBackend ? backend.allEndpoints(existingBackend) : []),
-  ];
+  const endpoints = backend.allEndpoints(wantBackend);
   for (const [eventType, hook] of Object.entries(wantBackend.lifecycleHooks)) {
     const keys = Object.keys(hook).filter((k) => ["task", "call", "http"].includes(k));
     if (keys.length !== 1) {
@@ -508,11 +531,12 @@ export function validateLifecycleHooks(
     }
 
     if ("task" in hook) {
-      const targetEndpoint = findAndValidateTargetEndpoint(
+      const targetEndpoint = findAndValidateTargetEndpoint({
         endpoints,
-        hook.task.function,
+        functionName: hook.task.function,
         eventType,
-      );
+        codebase,
+      });
       if (!backend.isTaskQueueTriggered(targetEndpoint)) {
         throw new FirebaseError(`Lifecycle hook "${eventType}" expects a task queue function.`);
       }
@@ -526,15 +550,21 @@ export function validateLifecycleHooks(
   }
 }
 
-function findAndValidateTargetEndpoint(
-  endpoints: backend.Endpoint[],
-  functionName: string,
-  eventType: string,
-): backend.Endpoint {
+function findAndValidateTargetEndpoint({
+  endpoints,
+  functionName,
+  eventType,
+  codebase,
+}: {
+  endpoints: backend.Endpoint[];
+  functionName: string;
+  eventType: string;
+  codebase: string;
+}): backend.Endpoint {
   const targetEndpoint = endpoints.find((e) => e.id === functionName);
   if (!targetEndpoint) {
     throw new FirebaseError(
-      `Target endpoint "${functionName}" not found in backend for lifecycle hook "${eventType}".`,
+      `Target endpoint "${functionName}" not found in codebase "${codebase}" for lifecycle hook "${eventType}".`,
     );
   }
   if (targetEndpoint.platform === "gcfv1") {

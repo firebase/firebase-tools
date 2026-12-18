@@ -174,7 +174,13 @@ export class StorageLayer {
       throw new NotFoundError("File not found");
     }
 
-    return { metadata: metadata, data: this.getBytes(request.bucketId, request.decodedObjectId)! };
+    // The object may have been deleted while the rules check above was pending.
+    const data = this.getBytes(request.bucketId, request.decodedObjectId);
+    if (!data) {
+      throw new NotFoundError("File not found");
+    }
+
+    return { metadata, data };
   }
 
   private getMetadata(bucket: string, object: string): StoredFileMetadata | undefined {
