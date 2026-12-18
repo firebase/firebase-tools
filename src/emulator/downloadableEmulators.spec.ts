@@ -161,6 +161,11 @@ describe("downloadDetails", () => {
       }
     });
 
+    it("should allow sun.misc.Unsafe memory access for the storage rules runtime", () => {
+      const cmd = downloadableEmulators._getCommand(Emulators.STORAGE, {});
+      expect(cmd.args).to.include("-Dsun.misc.unsafe.memory.access=allow");
+    });
+
     it("should respect PUBSUB_EMULATOR_BINARY_PATH and keep shell: true on Windows", () => {
       sandbox.stub(utils, "IS_WINDOWS").value(true);
       sandbox.stub(process, "env").value({
