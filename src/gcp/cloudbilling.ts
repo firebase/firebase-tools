@@ -17,6 +17,14 @@ export interface BillingAccount {
   open: string;
   displayName: string;
   masterBillingAccount: string;
+  currencyCode?: string;
+}
+
+export interface ProjectBillingInfo {
+  name?: string;
+  projectId?: string;
+  billingAccountName?: string;
+  billingEnabled: boolean;
 }
 
 /**
@@ -35,31 +43,34 @@ export async function isBillingEnabled(setup: Setup): Promise<boolean> {
   return setup.isBillingEnabled;
 }
 
-const billingEnabledCache: Map<string, Promise<boolean>> = new Map();
+const billingInfoCache: Map<string, Promise<ProjectBillingInfo>> = new Map();
 
 /**
  * Reset the billing enabled cache.
  * @internal
  */
 export function clearCache(): void {
-  billingEnabledCache.clear();
+  billingInfoCache.clear();
 }
 
 /**
- * Returns whether or not project has billing enabled.
+ * Returns billing info for a project, including billingEnabled and billingAccountName.
  * @param projectId The project ID.
  * @param forceRefresh Whether to force a refresh by bypassing the cache.
  */
-export function checkBillingEnabled(projectId: string, forceRefresh = false): Promise<boolean> {
+export function getProjectBillingInfo(
+  projectId: string,
+  forceRefresh = false,
+): Promise<ProjectBillingInfo> {
   if (!forceRefresh) {
-    const cached = billingEnabledCache.get(projectId);
+    const cached = billingInfoCache.get(projectId);
     if (cached !== undefined) {
       return cached;
     }
   }
   const promise = (async () => {
     await ensure(projectId, "cloudbilling.googleapis.com", "billing", true);
-    const res = await client.get<{ billingEnabled: boolean }>(
+    const res = await client.get<ProjectBillingInfo>(
       utils.endpoint(["projects", projectId, "billingInfo"]),
       {
         retries: 3,
@@ -67,14 +78,27 @@ export function checkBillingEnabled(projectId: string, forceRefresh = false): Pr
         headers: { "x-goog-user-project": projectId },
       },
     );
-    return res.body.billingEnabled;
+    return res.body;
   })().catch((err) => {
-    billingEnabledCache.delete(projectId);
+    billingInfoCache.delete(projectId);
     throw err;
   });
 
-  billingEnabledCache.set(projectId, promise);
+  billingInfoCache.set(projectId, promise);
   return promise;
+}
+
+/**
+ * Returns whether or not project has billing enabled.
+ * @param projectId The project ID.
+ * @param forceRefresh Whether to force a refresh by bypassing the cache.
+ */
+export async function checkBillingEnabled(
+  projectId: string,
+  forceRefresh = false,
+): Promise<boolean> {
+  const info = await getProjectBillingInfo(projectId, forceRefresh);
+  return info.billingEnabled;
 }
 
 /**
@@ -98,8 +122,28 @@ export async function setBillingAccount(
     },
   );
   const enabled = res.body.billingEnabled;
-  billingEnabledCache.set(projectId, Promise.resolve(enabled));
+  billingInfoCache.set(projectId, Promise.resolve({ billingEnabled: enabled, billingAccountName }));
   return enabled;
+}
+
+/**
+ * Gets metadata for a single billing account (such as displayName and currencyCode).
+ */
+export async function getBillingAccount(
+  billingAccountName: string,
+  projectId?: string,
+): Promise<BillingAccount> {
+  if (projectId) {
+    await ensure(projectId, "cloudbilling.googleapis.com", "billing", true);
+  }
+  const res = await client.get<BillingAccount>(
+    utils.endpoint(billingAccountName.split("/").filter(Boolean)),
+    {
+      retryCodes: [429, 500, 503],
+      headers: projectId ? { "x-goog-user-project": projectId } : undefined,
+    },
+  );
+  return res.body;
 }
 
 /**

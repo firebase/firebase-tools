@@ -16,6 +16,8 @@ export const clientId = (): string =>
   );
 export const clientSecret = (): string =>
   utils.envOverride("FIREBASE_CLIENT_SECRET", "j9iVZfS8kkCEFUPaAeJV0sAi");
+export const billingBudgetsOrigin = (): string =>
+  utils.envOverride("FIREBASE_BILLING_BUDGETS_URL", "https://billingbudgets.googleapis.com");
 export const cloudbillingOrigin = (): string =>
   utils.envOverride("FIREBASE_CLOUDBILLING_URL", "https://cloudbilling.googleapis.com");
 export const cloudloggingOrigin = (): string =>

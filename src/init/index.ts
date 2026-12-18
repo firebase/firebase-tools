@@ -94,6 +94,7 @@ const featuresList: Feature[] = [
     name: "functions",
     askQuestions: features.functionsAskQuestions,
     actuate: features.functionsActuate,
+    postSetup: features.functionsPostSetup,
   },
   {
     name: "hosting",
