@@ -1,3 +1,4 @@
+import * as fs from "fs";
 import * as os from "os";
 import * as path from "path";
 import { randomUUID } from "crypto";
@@ -18,6 +19,7 @@ interface CommandOptions extends Options {
   app?: string;
   generator?: SymbolGenerator;
   dryRun?: boolean;
+  breakpadBinary?: string;
 }
 
 interface JarOptions {
@@ -26,6 +28,7 @@ interface JarOptions {
   cachePath: string;
   symbolFile: string;
   generate: boolean;
+  breakpadBinary?: string;
 }
 
 const SYMBOL_CACHE_ROOT_DIR = process.env.FIREBASE_CRASHLYTICS_CACHE_PATH || os.tmpdir();
@@ -35,9 +38,14 @@ export const command = new Command("crashlytics:symbols:upload <symbolFiles...>"
   .option("--app <appID>", "the app id of your Firebase app")
   .option("--generator [breakpad|csym]", "the symbol generator being used, default is breakpad")
   .option("--dry-run", "generate symbols without uploading them")
+  .option(
+    "--breakpad-binary <path>",
+    "path to a custom Breakpad dump_syms binary to use instead of the bundled binary (only valid with --generator breakpad)",
+  )
   .action(async (symbolFiles: string[], options: CommandOptions) => {
     const app = getGoogleAppID(options);
     const generator = getSymbolGenerator(options);
+    const breakpadBinary = getBreakpadBinary(options, generator);
     const dryRun = !!options.dryRun;
     const debug = !!options.debug;
 
@@ -56,6 +64,7 @@ export const command = new Command("crashlytics:symbols:upload <symbolFiles...>"
       ),
       symbolFile: "",
       generate: true,
+      breakpadBinary,
     };
 
     for (const symbolFile of symbolFiles) {
@@ -97,6 +106,53 @@ function getSymbolGenerator(options: CommandOptions): SymbolGenerator {
   return options.generator;
 }
 
+function getBreakpadBinary(
+  options: CommandOptions,
+  generator: SymbolGenerator,
+): string | undefined {
+  if (options.breakpadBinary === undefined) {
+    return undefined;
+  }
+  const breakpadBinary = options.breakpadBinary.trim();
+  if (!breakpadBinary) {
+    throw new FirebaseError("--breakpad-binary must be a non-empty file path", { exit: 1 });
+  }
+  if (generator !== SymbolGenerator.breakpad) {
+    throw new FirebaseError('--breakpad-binary can only be used with "--generator breakpad"', {
+      exit: 1,
+    });
+  }
+  let stat: fs.Stats;
+  try {
+    stat = fs.statSync(breakpadBinary);
+  } catch (err: unknown) {
+    throw new FirebaseError(`Breakpad binary not found at "${breakpadBinary}"`, {
+      exit: 1,
+      original: err instanceof Error ? err : undefined,
+    });
+  }
+  if (!stat.isFile()) {
+    throw new FirebaseError(
+      `--breakpad-binary must point to a file, got non-file at "${breakpadBinary}"`,
+      { exit: 1 },
+    );
+  }
+  if (process.platform !== "win32") {
+    try {
+      fs.accessSync(breakpadBinary, fs.constants.X_OK);
+    } catch (err: unknown) {
+      throw new FirebaseError(
+        `Breakpad binary at "${breakpadBinary}" is not executable. Run \`chmod +x "${breakpadBinary}"\` or specify an executable binary.`,
+        {
+          exit: 1,
+          original: err instanceof Error ? err : undefined,
+        },
+      );
+    }
+  }
+  return breakpadBinary;
+}
+
 function buildArgs(options: JarOptions): string[] {
   const baseArgs = [
     "-symbolGenerator",
@@ -107,7 +163,11 @@ function buildArgs(options: JarOptions): string[] {
   ];
 
   if (options.generate) {
-    return baseArgs.concat(["-generateNativeSymbols", "-unstrippedLibrary", options.symbolFile]);
+    const generateArgs = ["-generateNativeSymbols", "-unstrippedLibrary", options.symbolFile];
+    if (options.breakpadBinary) {
+      generateArgs.push("-dumpSymsBinary", options.breakpadBinary);
+    }
+    return baseArgs.concat(generateArgs);
   }
 
   return baseArgs.concat(["-uploadNativeSymbols", "-googleAppId", options.app]);
