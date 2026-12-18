@@ -32,6 +32,19 @@ import { RC } from "../../../../../../src/rc";
 import { Config } from "../../../../../../src/config";
 import { ResultError, ResultValue } from "../../../../result";
 
+async function waitForCondition(
+  predicate: () => boolean,
+  timeoutMs = 1500,
+): Promise<void> {
+  const start = Date.now();
+  while (!predicate()) {
+    if (Date.now() - start > timeoutMs) {
+      throw new Error("Timed out waiting for condition");
+    }
+    await new Promise((r) => setTimeout(r, 10));
+  }
+}
+
 firebaseSuite("getRootFolders", () => {
   firebaseTest("if workspace is empty, returns an empty array", () => {
     mock(workspace, undefined);
@@ -561,7 +574,7 @@ firebaseSuite("registerConfig", () => {
     await registerConfig(context, broker);
     broker.sentLogs.length = 0;
 
-    assert.equal(workspaces.watchers.length, 2);
+    assert.equal(workspaces.watchers.length, 3);
     assert.ok(workspaces.watchers.every((w) => !w.disposed));
     assert.deepEqual(Object.keys(broker.onListeners).sort(), [
       "getInitialData",
@@ -659,6 +672,11 @@ firebaseSuite("registerConfig", () => {
       // Deleting the selected config switches to sub/firebase.json.
       fs.unlinkSync(rootConfigPath);
       configWatcher.fireDelete(vscode.Uri.file(rootConfigPath));
+      await waitForCondition(
+        () =>
+          firebaseConfig.value?.requireValue?.get("emulators.auth.port") ===
+          7777,
+      );
       assert.equal(
         firebaseConfig.value?.requireValue?.get("emulators.auth.port"),
         7777,
@@ -713,6 +731,7 @@ firebaseSuite("registerConfig", () => {
       fs.writeFileSync(bConfig, JSON.stringify({}));
       configWatcher.fireCreate(vscode.Uri.file(bConfig));
       configWatcher.fireCreate(vscode.Uri.file(bConfig));
+      await waitForCondition(() => allFirebaseConfigsUris.value.length === 4);
 
       assert.deepEqual(
         allFirebaseConfigsUris.value.map((u) => u.fsPath),
@@ -860,8 +879,164 @@ firebaseSuite("registerConfig", () => {
         JSON.stringify({ emulators: { auth: { port: 9001 } } }),
       );
       configWatcher.fireCreate(vscode.Uri.file(rootConfig));
+      await waitForCondition(
+        () => selectedFirebaseConfigUri.value?.fsPath === rootConfig,
+      );
 
       assert.equal(selectedFirebaseConfigUri.value?.fsPath, rootConfig);
+    },
+  );
+
+  firebaseTest(
+    "ignores newly created firebase.json under an excluded folder",
+    async () => {
+      const broker = createTestBroker();
+      const ws = setupMockTestWorkspaces({
+        firebaseConfig: {},
+        filesExclude: { "**/.worktrees": true },
+      });
+      const root = ws.byIndex(0)!.path;
+      const rootConfig = path.join(root, "firebase.json");
+
+      const context = createContext();
+      await registerConfig(context, broker);
+
+      const configWatcher = ws.watchers.find(
+        (w) => w.pattern === "**/firebase.json",
+      );
+      assert.ok(configWatcher);
+
+      const excludedConfig = path.join(root, ".worktrees/wt2/firebase.json");
+      fs.mkdirSync(path.dirname(excludedConfig), { recursive: true });
+      fs.writeFileSync(excludedConfig, JSON.stringify({}));
+      configWatcher.fireCreate(vscode.Uri.file(excludedConfig));
+
+      await new Promise((r) => setTimeout(r, 50));
+      assert.deepEqual(
+        allFirebaseConfigsUris.value.map((u) => u.fsPath),
+        [rootConfig],
+      );
+    },
+  );
+
+  firebaseTest(
+    "toggling files.exclude removes and restores a config",
+    async () => {
+      const broker = createTestBroker();
+      const ws = setupMockTestWorkspaces({
+        firebaseConfig: {},
+        files: {
+          "apps/sub/firebase.json": JSON.stringify({}),
+        },
+      });
+      const root = ws.byIndex(0)!.path;
+      const rootConfig = path.join(root, "firebase.json");
+      const subConfig = path.join(root, "apps/sub/firebase.json");
+
+      const context = createContext();
+      await registerConfig(context, broker);
+
+      broker.simulateOn("selectFirebaseConfig", "apps/sub/firebase.json");
+      assert.equal(selectedFirebaseConfigUri.value?.fsPath, subConfig);
+
+      // Exclude apps/sub -> removed from list, key cleared, selection moves to root.
+      ws.setFilesExclude(0, { "**/apps/sub": true });
+      ws.fireConfigChange("files.exclude");
+
+      await waitForCondition(
+        () =>
+          allFirebaseConfigsUris.value.length === 1 &&
+          selectedFirebaseConfigUri.value?.fsPath === rootConfig,
+      );
+      assert.equal(
+        context.workspaceState.get(SELECTED_CONFIG_STATE_KEY),
+        undefined,
+      );
+
+      // Restore apps/sub by clearing files.exclude -> reappears in list.
+      ws.setFilesExclude(0, {});
+      ws.fireConfigChange("files.exclude");
+      await waitForCondition(() => allFirebaseConfigsUris.value.length === 2);
+      assert.deepEqual(
+        allFirebaseConfigsUris.value.map((u) => u.fsPath),
+        [rootConfig, subConfig],
+      );
+    },
+  );
+
+  firebaseTest(
+    "watches selected config with file-path RelativePattern base, disposes on switch/dispose, and prunes on onDidDelete when recursive watcher is silent",
+    async () => {
+      const broker = createTestBroker();
+      const ws = setupMockTestWorkspaces({
+        firebaseConfig: {},
+        files: {
+          ".worktrees/wt1/firebase.json": JSON.stringify({}),
+        },
+      });
+      const root = ws.byIndex(0)!.path;
+      const rootConfig = path.join(root, "firebase.json");
+      const worktreeConfig = path.join(root, ".worktrees/wt1/firebase.json");
+
+      const findFileBaseWatchers = (targetFsPath: string) =>
+        ws.watchers.filter(
+          (w) =>
+            w.globPattern instanceof vscode.RelativePattern &&
+            path.normalize(w.globPattern.baseUri.fsPath) ===
+              path.normalize(targetFsPath) &&
+            w.globPattern.pattern === "*",
+        );
+
+      const context = createContext();
+      await registerConfig(context, broker);
+
+      const initialRootWatchers = findFileBaseWatchers(rootConfig);
+      assert.equal(initialRootWatchers.length, 1);
+      assert.equal(initialRootWatchers[0].disposed, false);
+
+      broker.simulateOn("selectFirebaseConfig", ".worktrees/wt1/firebase.json");
+      assert.equal(selectedFirebaseConfigUri.value?.fsPath, worktreeConfig);
+      assert.equal(
+        context.workspaceState.get(SELECTED_CONFIG_STATE_KEY),
+        vscode.Uri.file(worktreeConfig).toString(),
+      );
+
+      // Switching selection disposes the previous file-base watcher.
+      assert.equal(initialRootWatchers[0].disposed, true);
+      const activeWt1Watchers = findFileBaseWatchers(worktreeConfig).filter(
+        (w) => !w.disposed,
+      );
+      assert.equal(activeWt1Watchers.length, 1);
+
+      // Delete wt1 on disk and fire ONLY the selected-file watcher's onDidDelete.
+      fs.rmSync(path.join(root, ".worktrees/wt1"), {
+        recursive: true,
+        force: true,
+      });
+      activeWt1Watchers[0].fireDelete(vscode.Uri.file(worktreeConfig));
+      await waitForCondition(
+        () => selectedFirebaseConfigUri.value?.fsPath === rootConfig,
+      );
+
+      assert.deepEqual(
+        allFirebaseConfigsUris.value.map((u) => u.fsPath),
+        [rootConfig],
+      );
+      assert.equal(selectedFirebaseConfigUri.value?.fsPath, rootConfig);
+      assert.equal(
+        context.workspaceState.get(SELECTED_CONFIG_STATE_KEY),
+        undefined,
+      );
+      assert.equal(activeWt1Watchers[0].disposed, true);
+
+      const activeRootAfter = findFileBaseWatchers(rootConfig).filter(
+        (w) => !w.disposed,
+      );
+      assert.equal(activeRootAfter.length, 1);
+
+      context.subscriptions.forEach((s) => s.dispose());
+      context.subscriptions.length = 0;
+      assert.equal(activeRootAfter[0].disposed, true);
     },
   );
 });

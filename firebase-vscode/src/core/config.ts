@@ -171,6 +171,18 @@ async function registerRc(
   });
 }
 
+let activeRefreshFn: (() => Promise<void>) | undefined;
+
+export async function refreshFirebaseConfigs(): Promise<void> {
+  if (activeRefreshFn) {
+    await activeRefreshFn();
+    return;
+  }
+  allFirebaseConfigsUris.value = _sortConfigUris(
+    await findFiles("**/firebase.json"),
+  );
+}
+
 function isSameFsPath(a?: vscode.Uri, b?: vscode.Uri): boolean {
   if (!a || !b) {
     return a === b;
@@ -184,6 +196,8 @@ async function registerFirebaseConfig(
 ) {
   const firebaseJsonPattern = "**/firebase.json";
   let hasExplicitSelection = false;
+  let refreshGeneration = 0;
+  let disposed = false;
 
   const clearPersistedSelection = () => {
     hasExplicitSelection = false;
@@ -231,7 +245,25 @@ async function registerFirebaseConfig(
     });
   };
 
-  applyDiscoveredUris(await findFiles(firebaseJsonPattern));
+  const refresh = async () => {
+    const gen = ++refreshGeneration;
+    const uris = await findFiles(firebaseJsonPattern);
+    if (disposed || gen !== refreshGeneration) {
+      return;
+    }
+    applyDiscoveredUris(uris);
+  };
+  activeRefreshFn = refresh;
+  context.subscriptions.push({
+    dispose: () => {
+      disposed = true;
+      if (activeRefreshFn === refresh) {
+        activeRefreshFn = undefined;
+      }
+    },
+  });
+
+  await refresh();
 
   const configWatcher = await _createWatcher(firebaseJsonPattern);
   // Track the URI of any firebase.json in the project.
@@ -239,23 +271,28 @@ async function registerFirebaseConfig(
     context.subscriptions.push(configWatcher);
 
     // We don't listen to changes here, as we'll only watch the selected config.
-    configWatcher.onDidCreate((addedUri) => {
-      applyDiscoveredUris([...allFirebaseConfigsUris.peek(), addedUri]);
+    configWatcher.onDidCreate(() => {
+      void refresh();
     });
-    configWatcher.onDidDelete((deletedUri) => {
-      applyDiscoveredUris(
-        allFirebaseConfigsUris
-          .peek()
-          .filter((uri) => !isSameFsPath(uri, deletedUri)),
-      );
+    configWatcher.onDidDelete(() => {
+      void refresh();
     });
+  }
+
+  const configChangeSub = workspace.value?.onDidChangeConfiguration?.((e) => {
+    if (e.affectsConfiguration("files.exclude")) {
+      void refresh();
+    }
+  });
+  if (configChangeSub) {
+    context.subscriptions.push(configChangeSub);
   }
 
   context.subscriptions.push({
     dispose: onChange(firebaseConfig, () => notifyFirebaseConfig(broker)),
   });
 
-  // When no config is selected, or the selected config is deleted, select the first one.
+  // When no config is selected, or the selected config is deleted or excluded, select the first one.
   // With no explicit pick, follow the highest-priority config when the list updates.
   context.subscriptions.push({
     dispose: effect(() => {
@@ -263,7 +300,11 @@ async function registerFirebaseConfig(
       // We watch all config URIs before selecting one, so that when deleting the selected
       // config, the effect runs again and selects a new one.
       const allConfigUris = allFirebaseConfigsUris.value;
-      if (configUri && fs.existsSync(configUri.fsPath)) {
+      if (
+        configUri &&
+        fs.existsSync(configUri.fsPath) &&
+        allConfigUris.some((u) => isSameFsPath(u, configUri))
+      ) {
         if (
           !hasExplicitSelection &&
           allConfigUris[0] &&
@@ -280,6 +321,35 @@ async function registerFirebaseConfig(
       if (!isSameFsPath(allConfigUris[0], configUri)) {
         selectedFirebaseConfigUri.value = allConfigUris[0];
       }
+    }),
+  });
+
+  // VS Code's recursive "**/firebase.json" watcher respects files.watcherExclude,
+  // and a non-recursive directory-base watcher misses deletion when the selected
+  // folder itself is removed. Watch the selected config file directly (file-path
+  // RelativePattern base with "*") so deletion still refreshes without focus change.
+  context.subscriptions.push({
+    dispose: effect(() => {
+      const configUri = selectedFirebaseConfigUri.value;
+      if (!configUri) {
+        return;
+      }
+
+      const watcher = workspace.value?.createFileSystemWatcher?.(
+        new vscode.RelativePattern(vscode.Uri.file(configUri.fsPath), "*"),
+      );
+      if (!watcher) {
+        return;
+      }
+
+      const deleteSub = watcher.onDidDelete(() => {
+        void refresh();
+      });
+
+      return () => {
+        deleteSub.dispose();
+        watcher.dispose();
+      };
     }),
   });
 

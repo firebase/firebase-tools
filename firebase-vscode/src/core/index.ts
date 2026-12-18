@@ -1,6 +1,10 @@
 import vscode, { Disposable, ExtensionContext } from "vscode";
 import { ExtensionBrokerImpl } from "../extension-broker";
-import { getRootFolders, registerConfig } from "./config";
+import {
+  getRootFolders,
+  refreshFirebaseConfigs,
+  registerConfig,
+} from "./config";
 import { EmulatorsController } from "./emulators";
 import { registerEnv } from "./env";
 import { pluginLogger, LogLevel } from "../logger-wrapper";
@@ -88,6 +92,7 @@ export async function registerCore(
   const refreshCmd = vscode.commands.registerCommand(
     "firebase.refresh",
     async () => {
+      await refreshFirebaseConfigs();
       await vscode.commands.executeCommand("workbench.action.closeSidebar");
       await vscode.commands.executeCommand(
         "workbench.view.extension.firebase-data-connect",

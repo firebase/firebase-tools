@@ -105,6 +105,7 @@ export interface TestWorkspaces {
   byName(name: string): TestWorkspace | undefined;
   byIndex(index: number): TestWorkspace | undefined;
   setFilesExclude(index: number, exclude: Record<string, unknown>): void;
+  fireConfigChange(section?: string): void;
 }
 
 function splitTopLevelBraces(globStr: string): string[] {
@@ -168,6 +169,10 @@ export function setupMockTestWorkspaces(
   });
 
   const watcherFactory = createFakeWatcherFactory();
+  const configChangeEmitter =
+    new vscode.EventEmitter<vscode.ConfigurationChangeEvent>();
+  addTearDown(() => configChangeEmitter.dispose());
+
   const folders = workspaceFolders.map((ws, idx) =>
     createFake<vscode.WorkspaceFolder>({
       uri: vscode.Uri.file(ws.path),
@@ -261,6 +266,7 @@ export function setupMockTestWorkspaces(
       }
       return rel;
     },
+    onDidChangeConfiguration: configChangeEmitter.event,
   });
 
   return {
@@ -275,6 +281,14 @@ export function setupMockTestWorkspaces(
       if (workspaceFolders[index]) {
         workspaceFolders[index].filesExclude = exclude;
       }
+    },
+    fireConfigChange(section = "files.exclude") {
+      configChangeEmitter.fire({
+        affectsConfiguration: (s: string) =>
+          section === s ||
+          section.startsWith(`${s}.`) ||
+          s.startsWith(`${section}.`),
+      });
     },
   };
 }
