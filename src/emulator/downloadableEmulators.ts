@@ -269,6 +269,8 @@ const Commands: { [s in DownloadableEmulators]: DownloadableEmulatorCommand } = 
     args: [
       ...JAVA_DEFENSIVE_ARGS,
       "-Djava.security.manager=disallow",
+      // Suppress JEP 498 sun.misc.Unsafe warnings from bundled protobuf on Java 24+.
+      "-Dsun.misc.unsafe.memory.access=allow",
       // Required for rules error/warning messages, which are in English only.
       // Attempts to fetch the messages in another language leads to crashes.
       "-Duser.language=en",
