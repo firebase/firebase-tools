@@ -13,22 +13,20 @@ import {
   getRootFolders,
   registerConfig,
 } from "../../../../core/config";
-import {
-  addTearDown,
-  firebaseSuite,
-  firebaseTest,
-} from "../../../utils/test_hooks";
+import { firebaseSuite, firebaseTest } from "../../../utils/test_hooks";
 import { createFake, createFakeContext, mock } from "../../../utils/mock";
 import { resetGlobals } from "../../../../utils/globals";
 import { workspace } from "../../../../utils/test_hooks";
 import { createFile, createTemporaryDirectory } from "../../../utils/fs";
 import { VsCodeOptions, currentOptions } from "../../../../options";
-import { spyLogs } from "../../../utils/logs";
 import { createTestBroker } from "../../../utils/broker";
-import { setupMockTestWorkspaces } from "../../../utils/workspace";
-import { RC } from "../../../../rc";
-import { Config } from "../../../../config";
-import { ResultValue } from "../../../../result";
+import {
+  createFakeWatcherFactory,
+  setupMockTestWorkspaces,
+} from "../../../utils/workspace";
+import { RC } from "../../../../../../src/rc";
+import { Config } from "../../../../../../src/config";
+import { ResultError, ResultValue } from "../../../../result";
 
 firebaseSuite("getRootFolders", () => {
   firebaseTest("if workspace is empty, returns an empty array", () => {
@@ -156,19 +154,6 @@ firebaseSuite("getConfigPath", () => {
     mock(workspace, { workspaceFolders: [aFolder, bFolder, cFolder] });
     assert.deepEqual(getConfigPath(), a);
   });
-
-  firebaseTest('sets "cwd" global variable to the config path', () => {
-    const a = createTemporaryDirectory();
-    const aFolder = createFake<vscode.WorkspaceFolder>({
-      uri: vscode.Uri.file(a),
-    });
-
-    mock(workspace, { workspaceFolders: [aFolder] });
-
-    getConfigPath();
-
-    assert.deepEqual(currentOptions.value.cwd, a);
-  });
 });
 
 firebaseSuite("_readFirebaseConfig", () => {
@@ -182,13 +167,13 @@ firebaseSuite("_readFirebaseConfig", () => {
     };
 
     const dir = createTemporaryDirectory();
-    const path = createFile(
+    const filePath = createFile(
       dir,
       "firebase.json",
       JSON.stringify(expectedConfig),
     );
 
-    const config = _readFirebaseConfig(vscode.Uri.parse(path));
+    const config = _readFirebaseConfig(vscode.Uri.file(filePath));
     assert.deepEqual(config?.requireValue!.data, expectedConfig);
   });
 
@@ -196,28 +181,22 @@ firebaseSuite("_readFirebaseConfig", () => {
     const dir = createTemporaryDirectory();
 
     const config = _readFirebaseConfig(
-      vscode.Uri.parse(`${dir}/firebase.json`),
+      vscode.Uri.file(path.join(dir, "firebase.json")),
     );
     assert.deepEqual(config, undefined);
   });
 
-  firebaseTest("throws if firebase.json is invalid", () => {
-    const logs = spyLogs();
+  firebaseTest("returns ResultError if firebase.json is invalid", () => {
     const dir = createTemporaryDirectory();
-    const path = createFile(dir, "firebase.json", "invalid json");
+    const filePath = createFile(dir, "firebase.json", "invalid json");
 
-    assert.equal(logs.error.length, 0);
-
-    assert.throws(
-      () => _readFirebaseConfig(vscode.Uri.parse(path)),
-      (thrown) =>
-        thrown!
-          .toString()
-          .startsWith(`FirebaseError: There was an error loading ${path}:`),
+    const config = _readFirebaseConfig(vscode.Uri.file(filePath));
+    assert.ok(config instanceof ResultError);
+    assert.ok(
+      String(config.error).startsWith(
+        `FirebaseError: There was an error loading ${filePath}:`,
+      ),
     );
-
-    assert.equal(logs.error.length, 1);
-    assert.ok(logs.error[0].startsWith("There was an error loading"));
   });
 });
 
@@ -230,41 +209,33 @@ firebaseSuite("_readRC", () => {
     };
 
     const dir = createTemporaryDirectory();
-    const path = createFile(dir, ".firebaserc", JSON.stringify(expectedConfig));
+    const filePath = createFile(
+      dir,
+      ".firebaserc",
+      JSON.stringify(expectedConfig),
+    );
 
-    const config = _readRC(vscode.Uri.parse(path));
+    const config = _readRC(vscode.Uri.file(filePath));
     assert.deepEqual(
       config?.requireValue!.data.projects,
       expectedConfig.projects,
     );
   });
 
-  firebaseTest("returns undefined if .firebaserc is not found", () => {
+  firebaseTest("returns empty ResultValue if .firebaserc is not found", () => {
     const dir = createTemporaryDirectory();
 
-    const config = _readRC(vscode.Uri.parse(`${dir}/.firebaserc`));
-    assert.deepEqual(config, undefined);
+    const config = _readRC(vscode.Uri.file(path.join(dir, ".firebaserc")));
+    assert.deepEqual(config, new ResultValue(undefined));
   });
 
-  firebaseTest("throws if .firebaserc is invalid", () => {
-    const logs = spyLogs();
+  firebaseTest("returns ResultError if .firebaserc is invalid", () => {
     const dir = createTemporaryDirectory();
-    const path = createFile(dir, ".firebaserc", "invalid json");
+    const filePath = createFile(dir, ".firebaserc", "invalid json");
 
-    assert.equal(logs.error.length, 0);
-
-    assert.throws(
-      () => _readRC(vscode.Uri.parse(path)),
-      (thrown) =>
-        thrown!.toString() ===
-        `SyntaxError: Unexpected token 'i', "invalid json" is not valid JSON`,
-    );
-
-    assert.equal(logs.error.length, 1);
-    assert.equal(
-      logs.error[0],
-      `Unexpected token 'i', "invalid json" is not valid JSON`,
-    );
+    const config = _readRC(vscode.Uri.file(filePath));
+    assert.ok(config instanceof ResultError);
+    assert.ok(config.error instanceof SyntaxError);
   });
 });
 
@@ -302,39 +273,80 @@ firebaseSuite("_createWatcher", () => {
   // Those tests will impact global variables. We need to reset them after each test.
   teardown(() => resetGlobals());
 
-  firebaseTest("returns undefined if cwd is not set", () => {
+  firebaseTest("waits until cwd is set before creating a watcher", async () => {
+    const dir = createTemporaryDirectory();
+    const factory = createFakeWatcherFactory();
+    mock(workspace, {
+      createFileSystemWatcher: (globPattern) =>
+        factory.createFileSystemWatcher(globPattern),
+    });
     mock(currentOptions, createFake<VsCodeOptions>({ cwd: undefined }));
 
-    const watcher = _createWatcher("file");
+    let resolved = false;
+    const watcherPromise = _createWatcher("file").then((w) => {
+      resolved = true;
+      return w;
+    });
 
-    assert.equal(watcher, undefined);
+    await Promise.resolve();
+    assert.equal(resolved, false);
+    assert.equal(factory.watchers.length, 0);
+
+    currentOptions.value = createFake<VsCodeOptions>({ cwd: dir });
+    const watcher = await watcherPromise;
+
+    assert.equal(resolved, true);
+    assert.equal(factory.watchers.length, 1);
+    assert.equal(watcher, factory.watchers[0]);
+    assert.equal(factory.watchers[0].baseUri?.fsPath, dir);
+    assert.equal(factory.watchers[0].pattern, "file");
   });
 
   firebaseTest("creates a watcher for the given file", async () => {
     const dir = createTemporaryDirectory();
     const file = createFile(dir, "file", "content");
-
+    const factory = createFakeWatcherFactory();
+    mock(workspace, {
+      createFileSystemWatcher: (globPattern) =>
+        factory.createFileSystemWatcher(globPattern),
+    });
     mock(currentOptions, createFake<VsCodeOptions>({ cwd: dir }));
 
-    const watcher = await _createWatcher("file")!;
-    addTearDown(() => watcher?.dispose());
+    const watcher = await _createWatcher("file");
+    assert.equal(factory.watchers.length, 1);
+    assert.equal(factory.watchers[0].baseUri?.fsPath, dir);
+    assert.equal(factory.watchers[0].pattern, "file");
 
-    const createdFile = new Promise<vscode.Uri>((resolve) => {
-      watcher?.onDidChange((e) => resolve(e));
+    let changedUri: vscode.Uri | undefined;
+    watcher?.onDidChange((e) => {
+      changedUri = e;
     });
 
-    fs.writeFileSync(file, "new content");
-
-    assert.equal((await createdFile).path, path.join(dir, "file"));
+    factory.watchers[0].fireChange(vscode.Uri.file(file));
+    assert.equal(changedUri?.fsPath, path.join(dir, "file"));
   });
 });
 
 firebaseSuite("registerConfig", () => {
-  // Those tests will impact global variables. We need to reset them after each test.
-  teardown(() => resetGlobals());
+  let activeContexts: vscode.ExtensionContext[] = [];
+  const createContext = () => {
+    const ctx = createFakeContext();
+    activeContexts.push(ctx);
+    return ctx;
+  };
+
+  // Dispose subscriptions before resetting globals so effects do not leak across tests.
+  teardown(() => {
+    for (const ctx of activeContexts) {
+      ctx.subscriptions.forEach((sub) => sub.dispose());
+      ctx.subscriptions.length = 0;
+    }
+    activeContexts = [];
+    resetGlobals();
+  });
 
   firebaseTest(
-    'sets "cwd" and firebaseRC/Config global variables on initial call',
+    "sets firebaseRC and firebaseConfig global variables on initial call",
     async () => {
       const expectedConfig = { emulators: { auth: { port: 9399 } } };
       const expectedRc = { projects: { default: "my-project" } };
@@ -344,13 +356,29 @@ firebaseSuite("registerConfig", () => {
         firebaseConfig: expectedConfig,
       });
 
-      const context = createFakeContext();
-      registerConfig(context, broker);
+      const context = createContext();
+      await registerConfig(context, broker);
 
-      // Initial register should not notify anything.
-      assert.deepEqual(broker.sentLogs, []);
+      const expectedLabel = vscode.workspace.asRelativePath(
+        vscode.Uri.file(workspaces.byIndex(0)!.firebaseConfigPath),
+      );
+      assert.deepEqual(
+        broker.sentLogs.filter(
+          (log) => log.message === "notifyFirebaseConfigListChanged",
+        ),
+        [
+          {
+            message: "notifyFirebaseConfigListChanged",
+            args: [
+              {
+                values: [expectedLabel],
+                selected: expectedLabel,
+              },
+            ],
+          },
+        ],
+      );
 
-      assert.deepEqual(currentOptions.value.cwd, workspaces.byIndex(0)!.path);
       assert.deepEqual(
         firebaseConfig.value!.requireValue!.data,
         expectedConfig,
@@ -370,12 +398,12 @@ firebaseSuite("registerConfig", () => {
       const broker = createTestBroker();
       setupMockTestWorkspaces({
         firebaseRc: initialRC,
+        firebaseConfig: {},
       });
 
-      const context = createFakeContext();
-      registerConfig(context, broker);
-
-      assert.deepEqual(broker.sentLogs, []);
+      const context = createContext();
+      await registerConfig(context, broker);
+      broker.sentLogs.length = 0;
 
       firebaseRC.value = new ResultValue(
         new RC(firebaseRC.value!.requireValue!.path, newRC),
@@ -386,13 +414,19 @@ firebaseSuite("registerConfig", () => {
           message: "notifyFirebaseConfig",
           args: [
             {
-              firebaseJson: undefined,
+              firebaseJson: {
+                value: {},
+                error: undefined,
+              },
               firebaseRC: {
-                etags: {},
-                projects: {
-                  default: "my-new-project",
+                value: {
+                  etags: {},
+                  projects: {
+                    default: "my-new-project",
+                  },
+                  targets: {},
                 },
-                targets: {},
+                error: undefined,
               },
             },
           ],
@@ -411,18 +445,17 @@ firebaseSuite("registerConfig", () => {
         firebaseConfig: initialConfig,
       });
 
-      const context = createFakeContext();
-      registerConfig(context, broker);
+      const context = createContext();
+      await registerConfig(context, broker);
+      broker.sentLogs.length = 0;
 
-      assert.deepEqual(broker.sentLogs, []);
-
-      fs.writeFileSync(
-        workspaces.byIndex(0)!.firebaseConfigPath,
-        JSON.stringify(newConfig),
+      const configPath = workspaces.byIndex(0)!.firebaseConfigPath;
+      fs.writeFileSync(configPath, JSON.stringify(newConfig));
+      const configWatcher = workspaces.watchers.find(
+        (w) => w.pattern === "**/firebase.json",
       );
-      firebaseConfig.value = _readFirebaseConfig(
-        vscode.Uri.parse(workspaces.byIndex(0)!.firebaseConfigPath),
-      )!;
+      assert.ok(configWatcher);
+      configWatcher.fireChange(vscode.Uri.file(configPath));
 
       assert.deepEqual(broker.sentLogs, [
         {
@@ -430,13 +463,19 @@ firebaseSuite("registerConfig", () => {
           args: [
             {
               firebaseJson: {
-                emulators: {
-                  auth: {
-                    port: 9499,
+                value: {
+                  emulators: {
+                    auth: {
+                      port: 9499,
+                    },
                   },
                 },
+                error: undefined,
               },
-              firebaseRC: undefined,
+              firebaseRC: {
+                value: undefined,
+                error: undefined,
+              },
             },
           ],
         },
@@ -445,52 +484,50 @@ firebaseSuite("registerConfig", () => {
   );
 
   firebaseTest("supports undefined working directory", async () => {
-    const broker = createTestBroker();
+    const dir = createTemporaryDirectory();
+    const factory = createFakeWatcherFactory();
+    mock(workspace, {
+      workspaceFolders: undefined,
+      getConfiguration: (() =>
+        createFake<vscode.WorkspaceConfiguration>({
+          get: () => undefined,
+        })) as any,
+      findFiles: async () => [],
+      createFileSystemWatcher: (globPattern) =>
+        factory.createFileSystemWatcher(globPattern),
+    });
     mock(currentOptions, { ...currentOptions.value, cwd: undefined });
 
-    const context = createFakeContext();
-    registerConfig(context, broker);
+    const broker = createTestBroker();
+    const context = createContext();
+    const pending = registerConfig(context, broker);
 
-    // Should not throw.
+    await Promise.resolve();
+    currentOptions.value = { ...currentOptions.value, cwd: dir };
+    await pending;
   });
 
   firebaseTest("disposes of the watchers when disposed", async () => {
     const broker = createTestBroker();
-    const dir = createTemporaryDirectory();
+    const workspaces = setupMockTestWorkspaces({
+      firebaseConfig: {},
+    });
 
-    const pendingWatchers: any = [];
-    mock(
-      workspace,
-      createFake({
-        workspaceFolders: [
-          createFake<vscode.WorkspaceFolder>({ uri: vscode.Uri.file(dir) }),
-        ],
-        // Override "createFileSystemWatcher" to spy on the watchers.
-        createFileSystemWatcher: () => {
-          const watcher = createFake<vscode.FileSystemWatcher>({
-            onDidCreate: () => ({ dispose: () => {} }),
-            onDidChange: () => ({ dispose: () => {} }),
-            dispose: () => {
-              const index = pendingWatchers.indexOf(watcher);
-              pendingWatchers.splice(index, 1);
-            },
-          });
+    const context = createContext();
+    await registerConfig(context, broker);
+    broker.sentLogs.length = 0;
 
-          pendingWatchers.push(watcher);
-          return watcher;
-        },
-      }),
-    );
-
-    const context = createFakeContext();
-    registerConfig(context, broker);
-
-    assert.equal(pendingWatchers.length, 3);
-    assert.deepEqual(Object.keys(broker.onListeners), ["getInitialData"]);
+    assert.equal(workspaces.watchers.length, 2);
+    assert.ok(workspaces.watchers.every((w) => !w.disposed));
+    assert.deepEqual(Object.keys(broker.onListeners).sort(), [
+      "getInitialData",
+      "getInitialFirebaseConfigList",
+      "selectFirebaseConfig",
+    ]);
 
     context.subscriptions.forEach((sub) => sub.dispose());
 
-    assert.equal(pendingWatchers.length, 0);
+    assert.ok(workspaces.watchers.every((w) => w.disposed));
     assert.deepEqual(Object.keys(broker.onListeners), []);
 
     firebaseConfig.value = new ResultValue(new Config(""));
@@ -501,109 +538,87 @@ firebaseSuite("registerConfig", () => {
   });
 
   firebaseTest(
-    "listens to create/update/delete events on firebase.json/.firebaserc/dataconnect.yaml",
+    "listens to create/update/delete events on selected vs unselected firebase.json and .firebaserc",
     async () => {
-      const watcherListeners: Record<
-        string,
-        {
-          create?: (uri: vscode.Uri) => void;
-          update?: (uri: vscode.Uri) => void;
-          delete?: (uri: vscode.Uri) => void;
-        }
-      > = {};
+      const broker = createTestBroker();
+      const workspaces = setupMockTestWorkspaces({
+        firebaseConfig: { emulators: { auth: { port: 9000 } } },
+        files: {
+          "sub/firebase.json": JSON.stringify({
+            emulators: { auth: { port: 9999 } },
+          }),
+        },
+      });
+      const dir = workspaces.byIndex(0)!.path;
+      const rootConfigPath = workspaces.byIndex(0)!.firebaseConfigPath;
+      const subConfigPath = path.join(dir, "sub/firebase.json");
+      const rcFile = workspaces.byIndex(0)!.firebaseRCPath;
 
-      function addFSListener(
-        pattern: string,
-        type: "create" | "update" | "delete",
-        cb: (uri: vscode.Uri) => void,
-      ) {
-        const listeners = (watcherListeners[pattern] ??= {});
-        assert.equal(watcherListeners[pattern]?.create, undefined);
-        listeners[type] = cb;
-        return { dispose: () => {} };
-      }
+      const context = createContext();
+      await registerConfig(context, broker);
+      broker.sentLogs.length = 0;
 
-      const dir = createTemporaryDirectory();
-      mock(
-        workspace,
-        createFake({
-          workspaceFolders: [
-            createFake<vscode.WorkspaceFolder>({ uri: vscode.Uri.file(dir) }),
-          ],
-          // Override "createFileSystemWatcher" to spy on the watchers.
-          createFileSystemWatcher: (pattern: any) => {
-            const file = (pattern as vscode.RelativePattern).pattern;
-            return createFake<vscode.FileSystemWatcher>({
-              onDidCreate: (cb) => addFSListener(file, "create", cb),
-              onDidChange: (cb) => addFSListener(file, "update", cb),
-              onDidDelete: (cb) => addFSListener(file, "delete", cb),
-              dispose: () => {},
-            });
-          },
-        }),
+      const configWatcher = workspaces.watchers.find(
+        (w) => w.pattern === "**/firebase.json",
+      );
+      const rcWatcher = workspaces.watchers.find((w) => w.pattern === rcFile);
+      assert.ok(configWatcher);
+      assert.ok(rcWatcher);
+
+      // .firebaserc create and update events reload firebaseRC.
+      fs.writeFileSync(
+        rcFile,
+        JSON.stringify({ projects: { default: "create" } }),
+      );
+      rcWatcher.fireCreate(vscode.Uri.file(rcFile));
+      assert.deepEqual(
+        broker.sentLogs[broker.sentLogs.length - 1]?.args[0].firebaseRC.value
+          .projects,
+        { default: "create" },
       );
 
-      const broker = createTestBroker();
+      fs.writeFileSync(
+        rcFile,
+        JSON.stringify({ projects: { default: "update" } }),
+      );
+      rcWatcher.fireChange(vscode.Uri.file(rcFile));
+      assert.deepEqual(
+        broker.sentLogs[broker.sentLogs.length - 1]?.args[0].firebaseRC.value
+          .projects,
+        { default: "update" },
+      );
 
-      const context = createFakeContext();
-      registerConfig(context, broker);
+      // Editing a non-selected config must NOT reload firebaseConfig.
+      const prevSentCount = broker.sentLogs.length;
+      fs.writeFileSync(
+        subConfigPath,
+        JSON.stringify({ emulators: { auth: { port: 7777 } } }),
+      );
+      configWatcher.fireChange(vscode.Uri.file(subConfigPath));
+      assert.equal(broker.sentLogs.length, prevSentCount);
+      assert.equal(
+        firebaseConfig.value?.requireValue?.get("emulators.auth.port"),
+        9000,
+      );
 
-      const rcListeners = watcherListeners[".firebaserc"]!;
-      const rcFile = path.join(dir, ".firebaserc");
-      const configListeners = watcherListeners["firebase.json"]!;
-      const configFile = path.join(dir, "firebase.json");
+      // Editing the selected config MUST reload firebaseConfig.
+      fs.writeFileSync(
+        rootConfigPath,
+        JSON.stringify({ emulators: { auth: { port: 9123 } } }),
+      );
+      configWatcher.fireChange(vscode.Uri.file(rootConfigPath));
+      assert.equal(
+        firebaseConfig.value?.requireValue?.get("emulators.auth.port"),
+        9123,
+      );
 
-      function testEvent(
-        index: number,
-        file: string,
-        content: string,
-        fireWatcher: () => void,
-      ) {
-        assert.equal(broker.sentLogs.length, index);
-
-        fs.writeFileSync(file, content);
-        fireWatcher();
-
-        assert.equal(broker.sentLogs.length, index + 1);
-      }
-
-      function testRcEvent(
-        event: "create" | "update" | "delete",
-        index: number,
-      ) {
-        testEvent(
-          index,
-          rcFile,
-          JSON.stringify({ projects: { default: event } }),
-          () => rcListeners[event]!(vscode.Uri.file(rcFile)),
-        );
-
-        assert.deepEqual(broker.sentLogs[index].args[0].firebaseRC.projects, {
-          default: event,
-        });
-      }
-
-      function testConfigEvent(
-        event: "create" | "update" | "delete",
-        index: number,
-      ) {
-        testEvent(
-          index,
-          configFile,
-          JSON.stringify({ emulators: { auth: { port: index } } }),
-          () => configListeners[event]!(vscode.Uri.file(configFile)),
-        );
-
-        assert.deepEqual(broker.sentLogs[index].args[0].firebaseJson, {
-          emulators: { auth: { port: index } },
-        });
-      }
-
-      testRcEvent("create", 0);
-      testRcEvent("update", 1);
-
-      testConfigEvent("create", 2);
-      testConfigEvent("update", 3);
+      // Deleting the selected config switches to sub/firebase.json.
+      fs.unlinkSync(rootConfigPath);
+      configWatcher.fireDelete(vscode.Uri.file(rootConfigPath));
+      assert.equal(
+        firebaseConfig.value?.requireValue?.get("emulators.auth.port"),
+        7777,
+      );
     },
   );
 
@@ -614,8 +629,9 @@ firebaseSuite("registerConfig", () => {
       firebaseConfig: { emulators: { auth: { port: 9399 } } },
     });
 
-    const context = createFakeContext();
-    registerConfig(context, broker);
+    const context = createContext();
+    await registerConfig(context, broker);
+    broker.sentLogs.length = 0;
 
     broker.simulateOn("getInitialData");
 
@@ -625,18 +641,24 @@ firebaseSuite("registerConfig", () => {
         args: [
           {
             firebaseJson: {
-              emulators: {
-                auth: {
-                  port: 9399,
+              value: {
+                emulators: {
+                  auth: {
+                    port: 9399,
+                  },
                 },
               },
+              error: undefined,
             },
             firebaseRC: {
-              etags: {},
-              projects: {
-                default: "my-project",
+              value: {
+                etags: {},
+                projects: {
+                  default: "my-project",
+                },
+                targets: {},
               },
-              targets: {},
+              error: undefined,
             },
           },
         ],

@@ -16,7 +16,7 @@ const getTestFiles = () =>
         }
         const testFiles = {};
         for (const file of files) {
-          const fileName = path.parse(file).name;
+          const fileName = file.replace(/\.ts$/, "").replace(/[\\/]/g, ".");
           testFiles[fileName] = path.resolve(__dirname, "suite", file);
         }
         resolve(testFiles);

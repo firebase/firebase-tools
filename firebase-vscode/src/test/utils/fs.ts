@@ -27,7 +27,7 @@ export function createTemporaryDirectory(
   const absoluteDir = path.normalize(path.join(process.cwd(), relativeDir));
 
   fs.mkdirSync(absoluteDir, { recursive: true });
-  addTearDown(() => fs.rmSync(absoluteDir, { recursive: true }));
+  addTearDown(() => fs.rmSync(absoluteDir, { recursive: true, force: true }));
 
   return absoluteDir;
 }
