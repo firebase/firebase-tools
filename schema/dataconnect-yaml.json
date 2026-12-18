@@ -34,6 +34,7 @@
     "httpGraphql": {
       "additionalProperties": false,
       "type": "object",
+      "required": ["uri"],
       "properties": {
         "uri": {
           "type": "string",
@@ -50,6 +51,7 @@
         {
           "additionalProperties": false,
           "type": "object",
+          "maxProperties": 1,
           "properties": {
             "postgresql": {
               "$ref": "#/definitions/postgresql"

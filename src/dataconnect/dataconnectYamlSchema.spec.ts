@@ -33,6 +33,18 @@ describe("schema/dataconnect-yaml.json", () => {
     expect(validate(config), JSON.stringify(validate.errors)).to.be.true;
   });
 
+  it("rejects an HTTP GraphQL datasource without a URI", () => {
+    const datasource = { httpGraphql: { timeout: httpGraphql.timeout } };
+    expect(validate({ ...service, schemas: [primary, { ...resolver, datasource }] })).to.be.false;
+    expect(validate.errors?.[0]?.keyword).to.equal("required");
+  });
+
+  it("rejects PostgreSQL and HTTP GraphQL in the same datasource", () => {
+    const datasource = { ...primary.datasource, httpGraphql };
+    expect(validate({ ...service, schemas: [{ ...primary, datasource }] })).to.be.false;
+    expect(validate.errors?.[0]?.keyword).to.equal("maxProperties");
+  });
+
   it("rejects unknown HTTP GraphQL properties", () => {
     const datasource = { httpGraphql: { ...httpGraphql, timout: "5s" } };
     expect(validate({ ...service, schemas: [primary, { ...resolver, datasource }] })).to.be.false;
