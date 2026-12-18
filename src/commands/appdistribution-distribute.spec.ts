@@ -2,10 +2,10 @@ import { expect } from "chai";
 import * as fs from "fs-extra";
 import * as sinon from "sinon";
 
-import { command } from "./appdistribution-distribute";
+import { command, CREATE_RELEASE_TEST_CONCURRENCY } from "./appdistribution-distribute";
 import { AppDistributionClient } from "../appdistribution/client";
 import * as distribution from "../appdistribution/distribution";
-import { IntegrationState, Release } from "../appdistribution/types";
+import { IntegrationState, Release, ReleaseTest } from "../appdistribution/types";
 import * as auth from "../auth";
 import * as utils from "../utils";
 
@@ -26,6 +26,7 @@ describe("appdistribution:distribute", () => {
   let uploadStub: sinon.SinonStub;
   let updateReleaseNotesStub: sinon.SinonStub;
   let distributeStub: sinon.SinonStub;
+  let createReleaseTestStub: sinon.SinonStub;
   let awaitTestResultsStub: sinon.SinonStub;
 
   beforeEach(() => {
@@ -46,10 +47,12 @@ describe("appdistribution:distribute", () => {
       integrationState: IntegrationState.INTEGRATED,
       testCertificate: null,
     });
-    sandbox.stub(AppDistributionClient.prototype, "createReleaseTest").resolves({
-      name: "test-runs/test-id",
-      deviceExecutions: [],
-    });
+    createReleaseTestStub = sandbox
+      .stub(AppDistributionClient.prototype, "createReleaseTest")
+      .resolves({
+        name: "test-runs/test-id",
+        deviceExecutions: [],
+      });
     awaitTestResultsStub = sandbox.stub(distribution, "awaitTestResults").resolves();
   });
 
@@ -164,6 +167,62 @@ describe("appdistribution:distribute", () => {
     });
 
     expect(result).to.deep.equal(release);
+    expect(awaitTestResultsStub).not.to.have.been.called;
+  });
+
+  it("limits concurrent createReleaseTest requests when running multiple test cases", async () => {
+    const testCaseIds = Array.from({ length: 12 }, (_, i) => `tc-${i + 1}`);
+    let inFlight = 0;
+    let maxInFlight = 0;
+
+    createReleaseTestStub.callsFake(
+      async (
+        _releaseName: string,
+        _devices: unknown,
+        opts?: { testCaseName?: string },
+      ): Promise<ReleaseTest> => {
+        inFlight++;
+        maxInFlight = Math.max(maxInFlight, inFlight);
+        await new Promise((resolve) => setTimeout(resolve, 10));
+        inFlight--;
+        return {
+          name: `test-runs/${opts?.testCaseName}`,
+          deviceExecutions: [],
+        };
+      },
+    );
+
+    await command.runner()("app.apk", {
+      app,
+      token: "test-token",
+      json: true,
+      testDevices: "model=shiba,version=34,locale=en_US,orientation=portrait",
+      testCaseIds: testCaseIds.join(","),
+    });
+
+    expect(createReleaseTestStub.callCount).to.equal(12);
+    expect(maxInFlight).to.be.greaterThan(1);
+    expect(maxInFlight).to.be.at.most(CREATE_RELEASE_TEST_CONCURRENCY);
+    expect(awaitTestResultsStub).to.have.been.calledOnce;
+    const passedTests = awaitTestResultsStub.firstCall.args[0] as ReleaseTest[];
+    expect(passedTests).to.have.lengthOf(12);
+    expect(passedTests.map((t) => t.name)).to.deep.equal(
+      testCaseIds.map((id) => `test-runs/projects/123456789/apps/${app}/testCases/${id}`),
+    );
+  });
+
+  it("propagates a createReleaseTest failure when running multiple test cases", async () => {
+    createReleaseTestStub.onSecondCall().rejects(new Error("create test failed"));
+
+    await expect(
+      command.runner()("app.apk", {
+        app,
+        token: "test-token",
+        json: true,
+        testDevices: "model=shiba,version=34,locale=en_US,orientation=portrait",
+        testCaseIds: "tc-1,tc-2,tc-3",
+      }),
+    ).to.be.rejectedWith("create test failed");
     expect(awaitTestResultsStub).not.to.have.been.called;
   });
 });
