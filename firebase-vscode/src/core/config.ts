@@ -16,9 +16,9 @@ import { computed, effect } from "@preact/signals-react";
 
 const NODE_MODULES_GLOB = "**/node_modules";
 
-const allFirebaseConfigsUris = globalSignal<Array<vscode.Uri>>([]);
+export const allFirebaseConfigsUris = globalSignal<Array<vscode.Uri>>([]);
 
-const selectedFirebaseConfigUri = globalSignal<vscode.Uri | undefined>(
+export const selectedFirebaseConfigUri = globalSignal<vscode.Uri | undefined>(
   undefined,
 );
 
@@ -172,7 +172,9 @@ async function registerFirebaseConfig(
   broker: ExtensionBrokerImpl,
 ) {
   const firebaseJsonPattern = "**/firebase.json";
-  allFirebaseConfigsUris.value = await findFiles(firebaseJsonPattern);
+  allFirebaseConfigsUris.value = _sortConfigUris(
+    await findFiles(firebaseJsonPattern),
+  );
 
   const configWatcher = await _createWatcher(firebaseJsonPattern);
   // Track the URI of any firebase.json in the project.
@@ -181,10 +183,10 @@ async function registerFirebaseConfig(
 
     // We don't listen to changes here, as we'll only watch the selected config.
     configWatcher.onDidCreate((addedUri) => {
-      allFirebaseConfigsUris.value = [
+      allFirebaseConfigsUris.value = _sortConfigUris([
         ...allFirebaseConfigsUris.value,
         addedUri,
-      ];
+      ]);
     });
     configWatcher.onDidDelete((deletedUri) => {
       allFirebaseConfigsUris.value = allFirebaseConfigsUris.value.filter(
@@ -359,6 +361,89 @@ export function _buildExcludeGlob(
     return NODE_MODULES_GLOB;
   }
   return `{${[NODE_MODULES_GLOB, ...patterns].join(",")}}`;
+}
+
+function getOwningWorkspaceFolder(uri: vscode.Uri): {
+  folder?: vscode.WorkspaceFolder;
+  index: number;
+} {
+  const folders = workspace.value?.workspaceFolders ?? [];
+  const normalizedTarget = path.normalize(uri.fsPath);
+  let bestMatch:
+    | { folder: vscode.WorkspaceFolder; index: number; len: number }
+    | undefined;
+
+  for (let i = 0; i < folders.length; i++) {
+    const folder = folders[i];
+    const folderPath = path.normalize(folder.uri.fsPath);
+    const rel = path.relative(folderPath, normalizedTarget);
+    if (rel === "" || (!rel.startsWith("..") && !path.isAbsolute(rel))) {
+      if (!bestMatch || folderPath.length > bestMatch.len) {
+        bestMatch = {
+          folder,
+          index: folder.index ?? i,
+          len: folderPath.length,
+        };
+      }
+    }
+  }
+
+  if (bestMatch) {
+    return { folder: bestMatch.folder, index: bestMatch.index };
+  }
+  return { folder: undefined, index: Number.MAX_SAFE_INTEGER };
+}
+
+/** @internal */
+export function _sortConfigUris(uris: readonly vscode.Uri[]): vscode.Uri[] {
+  const deduped = new Map<string, vscode.Uri>();
+  for (const uri of uris) {
+    const key = path.normalize(uri.fsPath);
+    if (!deduped.has(key)) {
+      deduped.set(key, uri);
+    }
+  }
+
+  const entries = Array.from(deduped.values()).map((uri) => {
+    const { folder, index } = getOwningWorkspaceFolder(uri);
+    const baseDir = folder?.uri.fsPath;
+    let depth = Number.MAX_SAFE_INTEGER;
+    let relKey = uri.fsPath;
+    if (baseDir) {
+      const relDir = path.relative(baseDir, path.dirname(uri.fsPath));
+      depth =
+        relDir === "" || relDir === "."
+          ? 0
+          : relDir.split(path.sep).filter(Boolean).length;
+      const relFile = path.relative(baseDir, uri.fsPath);
+      relKey = relFile.split(path.sep).join("/");
+    }
+    return { uri, depth, folderIndex: index, relKey };
+  });
+
+  entries.sort((a, b) => {
+    if (a.depth !== b.depth) {
+      return a.depth - b.depth;
+    }
+    if (a.folderIndex !== b.folderIndex) {
+      return a.folderIndex - b.folderIndex;
+    }
+    if (a.relKey < b.relKey) {
+      return -1;
+    }
+    if (a.relKey > b.relKey) {
+      return 1;
+    }
+    if (a.uri.fsPath < b.uri.fsPath) {
+      return -1;
+    }
+    if (a.uri.fsPath > b.uri.fsPath) {
+      return 1;
+    }
+    return 0;
+  });
+
+  return entries.map((e) => e.uri);
 }
 
 export function getRootFolders() {

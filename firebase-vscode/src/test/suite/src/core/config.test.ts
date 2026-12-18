@@ -5,13 +5,16 @@ import * as fs from "fs";
 import {
   _buildExcludeGlob,
   _createWatcher,
-  getConfigPath,
   _readFirebaseConfig,
   _readRC,
+  _sortConfigUris,
+  allFirebaseConfigsUris,
   firebaseConfig,
   firebaseRC,
+  getConfigPath,
   getRootFolders,
   registerConfig,
+  selectedFirebaseConfigUri,
 } from "../../../../core/config";
 import { firebaseSuite, firebaseTest } from "../../../utils/test_hooks";
 import { createFake, createFakeContext, mock } from "../../../utils/mock";
@@ -264,6 +267,49 @@ firebaseSuite("_buildExcludeGlob", () => {
           "**/*.{log,tmp}": true,
         }),
         "{**/node_modules,**/.worktrees}",
+      );
+    },
+  );
+});
+
+firebaseSuite("_sortConfigUris", () => {
+  teardown(() => resetGlobals());
+
+  firebaseTest(
+    "sorts root before .a/ and aaa/, dedupes, and preserves multi-root folder order",
+    () => {
+      const ws = setupMockTestWorkspaces(
+        { debugLabel: "z-first" },
+        { debugLabel: "a-second" },
+      );
+      const dirA = ws.byIndex(0)!.path;
+      const dirB = ws.byIndex(1)!.path;
+
+      const dotNestedA = vscode.Uri.file(path.join(dirA, ".a/firebase.json"));
+      const alphaNestedA = vscode.Uri.file(
+        path.join(dirA, "aaa/firebase.json"),
+      );
+      const deepA = vscode.Uri.file(path.join(dirA, ".a/nested/firebase.json"));
+      const rootB = vscode.Uri.file(path.join(dirB, "firebase.json"));
+      const rootA = vscode.Uri.file(path.join(dirA, "firebase.json"));
+
+      const sorted = _sortConfigUris([
+        deepA,
+        dotNestedA,
+        rootB,
+        alphaNestedA,
+        rootA,
+        rootA,
+      ]);
+      assert.deepEqual(
+        sorted.map((u) => u.fsPath),
+        [
+          rootA.fsPath,
+          rootB.fsPath,
+          dotNestedA.fsPath,
+          alphaNestedA.fsPath,
+          deepA.fsPath,
+        ],
       );
     },
   );
@@ -618,6 +664,66 @@ firebaseSuite("registerConfig", () => {
       assert.equal(
         firebaseConfig.value?.requireValue?.get("emulators.auth.port"),
         7777,
+      );
+    },
+  );
+
+  firebaseTest(
+    "prefers the shallowest firebase.json even when nested paths sort first alphabetically",
+    async () => {
+      const broker = createTestBroker();
+      const ws = setupMockTestWorkspaces({
+        firebaseConfig: { emulators: { auth: { port: 9001 } } },
+        files: {
+          ".a/firebase.json": JSON.stringify({
+            emulators: { auth: { port: 9002 } },
+          }),
+          "aaa/firebase.json": JSON.stringify({
+            emulators: { auth: { port: 9003 } },
+          }),
+        },
+      });
+      const root = ws.byIndex(0)!.path;
+
+      const context = createContext();
+      await registerConfig(context, broker);
+
+      assert.equal(
+        selectedFirebaseConfigUri.value?.fsPath,
+        path.join(root, "firebase.json"),
+      );
+      assert.equal(
+        firebaseConfig.value?.requireValue?.get("emulators.auth.port"),
+        9001,
+      );
+      assert.deepEqual(
+        allFirebaseConfigsUris.value.map((u) => u.fsPath),
+        [
+          path.join(root, "firebase.json"),
+          path.join(root, ".a/firebase.json"),
+          path.join(root, "aaa/firebase.json"),
+        ],
+      );
+
+      // Creating a shallower/new config keeps the list sorted and deduped.
+      const configWatcher = ws.watchers.find(
+        (w) => w.pattern === "**/firebase.json",
+      );
+      assert.ok(configWatcher);
+      const bConfig = path.join(root, "b/firebase.json");
+      fs.mkdirSync(path.dirname(bConfig), { recursive: true });
+      fs.writeFileSync(bConfig, JSON.stringify({}));
+      configWatcher.fireCreate(vscode.Uri.file(bConfig));
+      configWatcher.fireCreate(vscode.Uri.file(bConfig));
+
+      assert.deepEqual(
+        allFirebaseConfigsUris.value.map((u) => u.fsPath),
+        [
+          path.join(root, "firebase.json"),
+          path.join(root, ".a/firebase.json"),
+          path.join(root, "aaa/firebase.json"),
+          bConfig,
+        ],
       );
     },
   );
