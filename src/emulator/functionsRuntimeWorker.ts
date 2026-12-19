@@ -42,22 +42,28 @@ const FREE_WORKER_KEY = "~free~";
 export class RuntimeWorker {
   readonly id: string;
   readonly triggerKey: string;
+  readonly maxConcurrency: number;
 
   stateEvents: EventEmitter = new EventEmitter();
+  capacityEvents: EventEmitter = new EventEmitter();
 
   private logListeners: Array<LogListener> = [];
   private logger: EmulatorLogger;
   private _state: RuntimeWorkerState = RuntimeWorkerState.CREATED;
+  private activeRequests = 0;
+  private killed = false;
 
   constructor(
     triggerId: string | undefined,
     readonly runtime: FunctionsRuntimeInstance,
     readonly extensionLogInfo: ExtensionLogInfo,
     readonly timeoutSeconds?: number,
+    maxConcurrency = 1,
   ) {
     this.id = randomUUID();
     this.triggerKey = triggerId || FREE_WORKER_KEY;
     this.runtime = runtime;
+    this.maxConcurrency = Math.max(1, maxConcurrency);
 
     const childProc = this.runtime.process;
     let msgBuffer = "";
@@ -87,7 +93,10 @@ export class RuntimeWorker {
 
     childProc.on("exit", () => {
       this.logDebug("exited");
+      this.activeRequests = 0;
       this.state = RuntimeWorkerState.FINISHED;
+      this.capacityEvents.emit("finished");
+      this.capacityEvents.removeAllListeners();
     });
   }
 
@@ -115,6 +124,49 @@ export class RuntimeWorker {
     this.state = RuntimeWorkerState.IDLE;
   }
 
+  get activeRequestCount(): number {
+    return this.activeRequests;
+  }
+
+  hasCapacity(): boolean {
+    if (this.killed) {
+      return false;
+    }
+    return (
+      (this.state === RuntimeWorkerState.IDLE || this.state === RuntimeWorkerState.BUSY) &&
+      this.activeRequests < this.maxConcurrency
+    );
+  }
+
+  reserveSlot(): boolean {
+    if (!this.hasCapacity()) {
+      return false;
+    }
+    this.activeRequests++;
+    if (this.state === RuntimeWorkerState.IDLE) {
+      this.state = RuntimeWorkerState.BUSY;
+    }
+    return true;
+  }
+
+  releaseSlot(): void {
+    if (this.activeRequests > 0) {
+      this.activeRequests--;
+    }
+    if (this.activeRequests === 0) {
+      if (this.state === RuntimeWorkerState.BUSY) {
+        this.state = RuntimeWorkerState.IDLE;
+      } else if (this.state === RuntimeWorkerState.FINISHING) {
+        this.logDebug(`IDLE --> FINISHING`);
+        this.killed = true;
+        this.runtime.process.kill();
+      }
+    }
+    if (this.hasCapacity()) {
+      this.capacityEvents.emit("available");
+    }
+  }
+
   sendDebugMsg(debug: FunctionsRuntimeBundle["debug"]): Promise<void> {
     return new Promise((resolve, reject) => {
       this.runtime.process.send(JSON.stringify(debug), (err) => {
@@ -132,13 +184,19 @@ export class RuntimeWorker {
     resp: http.ServerResponse,
     body?: unknown,
     debug?: boolean,
+    slotReserved = false,
   ): Promise<void> {
     if (this.triggerKey !== FREE_WORKER_KEY) {
       this.logInfo(`Beginning execution of "${this.triggerKey}"`);
     }
     const startHrTime = process.hrtime();
 
-    this.state = RuntimeWorkerState.BUSY;
+    if (!slotReserved) {
+      this.activeRequests++;
+      if (this.state === RuntimeWorkerState.IDLE) {
+        this.state = RuntimeWorkerState.BUSY;
+      }
+    }
     const onFinish = (): void => {
       if (this.triggerKey !== FREE_WORKER_KEY) {
         const elapsedHrTime = process.hrtime(startHrTime);
@@ -149,12 +207,7 @@ export class RuntimeWorker {
         );
       }
 
-      if (this.state === RuntimeWorkerState.BUSY) {
-        this.state = RuntimeWorkerState.IDLE;
-      } else if (this.state === RuntimeWorkerState.FINISHING) {
-        this.logDebug(`IDLE --> FINISHING`);
-        this.runtime.process.kill();
-      }
+      this.releaseSlot();
     };
     return new Promise((resolve) => {
       const reqOpts = {
@@ -200,6 +253,10 @@ export class RuntimeWorker {
         resp.writeHead(500);
         resp.write(JSON.stringify(err));
         resp.end();
+        if (this.activeRequests > 0) {
+          this.activeRequests--;
+        }
+        this.killed = true;
         this.runtime.process.kill();
         resolve();
       });
@@ -297,8 +354,13 @@ export class RuntimeWorker {
 
 export class RuntimeWorkerPool {
   private readonly workers: Map<string, Array<RuntimeWorker>> = new Map();
+  private readonly startingWorkers: Map<string, number> = new Map();
+  private readonly waiters: Map<string, Array<() => void>> = new Map();
 
-  constructor(private mode: FunctionsExecutionMode = FunctionsExecutionMode.AUTO) {}
+  constructor(
+    private mode: FunctionsExecutionMode = FunctionsExecutionMode.AUTO,
+    private onAvailabilityChange?: () => void,
+  ) {}
 
   getKey(triggerId: string | undefined, runtime?: Runtime): string {
     if (this.mode === FunctionsExecutionMode.SEQUENTIAL) {
@@ -349,13 +411,97 @@ export class RuntimeWorkerPool {
   }
 
   /**
-   * Determine if the pool has idle workers ready to accept work for the given triggerId;
+   * Determine if the pool has workers with capacity to accept work for the given triggerId.
    *
    * @param triggerId
    */
   readyForWork(triggerId: string | undefined, runtime?: Runtime): boolean {
     const idleWorker = this.getIdleWorker(triggerId, runtime);
     return !!idleWorker;
+  }
+
+  /**
+   * Determine whether a new worker can be started for the given trigger without exceeding maxInstances.
+   */
+  canStartWorker(trigger: EmulatedTriggerDefinition | undefined, runtime?: Runtime): boolean {
+    this.cleanUpWorkers();
+    const maxInstances =
+      trigger?.maxInstances && trigger.maxInstances > 0 ? trigger.maxInstances : undefined;
+    if (maxInstances === undefined || this.mode === FunctionsExecutionMode.SEQUENTIAL) {
+      return true;
+    }
+    const key = this.getKey(trigger?.id, runtime);
+    const activeCount =
+      this.getTriggerWorkers(trigger?.id, runtime).length + (this.startingWorkers.get(key) || 0);
+    return activeCount < maxInstances;
+  }
+
+  /**
+   * Determine whether the pool currently has capacity or can spawn a new worker for the given trigger.
+   */
+  canAcceptWork(trigger: EmulatedTriggerDefinition | undefined, runtime?: Runtime): boolean {
+    return !!this.getIdleWorker(trigger?.id, runtime) || this.canStartWorker(trigger, runtime);
+  }
+
+  /**
+   * Acquire a worker with a reserved concurrency slot, starting a new worker if allowed
+   * or waiting for capacity when maxInstances has been reached.
+   */
+  async acquireWorker(opts: {
+    trigger: EmulatedTriggerDefinition | undefined;
+    runtime?: Runtime;
+    startWorker: () => Promise<RuntimeWorker>;
+  }): Promise<RuntimeWorker> {
+    const { trigger, runtime, startWorker } = opts;
+    const key = this.getKey(trigger?.id, runtime);
+    while (true) {
+      const existing = this.getIdleWorker(trigger?.id, runtime);
+      if (existing && existing.reserveSlot()) {
+        return existing;
+      }
+
+      if (this.canStartWorker(trigger, runtime)) {
+        this.startingWorkers.set(key, (this.startingWorkers.get(key) || 0) + 1);
+        try {
+          const worker = await startWorker();
+          if (worker.reserveSlot()) {
+            return worker;
+          }
+        } finally {
+          const remaining = (this.startingWorkers.get(key) || 1) - 1;
+          if (remaining <= 0) {
+            this.startingWorkers.delete(key);
+          } else {
+            this.startingWorkers.set(key, remaining);
+          }
+          this.notifyAvailability(key);
+        }
+      }
+
+      await this.waitForAvailability(key);
+    }
+  }
+
+  /**
+   * Submit request to a worker that already has a reserved slot.
+   */
+  async submitWorkerRequest(opts: {
+    worker: RuntimeWorker;
+    req: http.RequestOptions;
+    resp: http.ServerResponse;
+    body: unknown;
+    debug?: FunctionsRuntimeBundle["debug"];
+  }): Promise<void> {
+    const { worker, req, resp, body, debug } = opts;
+    if (debug) {
+      try {
+        await worker.sendDebugMsg(debug);
+      } catch (err: unknown) {
+        worker.releaseSlot();
+        throw err;
+      }
+    }
+    return worker.request(req, resp, body, !!debug, true);
   }
 
   /**
@@ -378,15 +524,12 @@ export class RuntimeWorkerPool {
   ): Promise<void> {
     this.log(`submitRequest(triggerId=${triggerId})`);
     const worker = this.getIdleWorker(triggerId, runtime);
-    if (!worker) {
+    if (!worker || !worker.reserveSlot()) {
       throw new FirebaseError(
         "Internal Error: can't call submitRequest without checking for idle workers",
       );
     }
-    if (debug) {
-      await worker.sendDebugMsg(debug);
-    }
-    return worker.request(req, resp, body, !!debug);
+    return this.submitWorkerRequest({ worker, req, resp, body, debug });
   }
 
   getIdleWorker(triggerId: string | undefined, runtime?: Runtime): RuntimeWorker | undefined {
@@ -397,13 +540,20 @@ export class RuntimeWorkerPool {
       return;
     }
 
+    let bestWorker: RuntimeWorker | undefined;
     for (const worker of triggerWorkers) {
+      if (!worker.hasCapacity()) {
+        continue;
+      }
       if (worker.state === RuntimeWorkerState.IDLE) {
         return worker;
       }
+      if (!bestWorker || worker.activeRequestCount < bestWorker.activeRequestCount) {
+        bestWorker = worker;
+      }
     }
 
-    return;
+    return bestWorker;
   }
 
   /**
@@ -423,12 +573,25 @@ export class RuntimeWorkerPool {
     //   (1) This is a diagnostic call without trigger id OR
     //   (2) If in SEQUENTIAL execution mode
     const disableTimeout = !trigger?.id || this.mode === FunctionsExecutionMode.SEQUENTIAL;
+    const maxConcurrency =
+      this.mode === FunctionsExecutionMode.SEQUENTIAL ||
+      trigger?.platform === "gcfv1" ||
+      !trigger?.concurrency ||
+      trigger.concurrency < 1
+        ? 1
+        : trigger.concurrency;
     const worker = new RuntimeWorker(
       trigger?.id,
       runtime,
       extensionLogInfo,
       disableTimeout ? undefined : trigger?.timeoutSeconds,
+      maxConcurrency,
     );
+    worker.capacityEvents.on("available", () => this.notifyAvailability(key));
+    worker.capacityEvents.on("finished", () => {
+      this.cleanUpWorkers();
+      this.notifyAvailability(key);
+    });
 
     const keyWorkers = this.getTriggerWorkers(trigger?.id, runtimeType);
     keyWorkers.push(worker);
@@ -464,6 +627,25 @@ export class RuntimeWorkerPool {
       }
       this.setTriggerWorkers(key, notDoneWorkers);
     }
+  }
+
+  private waitForAvailability(key: string): Promise<void> {
+    return new Promise((resolve) => {
+      const queue = this.waiters.get(key) || [];
+      queue.push(resolve);
+      this.waiters.set(key, queue);
+    });
+  }
+
+  private notifyAvailability(key: string): void {
+    const queue = this.waiters.get(key);
+    if (queue && queue.length > 0) {
+      this.waiters.delete(key);
+      for (const resolve of queue) {
+        resolve();
+      }
+    }
+    this.onAvailabilityChange?.();
   }
 
   private log(msg: string): void {

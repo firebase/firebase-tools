@@ -81,13 +81,17 @@ class WorkerStateCounter {
   }
 }
 
-function mockTrigger(id: string): EmulatedTriggerDefinition {
+function mockTrigger(
+  id: string,
+  overrides: Partial<EmulatedTriggerDefinition> = {},
+): EmulatedTriggerDefinition {
   return {
     id,
     name: id,
     entryPoint: id,
     region: "us-central1",
     platform: "gcfv2",
+    ...overrides,
   };
 }
 
@@ -319,6 +323,198 @@ describe("FunctionsRuntimeWorker", () => {
 
       expect(pool.readyForWork(triggerId1)).to.be.true;
       expect(pool.readyForWork(triggerId2)).to.be.true;
+    });
+
+    it("routes concurrent requests to the same worker up to trigger concurrency", async () => {
+      const pool = new RuntimeWorkerPool();
+      const trigger = mockTrigger("region-concurrent", { concurrency: 3, maxInstances: 1 });
+
+      const activeResolvers: Array<() => void> = [];
+      requestStub.callsFake((_options: unknown, callback: (res: PassThrough) => void) => {
+        const mockRes = new PassThrough();
+        (mockRes as unknown as { statusCode: number }).statusCode = 200;
+        (mockRes as unknown as { headers: Record<string, string> }).headers = {};
+        const mockReq = new PassThrough();
+        process.nextTick(() => {
+          callback(mockRes);
+          activeResolvers.push(() => {
+            mockRes.push("ok");
+            mockRes.push(null);
+          });
+        });
+        return mockReq as unknown as http.ClientRequest;
+      });
+
+      let startCalls = 0;
+      const startWorker = async (): Promise<RuntimeWorker> => {
+        startCalls++;
+        const w = pool.addWorker(trigger, new MockRuntimeInstance(), {});
+        w.readyForWork();
+        return w;
+      };
+
+      const w1 = await pool.acquireWorker({ trigger, startWorker });
+      const w2 = await pool.acquireWorker({ trigger, startWorker });
+      const w3 = await pool.acquireWorker({ trigger, startWorker });
+      expect(startCalls).to.equal(1);
+      expect(w1).to.equal(w2);
+      expect(w2).to.equal(w3);
+      expect(w1.activeRequestCount).to.equal(3);
+      expect(w1.hasCapacity()).to.be.false;
+      expect(pool.canAcceptWork(trigger)).to.be.false;
+
+      // Fourth request queues until one of the three completes.
+      let fourthAcquired = false;
+      const fourthPromise = pool.acquireWorker({ trigger, startWorker }).then((w) => {
+        fourthAcquired = true;
+        return w;
+      });
+
+      const p1 = pool.submitWorkerRequest({
+        worker: w1,
+        req: { method: "GET", path: "/" },
+        resp: httpMocks.createResponse({ eventEmitter: EventEmitter }),
+        body: undefined,
+      });
+      const p2 = pool.submitWorkerRequest({
+        worker: w2,
+        req: { method: "GET", path: "/" },
+        resp: httpMocks.createResponse({ eventEmitter: EventEmitter }),
+        body: undefined,
+      });
+      const p3 = pool.submitWorkerRequest({
+        worker: w3,
+        req: { method: "GET", path: "/" },
+        resp: httpMocks.createResponse({ eventEmitter: EventEmitter }),
+        body: undefined,
+      });
+
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      expect(activeResolvers).to.have.lengthOf(3);
+      expect(fourthAcquired).to.be.false;
+
+      // Complete first request -> fourth request should acquire the freed slot on the same worker.
+      activeResolvers[0]();
+      await p1;
+      const w4 = await fourthPromise;
+      expect(fourthAcquired).to.be.true;
+      expect(w4).to.equal(w1);
+      expect(startCalls).to.equal(1);
+
+      const p4 = pool.submitWorkerRequest({
+        worker: w4,
+        req: { method: "GET", path: "/" },
+        resp: httpMocks.createResponse({ eventEmitter: EventEmitter }),
+        body: undefined,
+      });
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      activeResolvers[1]();
+      activeResolvers[2]();
+      activeResolvers[3]();
+      await Promise.all([p2, p3, p4]);
+
+      expect(w1.state).to.equal(RuntimeWorkerState.IDLE);
+      expect(w1.activeRequestCount).to.equal(0);
+    });
+
+    it("enforces maxInstances during concurrent cold starts and scales up to maxInstances", async () => {
+      const pool = new RuntimeWorkerPool();
+      const trigger = mockTrigger("region-maxinst", { concurrency: 1, maxInstances: 2 });
+
+      let startCalls = 0;
+      const startWorker = async (): Promise<RuntimeWorker> => {
+        startCalls++;
+        await new Promise((resolve) => setTimeout(resolve, 15));
+        const w = pool.addWorker(trigger, new MockRuntimeInstance(), {});
+        w.readyForWork();
+        return w;
+      };
+
+      const acquire1 = pool.acquireWorker({ trigger, startWorker });
+      const acquire2 = pool.acquireWorker({ trigger, startWorker });
+      let thirdResolved = false;
+      const acquire3 = pool.acquireWorker({ trigger, startWorker }).then((w) => {
+        thirdResolved = true;
+        return w;
+      });
+
+      const [w1, w2] = await Promise.all([acquire1, acquire2]);
+      expect(startCalls).to.equal(2);
+      expect(w1).to.not.equal(w2);
+      expect(pool.getTriggerWorkers(trigger.id)).to.have.lengthOf(2);
+      expect(thirdResolved).to.be.false;
+
+      w1.releaseSlot();
+      const w3 = await acquire3;
+      expect(thirdResolved).to.be.true;
+      expect(w3).to.equal(w1);
+      expect(startCalls).to.equal(2);
+
+      w2.releaseSlot();
+      w3.releaseSlot();
+    });
+
+    it("wakes queued waiters if worker startup fails", async () => {
+      const pool = new RuntimeWorkerPool();
+      const trigger = mockTrigger("region-fail-start", { concurrency: 1, maxInstances: 1 });
+
+      let attempts = 0;
+      const startWorker = async (): Promise<RuntimeWorker> => {
+        attempts++;
+        await new Promise((resolve) => setTimeout(resolve, 10));
+        if (attempts === 1) {
+          throw new Error("startup failed");
+        }
+        const w = pool.addWorker(trigger, new MockRuntimeInstance(), {});
+        w.readyForWork();
+        return w;
+      };
+
+      const p1 = pool.acquireWorker({ trigger, startWorker }).then(
+        () => ({ ok: true }),
+        (err: Error) => ({ ok: false, err }),
+      );
+      const p2 = pool.acquireWorker({ trigger, startWorker });
+
+      const [r1, w2] = await Promise.all([p1, p2]);
+      expect(r1.ok).to.be.false;
+      expect(attempts).to.equal(2);
+      expect(w2.activeRequestCount).to.equal(1);
+      w2.releaseSlot();
+    });
+
+    it("keeps finishing worker alive during refresh until all concurrent slots complete", async () => {
+      const pool = new RuntimeWorkerPool();
+      const trigger = mockTrigger("region-refresh-conc", { concurrency: 2 });
+      const worker = pool.addWorker(trigger, new MockRuntimeInstance(), {});
+      worker.readyForWork();
+      const counter = new WorkerStateCounter(worker);
+
+      expect(worker.reserveSlot()).to.be.true;
+      expect(worker.reserveSlot()).to.be.true;
+      expect(worker.state).to.equal(RuntimeWorkerState.BUSY);
+
+      pool.refresh();
+      expect(worker.state).to.equal(RuntimeWorkerState.FINISHING);
+      expect(worker.hasCapacity()).to.be.false;
+
+      worker.releaseSlot();
+      expect(worker.state).to.equal(RuntimeWorkerState.FINISHING);
+
+      worker.releaseSlot();
+      expect(worker.state).to.equal(RuntimeWorkerState.FINISHED);
+      expect(counter.counts.FINISHING).to.equal(1);
+      expect(counter.counts.FINISHED).to.equal(1);
+    });
+
+    it("clamps concurrency to 1 in sequential mode even when trigger sets concurrency", () => {
+      const pool = new RuntimeWorkerPool(FunctionsExecutionMode.SEQUENTIAL);
+      const trigger = mockTrigger("region-seq", { concurrency: 10, maxInstances: 1 });
+      const worker = pool.addWorker(trigger, new MockRuntimeInstance(), {});
+      worker.readyForWork();
+
+      expect(worker.maxConcurrency).to.equal(1);
+      expect(pool.canStartWorker(trigger)).to.be.true;
     });
   });
 });
