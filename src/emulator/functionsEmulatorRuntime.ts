@@ -1,5 +1,6 @@
 import { CloudFunction, DeploymentOptions } from "firebase-functions";
 import * as express from "express";
+import * as Module from "module";
 import * as path from "path";
 import * as admin from "firebase-admin";
 import type { App } from "firebase-admin/app";
@@ -17,6 +18,16 @@ import { EventUtils } from "./events/types";
 interface RequestWithRawBody extends express.Request {
   rawBody: Buffer;
 }
+
+interface GcpMetadataModule {
+  setGCPResidency?: (value?: boolean | null) => void;
+}
+
+interface NodeModuleStatic {
+  _load: (request: string, parent: NodeModule | undefined, isMain: boolean) => unknown;
+}
+
+const GCP_METADATA_MODULE_RE = /(?:^|[\\/])gcp-metadata(?:[\\/]|$)/;
 
 let functionModule: any;
 let FUNCTION_TARGET_NAME: string;
@@ -376,6 +387,58 @@ function initializeNetworkFiltering(): void {
   });
 
   logDebug("Outgoing network have been stubbed.", results);
+}
+
+/**
+ * Forces gcp-metadata's GCP residency detection to false when METADATA_SERVER_DETECTION=none.
+ *
+ * The Functions Emulator sets K_SERVICE for Cloud Functions parity, which causes
+ * gcp-metadata's getGCPResidency() to return true even when METADATA_SERVER_DETECTION=none.
+ * google-auth-library's _checkIsGCE() checks getGCPResidency() before isAvailable(),
+ * short-circuiting the METADATA_SERVER_DETECTION=none check and querying 169.254.169.254.
+ */
+export function initializeGcpMetadataStubs(): (() => void) | undefined {
+  if (process.env.METADATA_SERVER_DETECTION?.trim().toLowerCase() !== "none") {
+    return undefined;
+  }
+
+  const patched = new WeakSet<object>();
+  const applyResidencyOverride = (mod: unknown): void => {
+    if (typeof mod !== "object" || mod === null || patched.has(mod)) {
+      return;
+    }
+    const gcpMetadata = mod as GcpMetadataModule;
+    if (typeof gcpMetadata.setGCPResidency === "function") {
+      gcpMetadata.setGCPResidency(false);
+      patched.add(mod);
+    }
+  };
+
+  for (const [cacheKey, cachedModule] of Object.entries(require.cache)) {
+    if (GCP_METADATA_MODULE_RE.test(cacheKey)) {
+      applyResidencyOverride(cachedModule?.exports);
+    }
+  }
+
+  const nodeModule = Module as unknown as NodeModuleStatic;
+  const originalLoad = nodeModule._load;
+  nodeModule._load = function (
+    request: string,
+    parent: NodeModule | undefined,
+    isMain: boolean,
+  ): unknown {
+    const loaded = originalLoad.call(this, request, parent, isMain);
+    if (GCP_METADATA_MODULE_RE.test(request)) {
+      applyResidencyOverride(loaded);
+    }
+    return loaded;
+  };
+
+  logDebug("GCP metadata residency override enabled (METADATA_SERVER_DETECTION=none).");
+
+  return () => {
+    nodeModule._load = originalLoad;
+  };
 }
 
 type HttpsHandler = (req: Request, resp: Response) => void;
@@ -752,6 +815,7 @@ async function initializeRuntime(): Promise<void> {
   }
 
   initializeNetworkFiltering();
+  initializeGcpMetadataStubs();
   await initializeFirebaseFunctionsStubs();
   await initializeFirebaseAdminStubs();
 }
