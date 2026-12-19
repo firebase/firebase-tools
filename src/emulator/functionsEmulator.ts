@@ -331,7 +331,7 @@ export class FunctionsEmulator implements EmulatorInstance {
       // return their runtime based on package.json if not specified in
       // firebase.json)
       const maybeNodeCodebases = this.staticBackends.filter(
-        (b) => !b.runtime || b.runtime.startsWith("node"),
+        (b) => !b.extensionInstanceId && (!b.runtime || b.runtime.startsWith("node")),
       );
       if (maybeNodeCodebases.length > 1 && typeof this.args.debugPort === "number") {
         throw new FirebaseError(
@@ -346,13 +346,24 @@ export class FunctionsEmulator implements EmulatorInstance {
 
     this.adminSdkConfig = { ...this.args.adminSdkConfig, projectId: this.args.projectId };
 
-    const mode = this.debugMode ? FunctionsExecutionMode.SEQUENTIAL : FunctionsExecutionMode.AUTO;
     this.workerPools = {};
     for (const backend of this.staticBackends) {
-      const pool = new RuntimeWorkerPool(mode);
+      const pool = new RuntimeWorkerPool(this.getExecutionMode(backend));
       this.workerPools[backend.codebase] = pool;
     }
-    this.workQueue = new WorkQueue(mode);
+    this.workQueue = new WorkQueue(
+      this.debugMode ? FunctionsExecutionMode.SEQUENTIAL : FunctionsExecutionMode.AUTO,
+    );
+  }
+
+  private shouldDebugBackend(backend: EmulatableBackend): boolean {
+    return this.debugMode && !backend.extensionInstanceId;
+  }
+
+  private getExecutionMode(backend: EmulatableBackend): FunctionsExecutionMode {
+    return this.shouldDebugBackend(backend)
+      ? FunctionsExecutionMode.SEQUENTIAL
+      : FunctionsExecutionMode.AUTO;
   }
 
   private async loadDynamicExtensionBackends(): Promise<void> {
@@ -361,7 +372,6 @@ export class FunctionsEmulator implements EmulatorInstance {
       const unfilteredBackends = this.args.extensionsEmulator.getDynamicExtensionBackends();
       this.dynamicBackends =
         this.args.extensionsEmulator.filterUnemulatedTriggers(unfilteredBackends);
-      const mode = this.debugMode ? FunctionsExecutionMode.SEQUENTIAL : FunctionsExecutionMode.AUTO;
       const credentialEnv = await getCredentialsEnvironment(
         this.args.account,
         this.logger,
@@ -371,13 +381,13 @@ export class FunctionsEmulator implements EmulatorInstance {
         backend.env = { ...credentialEnv, ...backend.env };
         if (this.workerPools[backend.codebase]) {
           // Make sure we don't have stale workers.
-          if (this.debugMode) {
+          if (this.shouldDebugBackend(backend)) {
             this.workerPools[backend.codebase].exit();
           } else {
             this.workerPools[backend.codebase].refresh();
           }
         } else {
-          const pool = new RuntimeWorkerPool(mode);
+          const pool = new RuntimeWorkerPool(this.getExecutionMode(backend));
           this.workerPools[backend.codebase] = pool;
         }
         // They need to be force loaded because otherwise
@@ -532,7 +542,7 @@ export class FunctionsEmulator implements EmulatorInstance {
       }
     }
     const worker = pool.getIdleWorker(trigger.id, record.backend.runtime)!;
-    if (this.debugMode) {
+    if (this.shouldDebugBackend(record.backend)) {
       await worker.sendDebugMsg({
         functionTarget: trigger.entryPoint,
         functionSignature: getSignatureType(trigger),
@@ -730,7 +740,7 @@ export class FunctionsEmulator implements EmulatorInstance {
       const firebaseConfig = this.getFirebaseConfig();
       const environment = {
         ...this.getSystemEnvs(),
-        ...this.getEmulatorEnvs(),
+        ...this.getEmulatorEnvs(emulatableBackend),
         FIREBASE_CONFIG: firebaseConfig,
         ...emulatableBackend.env,
       };
@@ -811,7 +821,7 @@ export class FunctionsEmulator implements EmulatorInstance {
     }
     // Before loading any triggers we need to make sure there are no 'stale' workers
     // in the pool that would cause us to run old code.
-    if (this.debugMode) {
+    if (this.shouldDebugBackend(emulatableBackend)) {
       // Kill the workerPool. This should clean up all inspectors connected to the debug port.
       this.workerPools[emulatableBackend.codebase].exit();
     } else {
@@ -985,7 +995,7 @@ export class FunctionsEmulator implements EmulatorInstance {
     }
     // In debug mode, we eagerly start the runtime processes to allow debuggers to attach
     // before invoking a function.
-    if (this.debugMode) {
+    if (this.shouldDebugBackend(emulatableBackend)) {
       if (!emulatableBackend.runtime?.startsWith("node")) {
         this.logger.log("WARN", "--inspect-functions only supported for Node.js runtimes.");
       } else {
@@ -1649,7 +1659,7 @@ export class FunctionsEmulator implements EmulatorInstance {
     return envs;
   }
 
-  getEmulatorEnvs(): Record<string, string> {
+  getEmulatorEnvs(backend?: EmulatableBackend): Record<string, string> {
     const envs: Record<string, string> = {};
 
     envs.FUNCTIONS_EMULATOR = "true";
@@ -1666,7 +1676,7 @@ export class FunctionsEmulator implements EmulatorInstance {
     }
     setEnvVarsForEmulators(envs, emulatorInfos);
 
-    if (this.debugMode) {
+    if (backend ? this.shouldDebugBackend(backend) : this.debugMode) {
       // Start runtime in debug mode to allow triggers to share single runtime process.
       envs["FUNCTION_DEBUG_MODE"] = "true";
     }
@@ -1702,7 +1712,7 @@ export class FunctionsEmulator implements EmulatorInstance {
     return {
       ...this.getUserEnvs(backend),
       ...this.getSystemEnvs(trigger),
-      ...this.getEmulatorEnvs(),
+      ...this.getEmulatorEnvs(backend),
       FIREBASE_CONFIG: this.getFirebaseConfig(),
       ...backend.env,
     };
@@ -1777,7 +1787,7 @@ export class FunctionsEmulator implements EmulatorInstance {
     envs: Record<string, string>,
   ): Promise<FunctionsRuntimeInstance> {
     const args = [path.join(__dirname, "functionsEmulatorRuntime")];
-    if (this.debugMode) {
+    if (this.shouldDebugBackend(backend)) {
       if (process.env.FIREPIT_VERSION) {
         this.logger.log(
           "WARN",
@@ -1867,7 +1877,7 @@ export class FunctionsEmulator implements EmulatorInstance {
   ): Promise<FunctionsRuntimeInstance> {
     const args = ["functions-framework"];
 
-    if (this.debugMode) {
+    if (this.shouldDebugBackend(backend)) {
       this.logger.log("WARN", "--inspect-functions not supported for Python functions. Ignored.");
     }
 
@@ -1898,7 +1908,7 @@ export class FunctionsEmulator implements EmulatorInstance {
     backend: EmulatableBackend,
     envs: Record<string, string>,
   ): Promise<FunctionsRuntimeInstance> {
-    if (this.debugMode) {
+    if (this.shouldDebugBackend(backend)) {
       this.logger.log("WARN", "--inspect-functions not supported for Dart functions. Ignored.");
     }
 
@@ -2099,7 +2109,7 @@ export class FunctionsEmulator implements EmulatorInstance {
       }
     }
     let debugBundle;
-    if (this.debugMode) {
+    if (this.shouldDebugBackend(record.backend)) {
       debugBundle = {
         functionTarget: trigger.entryPoint,
         functionSignature: getSignatureType(trigger),
