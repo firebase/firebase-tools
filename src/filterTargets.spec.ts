@@ -48,4 +48,41 @@ describe("filterTargets", () => {
     });
     expect(filterTargets(o, VALID_TARGETS)).to.deep.equal(["hosting"]);
   });
+
+  describe("when no targets are left", () => {
+    function optionsWith(
+      configured: string[],
+      filters: { only?: string; except?: string },
+    ): Options {
+      return {
+        ...SAMPLE_OPTIONS,
+        config: { has: (t: string) => configured.includes(t) } as Partial<
+          Options["config"]
+        > as Options["config"],
+        only: filters.only ?? "",
+        except: filters.except ?? "",
+      };
+    }
+
+    it("should list the configured targets when --only matches none of them", () => {
+      const o = optionsWith(["hosting"], { only: "firestore" });
+      expect(() => filterTargets(o, VALID_TARGETS)).to.throw(
+        "No targets in firebase.json match '--only firestore'. Targets configured in firebase.json: hosting.",
+      );
+    });
+
+    it("should list the configured targets when --except excludes all of them", () => {
+      const o = optionsWith(["hosting", "functions"], { except: "hosting,functions" });
+      expect(() => filterTargets(o, VALID_TARGETS)).to.throw(
+        "No targets in firebase.json match '--except hosting,functions'. Targets configured in firebase.json: hosting, functions.",
+      );
+    });
+
+    it("should say when firebase.json configures none of the valid targets", () => {
+      const o = optionsWith([], { only: "hosting" });
+      expect(() => filterTargets(o, VALID_TARGETS)).to.throw(
+        "firebase.json does not configure any of these targets: hosting, functions.",
+      );
+    });
+  });
 });
