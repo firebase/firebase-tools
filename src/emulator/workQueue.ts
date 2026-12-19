@@ -6,6 +6,7 @@ import { Emulators, FunctionsExecutionMode } from "./types";
 
 export type Work = {
   type?: string;
+  canRun?: () => boolean;
   (): Promise<any>;
 };
 
@@ -60,6 +61,13 @@ export class WorkQueue {
   }
 
   /**
+   * Notify the queue that readiness of queued work may have changed.
+   */
+  notify(): void {
+    this.notifyQueue();
+  }
+
+  /**
    * Begin processing work from the queue.
    */
   async start() {
@@ -69,13 +77,6 @@ export class WorkQueue {
 
     this.stopped = false;
     while (!this.stopped) {
-      // If the queue is empty, wait until something is added.
-      if (!this.queue.length) {
-        await new Promise<void>((res) => {
-          this.notifyQueue = res;
-        });
-      }
-
       // If we have too many jobs out, wait until something finishes.
       if (this.running.length >= this.maxParallelWork) {
         this.logger.logLabeled(
@@ -86,9 +87,19 @@ export class WorkQueue {
         await new Promise<void>((res) => {
           this.notifyWorkFinish = res;
         });
+        continue;
       }
 
-      const workPromise = this.runNext();
+      // If the queue is empty or no queued item can run yet, wait until notified.
+      const nextIndex = this.findRunnableIndex();
+      if (nextIndex === -1) {
+        await new Promise<void>((res) => {
+          this.notifyQueue = res;
+        });
+        continue;
+      }
+
+      const workPromise = this.runAt(nextIndex);
       if (this.mode === FunctionsExecutionMode.SEQUENTIAL) {
         await workPromise;
       }
@@ -100,6 +111,8 @@ export class WorkQueue {
    */
   stop() {
     this.stopped = true;
+    this.notifyQueue();
+    this.notifyWorkFinish();
   }
 
   async flush(timeoutMs = 60000) {
@@ -140,22 +153,27 @@ export class WorkQueue {
     return state.queueLength > 0 || state.workRunningCount > 0;
   }
 
-  private async runNext() {
-    const next = this.queue.shift();
+  private findRunnableIndex(): number {
+    return this.queue.findIndex((work) => !work.canRun || work.canRun());
+  }
+
+  private async runAt(index: number) {
+    const [next] = this.queue.splice(index, 1);
     if (next) {
       this.running.push(next.type || "anonymous");
       this.logState();
 
       try {
         await next();
-      } catch (e: any) {
-        this.logger.log("DEBUG", e);
+      } catch (e: unknown) {
+        this.logger.log("DEBUG", e instanceof Error ? e.stack || e.message : String(e));
       } finally {
-        const index = this.running.indexOf(next.type || "anonymous");
-        if (index !== -1) {
-          this.running.splice(index, 1);
+        const runningIndex = this.running.indexOf(next.type || "anonymous");
+        if (runningIndex !== -1) {
+          this.running.splice(runningIndex, 1);
         }
         this.notifyWorkFinish();
+        this.notifyQueue();
         this.logState();
       }
     }

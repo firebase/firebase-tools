@@ -85,6 +85,44 @@ describe("WorkQueue", () => {
       await resolveIn(numJobs * timePerJob + 10);
       expect(numRun).to.eq(numJobs);
     });
+
+    it("skips blocked work items until notified so runnable items proceed", async () => {
+      const order: string[] = [];
+      let allowBlocked = false;
+
+      queue.submit(
+        Object.assign(
+          () => {
+            order.push("blocked");
+            return Promise.resolve();
+          },
+          {
+            type: "blocked",
+            canRun: () => allowBlocked,
+          },
+        ),
+      );
+      queue.submit(
+        Object.assign(
+          () => {
+            order.push("unblocked");
+            return Promise.resolve();
+          },
+          {
+            type: "unblocked",
+            canRun: () => true,
+          },
+        ),
+      );
+
+      await resolveIn(20);
+      expect(order).to.deep.equal(["unblocked"]);
+
+      allowBlocked = true;
+      queue.notify();
+      await resolveIn(20);
+      expect(order).to.deep.equal(["unblocked", "blocked"]);
+    });
   });
 
   describe("mode=SEQUENTIAL", () => {

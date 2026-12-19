@@ -1,4 +1,5 @@
 import { expect } from "chai";
+import * as backend from "../deploy/functions/backend";
 import { BackendInfo, EmulatableBackend } from "./functionsEmulator";
 import * as functionsEmulatorShared from "./functionsEmulatorShared";
 import {
@@ -332,6 +333,58 @@ describe("FunctionsEmulatorShared", () => {
       expect(
         functionsEmulatorShared.getEventTenantId("invalid" as unknown as Record<string, unknown>),
       ).to.be.undefined;
+    });
+  });
+
+  describe(`${functionsEmulatorShared.emulatedFunctionsFromEndpoints.name}`, () => {
+    const baseEndpoint: backend.Endpoint = {
+      id: "fn",
+      entryPoint: "fn",
+      platform: "gcfv2",
+      region: "us-central1",
+      project: "my-project",
+      runtime: "nodejs22",
+      httpsTrigger: {},
+    };
+
+    it("copies positive concurrency and maxInstances for gcfv2 endpoints", () => {
+      const defs = functionsEmulatorShared.emulatedFunctionsFromEndpoints([
+        { ...baseEndpoint, concurrency: 25, maxInstances: 3 },
+      ]);
+      expect(defs).to.have.lengthOf(1);
+      expect(defs[0].concurrency).to.equal(25);
+      expect(defs[0].maxInstances).to.equal(3);
+    });
+
+    it("omits concurrency for gcfv1 endpoints and non-positive or null values", () => {
+      const defs = functionsEmulatorShared.emulatedFunctionsFromEndpoints([
+        {
+          ...baseEndpoint,
+          id: "v1fn",
+          platform: "gcfv1",
+          concurrency: 10,
+          maxInstances: 2,
+        },
+        {
+          ...baseEndpoint,
+          id: "zeroFn",
+          concurrency: 0,
+          maxInstances: 0,
+        },
+        {
+          ...baseEndpoint,
+          id: "nullFn",
+          concurrency: null,
+          maxInstances: null,
+        },
+      ]);
+      expect(defs).to.have.lengthOf(3);
+      expect(defs[0].concurrency).to.be.undefined;
+      expect(defs[0].maxInstances).to.equal(2);
+      expect(defs[1].concurrency).to.be.undefined;
+      expect(defs[1].maxInstances).to.be.undefined;
+      expect(defs[2].concurrency).to.be.undefined;
+      expect(defs[2].maxInstances).to.be.undefined;
     });
   });
 });
