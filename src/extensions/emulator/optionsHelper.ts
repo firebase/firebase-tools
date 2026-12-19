@@ -1,11 +1,9 @@
 import { ParsedTriggerDefinition } from "../../emulator/functionsEmulatorShared";
-import * as paramHelper from "../paramHelper";
 import * as specHelper from "./specHelper";
 import * as triggerHelper from "./triggerHelper";
-import { ExtensionSpec, Param, ParamType } from "../types";
+import { Param, ParamType } from "../types";
 import * as extensionsHelper from "../extensionsHelper";
 import * as planner from "../../deploy/extensions/planner";
-import { needProjectId } from "../../projectUtils";
 import { SecretEnvVar } from "../../deploy/functions/backend";
 import { Runtime } from "../../deploy/functions/runtimes/supported";
 
@@ -85,27 +83,4 @@ export function getSecretEnvVars(
     // TODO: Throw an error if a required secret is missing?
   }
   return secretEnvVar;
-}
-
-/**
- * Exported for testing
- */
-export function getParams(options: any, extensionSpec: ExtensionSpec) {
-  const projectId = needProjectId(options);
-  const userParams = paramHelper.readEnvFile(options.testParams);
-  const autoParams = {
-    PROJECT_ID: projectId,
-    EXT_INSTANCE_ID: extensionSpec.name,
-    DATABASE_INSTANCE: projectId,
-    DATABASE_URL: `https://${projectId}.firebaseio.com`,
-    STORAGE_BUCKET: `${projectId}.appspot.com`,
-  };
-  const unsubbedParamsWithoutDefaults = Object.assign(autoParams, userParams);
-
-  const unsubbedParams = extensionsHelper.populateDefaultParams(
-    unsubbedParamsWithoutDefaults,
-    extensionSpec.params,
-  );
-  // Run a substitution to support params that reference other params.
-  return extensionsHelper.substituteParams<Record<string, string>>(unsubbedParams, unsubbedParams);
 }
