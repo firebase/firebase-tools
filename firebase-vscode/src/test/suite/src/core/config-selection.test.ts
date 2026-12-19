@@ -17,7 +17,6 @@ suite("registerConfig", () => {
   let broker: ReturnType<typeof createTestBroker>;
   let created: vscode.EventEmitter<vscode.Uri>;
   let deleted: vscode.EventEmitter<vscode.Uri>;
-  let changed: vscode.EventEmitter<vscode.Uri>;
 
   function config(folder: number, subdir = "") {
     const file = vscode.Uri.file(
@@ -39,8 +38,7 @@ suite("registerConfig", () => {
     broker = createTestBroker();
     created = new vscode.EventEmitter<vscode.Uri>();
     deleted = new vscode.EventEmitter<vscode.Uri>();
-    changed = new vscode.EventEmitter<vscode.Uri>();
-    context.subscriptions.push(created, deleted, changed);
+    context.subscriptions.push(created, deleted);
     const getWorkspaceFolder = (uri: vscode.Uri) =>
       folders.find((folder) => uri.path.startsWith(folder.uri.path + "/"));
     workspace.value = createFake<typeof vscode.workspace>({
@@ -55,7 +53,6 @@ suite("registerConfig", () => {
           ? createFake<vscode.FileSystemWatcher>({
               onDidCreate: created.event,
               onDidDelete: deleted.event,
-              onDidChange: changed.event,
               dispose() {},
             })
           : vscode.workspace.createFileSystemWatcher(pattern),
@@ -173,21 +170,20 @@ suite("registerConfig", () => {
     );
   });
 
-  test("reloads a replaced config but ignores edits to another project", async () => {
+  test("falls back to the shallowest visible config when the root is deleted", async () => {
     const root = config(0);
-    const other = config(0, "other");
-    await expectSelection([root, other], root);
-    const initial = firebaseConfig.value;
-    changed.fire(other);
-    assert.strictEqual(firebaseConfig.value, initial);
+    const deep = config(0, "examples/demo");
+    const app = config(0, "app");
+    await expectSelection([root, deep, app], root);
+
+    fs.unlinkSync(root.fsPath);
+    workspace.value.findFiles = async () => [deep, app];
+    const updated = nextConfigList();
     deleted.fire(root);
-    fs.writeFileSync(
-      root.fsPath,
-      JSON.stringify({ hosting: { public: "dist" } }),
+    await updated;
+    assert.strictEqual(
+      firebaseConfig.value?.requireValue?.projectDir,
+      path.dirname(app.fsPath),
     );
-    created.fire(root);
-    assert.deepStrictEqual(firebaseConfig.value?.requireValue?.data.hosting, {
-      public: "dist",
-    });
   });
 });

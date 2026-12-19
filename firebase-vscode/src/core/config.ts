@@ -205,17 +205,11 @@ async function registerFirebaseConfig(
       scheduleRefresh(++revision);
     }
   }
-  function reloadIfSelected(uri: vscode.Uri) {
-    if (uri.fsPath === selectedFirebaseConfigUri.peek()?.fsPath) {
-      firebaseConfig.value = _readFirebaseConfig(uri);
-    }
-  }
+
   context.subscriptions.push(
     configWatcher,
     configWatcher.onDidCreate(onConfigListChange),
     configWatcher.onDidDelete(onConfigListChange),
-    configWatcher.onDidCreate(reloadIfSelected),
-    configWatcher.onDidChange(reloadIfSelected),
     { dispose: () => revision++ },
   );
 
