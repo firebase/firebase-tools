@@ -4,7 +4,7 @@ import { Constants } from "./constants";
 import { EmulatorInfo, EmulatorInstance, Emulators } from "./types";
 import { createDestroyer } from "../utils";
 import { EmulatorLogger } from "./emulatorLogger";
-import { TaskQueue } from "./taskQueue";
+import { parseScheduleTimeMs, TaskQueue } from "./taskQueue";
 import * as cloudtasks from "../gcp/cloudtasks";
 import * as cors from "cors";
 
@@ -125,15 +125,23 @@ export class TaskQueueController {
    */
   listen(): void {
     let shouldUpdate = false;
-    // eslint-disable-next-line @typescript-eslint/no-unused-vars
-    for (const [_key, queue] of Object.entries(this.queues)) {
-      shouldUpdate = shouldUpdate || queue.isActive();
+    let nextWakeupMs = TaskQueueController.LISTEN_TIMEOUT;
+    const now = Date.now();
+    for (const queue of Object.values(this.queues)) {
+      if (queue.isActive()) {
+        shouldUpdate = true;
+        break;
+      }
+      const nextScheduledTime = queue.nextScheduledTime();
+      if (nextScheduledTime !== undefined) {
+        nextWakeupMs = Math.min(nextWakeupMs, Math.max(0, nextScheduledTime - now));
+      }
     }
     if (shouldUpdate) {
       this.updateQueues();
       this.listenId = setTimeout(() => this.listen(), TaskQueueController.UPDATE_TIMEOUT);
     } else {
-      this.listenId = setTimeout(() => this.listen(), TaskQueueController.LISTEN_TIMEOUT);
+      this.listenId = setTimeout(() => this.listen(), nextWakeupMs);
     }
   }
 
@@ -254,6 +262,14 @@ export class TasksEmulator implements EmulatorInstance {
       if (!this.controller.queues[queueKey]) {
         this.logger.log("WARN", "Tried to queue a task into a non-existent queue");
         res.status(404).send("Tried to queue a task from a non-existent queue");
+        return;
+      }
+
+      const taskInput = (req.body as { task?: { scheduleTime?: unknown } }).task;
+      try {
+        parseScheduleTimeMs(taskInput?.scheduleTime);
+      } catch (e) {
+        res.status(400).send(e instanceof Error ? e.message : "Invalid scheduleTime");
         return;
       }
 
