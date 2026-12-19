@@ -55,6 +55,10 @@ process.on("unhandledRejection", (error) => {
 // which sits next to this file. Looking them up directly avoids scanning ~3800 cache keys
 // after every test.
 const CUSTOM_NOCK_PATHS = [path.join(__dirname, "nock.ts"), path.join(__dirname, "nock.js")];
+const APIV2_PATHS = [
+  path.join(__dirname, "..", "..", "apiv2.ts"),
+  path.join(__dirname, "..", "..", "apiv2.js"),
+];
 
 let suiteFakes = new Set();
 
@@ -92,6 +96,18 @@ function cleanup(ctx) {
       }
     } catch {
       // Ignore cleanup errors from custom nock
+    }
+  }
+
+  // Reset global default quota project in apiv2 if loaded
+  for (const key of APIV2_PATHS) {
+    try {
+      const mod = require.cache[key];
+      if (mod && mod.exports && typeof mod.exports.setDefaultQuotaProject === "function") {
+        mod.exports.setDefaultQuotaProject("");
+      }
+    } catch {
+      // Ignore cleanup errors from apiv2
     }
   }
 }

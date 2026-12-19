@@ -1,7 +1,7 @@
 import { logger } from "../logger";
-import { FirebaseError, getError } from "../error";
-import { CRASHLYTICS_API_CLIENT, parseProjectNumber, TIMEOUT } from "./utils";
-import { Note } from "./types";
+import { FirebaseError, getErrMsg, getError, getErrStatus } from "../error";
+import { crashlyticsRequest, parseProjectNumber, TIMEOUT } from "./utils";
+import { ListNotesResponse, Note } from "./types";
 
 type NoteRequest = {
   body: string;
@@ -20,7 +20,7 @@ export async function createNote(appId: string, issueId: string, note: string): 
     `[crashlytics] createNote called with appId: ${appId}, issueId: ${issueId}, note: ${note}`,
   );
   try {
-    const response = await CRASHLYTICS_API_CLIENT.request<NoteRequest, Note>({
+    const response = await crashlyticsRequest<NoteRequest, Note>(requestProjectNumber, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
@@ -32,9 +32,13 @@ export async function createNote(appId: string, issueId: string, note: string): 
 
     return response.body;
   } catch (err: unknown) {
-    throw new FirebaseError(`Failed to create note for issue ${issueId}, app ${appId}`, {
-      original: getError(err),
-    });
+    throw new FirebaseError(
+      `Failed to create note for issue ${issueId}, app ${appId}: ${getErrMsg(err)}`,
+      {
+        original: getError(err),
+        status: getErrStatus(err),
+      },
+    );
   }
 }
 
@@ -49,7 +53,7 @@ export async function deleteNote(appId: string, issueId: string, noteId: string)
   logger.debug(
     `[crashlytics] deleteNote called with appId: ${appId}, issueId: ${issueId}, noteId: ${noteId}`,
   );
-  await CRASHLYTICS_API_CLIENT.request<void, void>({
+  await crashlyticsRequest<void, void>(requestProjectNumber, {
     method: "DELETE",
     path: `/projects/${requestProjectNumber}/apps/${appId}/issues/${issueId}/notes/${noteId}`,
     timeout: TIMEOUT,
@@ -62,16 +66,20 @@ export async function deleteNote(appId: string, issueId: string, noteId: string)
  * @param appId Firebase app id
  * @param issueId Crashlytics issue id
  * @param pageSize The number of notes to return
- * @return A list of notes
+ * @return The notes, newest first, and a `nextPageToken` if more notes exist
  */
-export async function listNotes(appId: string, issueId: string, pageSize = 20): Promise<Note[]> {
+export async function listNotes(
+  appId: string,
+  issueId: string,
+  pageSize = 20,
+): Promise<ListNotesResponse> {
   const requestProjectNumber = parseProjectNumber(appId);
   const queryParams = new URLSearchParams();
   queryParams.set("page_size", `${pageSize}`);
   logger.debug(
     `[crashlytics] listNotes called with appId: ${appId}, issueId: ${issueId}, pageSize: ${pageSize}`,
   );
-  const response = await CRASHLYTICS_API_CLIENT.request<void, { notes: Note[] }>({
+  const response = await crashlyticsRequest<void, ListNotesResponse>(requestProjectNumber, {
     method: "GET",
     headers: {
       "Content-Type": "application/json",
@@ -80,5 +88,6 @@ export async function listNotes(appId: string, issueId: string, pageSize = 20): 
     queryParams: queryParams,
     timeout: TIMEOUT,
   });
-  return response.body.notes || [];
+  response.body.notes ??= [];
+  return response.body;
 }
