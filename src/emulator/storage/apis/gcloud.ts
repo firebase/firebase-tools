@@ -8,6 +8,7 @@ import {
   StoredFileMetadata,
 } from "../metadata";
 import { sendFileBytes } from "./shared";
+import { crc32cToString } from "../crc";
 import { EmulatorRegistry } from "../../registry";
 import { StorageEmulator } from "../index";
 import { EmulatorLogger } from "../../emulatorLogger";
@@ -19,6 +20,18 @@ import { ForbiddenError, NotFoundError } from "../errors";
 import { reqBodyToBuffer } from "../../shared/request";
 import { asyncHandler } from "../../shared/express";
 import type { Query } from "express-serve-static-core";
+
+const CUSTOM_METADATA_HEADER_PREFIX = "x-goog-meta-";
+const METADATA_HEADER_MAP: Record<
+  string,
+  "contentType" | "cacheControl" | "contentDisposition" | "contentEncoding" | "contentLanguage"
+> = {
+  "content-type": "contentType",
+  "cache-control": "cacheControl",
+  "content-disposition": "contentDisposition",
+  "content-encoding": "contentEncoding",
+  "content-language": "contentLanguage",
+};
 
 export function createCloudEndpoints(emulator: StorageEmulator): Router {
   // eslint-disable-next-line new-cap
@@ -404,6 +417,53 @@ export function createCloudEndpoints(emulator: StorageEmulator): Router {
     }),
   );
 
+  gcloudStorageAPI.put(
+    "/:bucketId/:objectId(**)",
+    asyncHandler(async (req, res) => {
+      if (!req.params.objectId) {
+        return res.sendStatus(400);
+      }
+
+      adminStorageLayer.createBucket(req.params.bucketId);
+
+      const metadata: IncomingMetadata = {};
+      for (const [rawKey, rawValue] of Object.entries(req.headers)) {
+        if (rawValue === undefined) {
+          continue;
+        }
+        const value = Array.isArray(rawValue) ? rawValue.join(", ") : rawValue;
+        applyMetadataHeader(metadata, rawKey, value);
+      }
+
+      const upload = uploadService.mediaUpload({
+        bucketId: req.params.bucketId,
+        objectId: req.params.objectId,
+        dataRaw: await reqBodyToBuffer(req),
+        metadata,
+        authorization: req.header("authorization"),
+      });
+
+      let storedMetadata: StoredFileMetadata;
+      try {
+        storedMetadata = await adminStorageLayer.uploadObject(upload);
+      } catch (err) {
+        if (err instanceof ForbiddenError) {
+          return res.sendStatus(403);
+        }
+        throw err;
+      }
+
+      res.setHeader("ETag", storedMetadata.etag);
+      res.setHeader("x-goog-generation", `${storedMetadata.generation}`);
+      res.setHeader("x-goog-metageneration", `${storedMetadata.metageneration}`);
+      res.setHeader(
+        "x-goog-hash",
+        `crc32c=${crc32cToString(storedMetadata.crc32c)},md5=${storedMetadata.md5Hash}`,
+      );
+      return res.status(200).end();
+    }),
+  );
+
   gcloudStorageAPI.post(
     "/:bucketId",
     (req, res, next) => {
@@ -433,21 +493,9 @@ export function createCloudEndpoints(emulator: StorageEmulator): Router {
           metadata: {},
         };
 
-        const HEADER_MAP: Record<string, keyof IncomingMetadata> = {
-          "content-type": "contentType",
-          "cache-control": "cacheControl",
-          "content-disposition": "contentDisposition",
-          "content-encoding": "contentEncoding",
-          "content-language": "contentLanguage",
-        };
         for (const part of formData) {
           if (part.type === "file" || part.name === "key") continue;
-          const key = part.name.toLowerCase();
-          if (key.startsWith("x-goog-meta-")) {
-            metadata.metadata![key.substring(12)] = part.value;
-          } else if (HEADER_MAP[key]) {
-            (metadata[HEADER_MAP[key]] as string) = part.value.trim();
-          }
+          applyMetadataHeader(metadata, part.name, part.value);
         }
 
         const upload = uploadService.multipartUpload({
@@ -569,4 +617,14 @@ function getIncomingFileNameFromRequest(
 ): string | undefined {
   const name = query?.name?.toString() || metadata?.name;
   return name?.startsWith("/") ? name.slice(1) : name;
+}
+
+function applyMetadataHeader(metadata: IncomingMetadata, rawKey: string, value: string): void {
+  const key = rawKey.toLowerCase();
+  if (key.startsWith(CUSTOM_METADATA_HEADER_PREFIX)) {
+    metadata.metadata = metadata.metadata ?? {};
+    metadata.metadata[key.slice(CUSTOM_METADATA_HEADER_PREFIX.length)] = value;
+  } else if (key in METADATA_HEADER_MAP) {
+    metadata[METADATA_HEADER_MAP[key]] = value.trim();
+  }
 }
