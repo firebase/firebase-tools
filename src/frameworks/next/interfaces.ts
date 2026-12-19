@@ -274,5 +274,6 @@ export type CustomBuildOptions = {
   target: string;
   logLevel: "silent" | "verbose" | "debug" | "info" | "warning" | "error";
   external: string[];
+  absWorkingDir?: string;
   format?: "iife" | "cjs" | "esm";
 };

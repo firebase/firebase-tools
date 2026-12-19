@@ -903,6 +903,18 @@ describe("Next.js utils", () => {
       expect(esbuildPath).to.be.null;
     });
 
+    it("should pass cwd to execSync when provided", () => {
+      const mockBinaryPath = "/path/to/.bin/esbuild";
+      const expectedResolvedPath = "/path/to/esbuild";
+      execSyncStub
+        .withArgs("npx which esbuild", { encoding: "utf8", cwd: "/app/dir" })
+        .returns(mockBinaryPath + "\n");
+
+      const esbuildPath = findEsbuildPath("/app/dir");
+
+      expect(esbuildPath).to.equal(expectedResolvedPath);
+    });
+
     it("should warn if global esbuild version does not match required version", () => {
       const mockBinaryPath = "/path/to/.bin/esbuild";
       const mockGlobalVersion = "1.2.3";
@@ -940,6 +952,18 @@ describe("Next.js utils", () => {
         .returns("");
 
       installEsbuild(ESBUILD_VERSION);
+      expect(execSyncStub.calledOnce).to.be.true;
+    });
+
+    it("should pass cwd to execSync when provided", () => {
+      execSyncStub
+        .withArgs(`npm install esbuild@${ESBUILD_VERSION} --no-save`, {
+          stdio: "inherit",
+          cwd: "/app/dir",
+        })
+        .returns("");
+
+      installEsbuild(ESBUILD_VERSION, "/app/dir");
       expect(execSyncStub.calledOnce).to.be.true;
     });
 

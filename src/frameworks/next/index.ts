@@ -1,4 +1,4 @@
-import { execSync } from "child_process";
+import { ChildProcess, execSync } from "child_process";
 import { spawn } from "cross-spawn";
 import { mkdir, copyFile } from "fs/promises";
 import { basename, dirname, join } from "path";
@@ -7,10 +7,11 @@ import type { PrerenderManifest } from "next/dist/build";
 import type { DomainLocale } from "next/dist/server/config";
 import type { PagesManifest } from "next/dist/build/webpack/plugins/pages-manifest-plugin";
 import { copy, mkdirp, pathExists, pathExistsSync, readFile } from "fs-extra";
-import { pathToFileURL, parse } from "url";
+import { pathToFileURL } from "url";
+import { stripVTControlCharacters } from "node:util";
 import { gte, coerce } from "semver";
-import { IncomingMessage, ServerResponse } from "http";
 import * as clc from "colorette";
+import * as portfinder from "portfinder";
 import { fileExistsSync } from "../../fsutils";
 
 import { select } from "../../prompt";
@@ -642,11 +643,11 @@ export async function ɵcodegenFunctionsDirectory(
   if (configFile) {
     try {
       // Check if esbuild is installed using `npx which`, if not, install it
-      let esbuildPath = findEsbuildPath();
+      let esbuildPath = findEsbuildPath(sourceDir);
       if (!esbuildPath || !pathExistsSync(esbuildPath)) {
         console.warn("esbuild not found, installing...");
-        installEsbuild(ESBUILD_VERSION);
-        esbuildPath = findEsbuildPath();
+        installEsbuild(ESBUILD_VERSION, sourceDir);
+        esbuildPath = findEsbuildPath(sourceDir);
         if (!esbuildPath || !pathExistsSync(esbuildPath)) {
           throw new FirebaseError("Failed to locate esbuild after installation.");
         }
@@ -670,6 +671,7 @@ export async function ɵcodegenFunctionsDirectory(
         target: `node${NODE_VERSION}`,
         logLevel: "error",
         external: productionDeps,
+        absWorkingDir: sourceDir,
       };
       if (configFile === "next.config.mjs" || configFile === "next.config.mts") {
         // ensure generated file is .mjs if the config is .mjs or .mts
@@ -749,21 +751,54 @@ export async function getDevModeHandle(dir: string, _: string, hostingEmulatorIn
     }
   }
 
-  let next = await relativeRequire(dir, "next");
-  if ("default" in next) next = next.default;
-  const nextApp = next({
-    dev: true,
-    dir,
-    hostname: hostingEmulatorInfo?.host,
-    port: hostingEmulatorInfo?.port,
-  });
-  const handler = nextApp.getRequestHandler();
-  await nextApp.prepare();
+  const cli = getNodeModuleBin("next", dir);
+  const port = await portfinder.getPortPromise({ port: 3000 });
+  let serve: ChildProcess | undefined;
+  const cleanup = (): void => {
+    serve?.kill();
+  };
+  const host = new Promise<string>((resolve, reject) => {
+    let resolved = false;
+    let stdoutBuffer = "";
+    serve = spawn(cli, ["dev", "-p", port.toString()], { cwd: dir });
+    process.once("exit", cleanup);
 
-  return simpleProxy(async (req: IncomingMessage, res: ServerResponse) => {
-    const parsedUrl = parse(req.url!, true);
-    await handler(req, res, parsedUrl);
+    serve.stdout?.on("data", (data: Buffer | string) => {
+      process.stdout.write(data);
+      if (resolved) return;
+      stdoutBuffer += stripVTControlCharacters(data.toString());
+      const match = stdoutBuffer.match(/(https?:\/\/[^/\s]+:\d+)/);
+      if (match) {
+        resolved = true;
+        stdoutBuffer = "";
+        resolve(match[1]);
+      }
+    });
+    serve.stderr?.on("data", (data: Buffer | string) => {
+      process.stderr.write(data);
+    });
+    serve.on("error", (err) => {
+      process.removeListener("exit", cleanup);
+      if (!resolved) {
+        resolved = true;
+        reject(
+          new FirebaseError(`Unable to start Next.js dev server: ${err.message}`, {
+            original: err,
+          }),
+        );
+      }
+    });
+    serve.on("exit", (code, signal) => {
+      process.removeListener("exit", cleanup);
+      if (!resolved) {
+        resolved = true;
+        const reason = code !== null ? `code ${code}` : `signal ${signal ?? "unknown"}`;
+        reject(new FirebaseError(`Next.js dev server exited unexpectedly (${reason}).`));
+      }
+    });
   });
+
+  return simpleProxy(await host);
 }
 
 async function getConfig(
@@ -774,18 +809,24 @@ async function getConfig(
   if (configFile) {
     const version = getNextVersion(dir);
     if (!version) throw new Error("Unable to find the next dep, try NPM installing?");
-    if (gte(version, "12.0.0")) {
-      const [{ default: loadConfig }, { PHASE_PRODUCTION_BUILD }] = await Promise.all([
-        relativeRequire(dir, "next/dist/server/config"),
-        relativeRequire(dir, "next/constants"),
-      ]);
-      config = await loadConfig(PHASE_PRODUCTION_BUILD, dir);
-    } else {
-      try {
-        config = await import(pathToFileURL(join(dir, configFile)).toString());
-      } catch (e) {
-        throw new Error(`Unable to load ${configFile}.`);
+    const cwd = process.cwd();
+    process.chdir(dir);
+    try {
+      if (gte(version, "12.0.0")) {
+        const [{ default: loadConfig }, { PHASE_PRODUCTION_BUILD }] = await Promise.all([
+          relativeRequire(dir, "next/dist/server/config"),
+          relativeRequire(dir, "next/constants"),
+        ]);
+        config = await loadConfig(PHASE_PRODUCTION_BUILD, dir);
+      } else {
+        try {
+          config = await import(pathToFileURL(join(dir, configFile)).toString());
+        } catch (e) {
+          throw new Error(`Unable to load ${configFile}.`);
+        }
       }
+    } finally {
+      process.chdir(cwd);
     }
   }
   validateLocales(config.i18n?.locales);
