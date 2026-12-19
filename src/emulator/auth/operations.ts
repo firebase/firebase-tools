@@ -1578,6 +1578,7 @@ async function signInWithIdp(
   );
   const oauthIdToken = normalizedUri.searchParams.get("id_token") || undefined;
   const oauthAccessToken = normalizedUri.searchParams.get("access_token") || undefined;
+  const oauthTokenSecret = normalizedUri.searchParams.get("oauth_token_secret") || undefined;
 
   const claims = parseClaims(oauthIdToken) || parseClaims(oauthAccessToken);
   if (!claims) {
@@ -1625,12 +1626,17 @@ async function signInWithIdp(
 
   let { response, rawId } = fakeFetchUserInfoFromIdp(providerId, claims, samlResponse);
 
-  // Always return an access token, so that clients depending on it sorta work.
-  // e.g. JS SDK creates credentials from accessTokens for most providers:
+  // Always return an access token (and token secret for OAuth 1.0a providers like Twitter),
+  // so that clients depending on them work.
+  // e.g. JS SDK creates credentials from accessTokens (and oauthTokenSecret for Twitter):
   // https://github.com/firebase/firebase-js-sdk/blob/6d640284ef6fd228bd7defdcb2d85a9f88239ad8/packages/auth/src/authcredential.js#L1515
   response.oauthAccessToken =
     oauthAccessToken || `FirebaseAuthEmulatorFakeAccessToken_${providerId}`;
   response.oauthIdToken = oauthIdToken;
+  if (oauthTokenSecret || providerId === "twitter.com") {
+    response.oauthTokenSecret =
+      oauthTokenSecret || `FirebaseAuthEmulatorFakeTokenSecret_${providerId}`;
+  }
   // What about response.refreshToken?
 
   const userFromIdToken = reqBody.idToken ? parseIdToken(state, reqBody.idToken).user : undefined;
