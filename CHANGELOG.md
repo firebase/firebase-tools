@@ -1,2 +1,3 @@
+- Preserved the `gcp-build` script in the generated Cloud Function `package.json` for web frameworks deployments. (#5814)
 - Fixed `.env` values written by the CLI for function params and extensions being truncated at `#`, trimmed, split across lines, or joined to the previous line when read back.
 - Fixed `firebase deploy --only` running `predeploy` and `postdeploy` hooks for all functions codebases when deploying multiple functions from the same codebase. (#11475)
