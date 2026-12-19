@@ -1,5 +1,7 @@
 import { expect } from "chai";
+import * as fs from "fs";
 import * as path from "path";
+import * as tmp from "tmp";
 import { RC, loadRC, RCData } from "./rc";
 import { CONFLICT_RC_DIR, FIREBASE_JSON_PATH, INVALID_RC_DIR } from "./test/fixtures/fbrc";
 
@@ -7,6 +9,21 @@ const EMPTY_DATA: RCData = { projects: {}, targets: {}, etags: {} };
 
 describe("RC", () => {
   describe(".load", () => {
+    let tempDirs: tmp.DirResult[] = [];
+
+    function createTempDir(): string {
+      const dir = tmp.dirSync({ unsafeCleanup: true });
+      tempDirs.push(dir);
+      return fs.realpathSync(dir.name);
+    }
+
+    afterEach(() => {
+      for (const dir of tempDirs) {
+        dir.removeCallback();
+      }
+      tempDirs = [];
+    });
+
     it("should load from nearest project directory", () => {
       const result = loadRC({ cwd: CONFLICT_RC_DIR });
       expect(result.projects.default).to.eq("top");
@@ -26,6 +43,81 @@ describe("RC", () => {
       const cwd = __dirname;
       const result = loadRC({ cwd, configPath: path.relative(cwd, FIREBASE_JSON_PATH) });
       expect(result.projects.default).to.eq("top");
+    });
+
+    it("should walk up the directory tree from project root to find closest .firebaserc", () => {
+      const rootDir = createTempDir();
+      const apiDir = path.join(rootDir, "api");
+      const nestedDir = path.join(apiDir, "src");
+      fs.mkdirSync(nestedDir, { recursive: true });
+      fs.writeFileSync(
+        path.join(rootDir, ".firebaserc"),
+        JSON.stringify({ projects: { default: "monorepo-root" } }),
+      );
+      fs.writeFileSync(path.join(apiDir, "firebase.json"), "{}");
+
+      const result = loadRC({ cwd: nestedDir });
+      expect(result.projects.default).to.eq("monorepo-root");
+      expect(result.path).to.eq(path.join(rootDir, ".firebaserc"));
+    });
+
+    it("should prefer .firebaserc in project root over parent .firebaserc", () => {
+      const rootDir = createTempDir();
+      const apiDir = path.join(rootDir, "api");
+      fs.mkdirSync(apiDir, { recursive: true });
+      fs.writeFileSync(
+        path.join(rootDir, ".firebaserc"),
+        JSON.stringify({ projects: { default: "monorepo-root" } }),
+      );
+      fs.writeFileSync(path.join(apiDir, "firebase.json"), "{}");
+      fs.writeFileSync(
+        path.join(apiDir, ".firebaserc"),
+        JSON.stringify({ projects: { default: "api-override" } }),
+      );
+
+      const result = loadRC({ cwd: apiDir });
+      expect(result.projects.default).to.eq("api-override");
+      expect(result.path).to.eq(path.join(apiDir, ".firebaserc"));
+    });
+
+    it("should walk up the directory tree when --config is specified", () => {
+      const rootDir = createTempDir();
+      const configsDir = path.join(rootDir, "configs");
+      fs.mkdirSync(configsDir, { recursive: true });
+      fs.writeFileSync(
+        path.join(rootDir, ".firebaserc"),
+        JSON.stringify({ projects: { default: "monorepo-root" } }),
+      );
+      fs.writeFileSync(path.join(configsDir, "firebase.api.json"), "{}");
+
+      const result = loadRC({ cwd: rootDir, configPath: "configs/firebase.api.json" });
+      expect(result.projects.default).to.eq("monorepo-root");
+      expect(result.path).to.eq(path.join(rootDir, ".firebaserc"));
+    });
+
+    it("should walk up the directory tree from cwd when no firebase.json exists", () => {
+      const rootDir = createTempDir();
+      const nestedDir = path.join(rootDir, "packages", "app");
+      fs.mkdirSync(nestedDir, { recursive: true });
+      fs.writeFileSync(
+        path.join(rootDir, ".firebaserc"),
+        JSON.stringify({ projects: { default: "monorepo-root" } }),
+      );
+
+      const result = loadRC({ cwd: nestedDir });
+      expect(result.projects.default).to.eq("monorepo-root");
+      expect(result.path).to.eq(path.join(rootDir, ".firebaserc"));
+    });
+
+    it("should default path to project root when no .firebaserc exists up the tree", () => {
+      const rootDir = createTempDir();
+      const apiDir = path.join(rootDir, "api");
+      fs.mkdirSync(apiDir, { recursive: true });
+      fs.writeFileSync(path.join(apiDir, "firebase.json"), "{}");
+
+      const result = loadRC({ cwd: apiDir });
+      expect(result.data).to.deep.eq(EMPTY_DATA);
+      expect(result.path).to.eq(path.join(apiDir, ".firebaserc"));
     });
   });
 

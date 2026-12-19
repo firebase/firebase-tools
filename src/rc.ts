@@ -16,10 +16,31 @@ const TARGET_TYPES: { [type: string]: { resource: string; exclusive: boolean } }
   hosting: { resource: "site", exclusive: true },
 };
 
-export function loadRC(options: { cwd?: string; [other: string]: any }) {
+const RC_FILENAME = ".firebaserc";
+
+function findRCFile(startDir: string): string | undefined {
+  let currentDir = path.resolve(startDir);
+  while (true) {
+    const candidate = path.resolve(currentDir, RC_FILENAME);
+    if (fsutils.fileExistsSync(candidate)) {
+      return candidate;
+    }
+    const parentDir = path.dirname(currentDir);
+    if (parentDir === currentDir) {
+      return undefined;
+    }
+    currentDir = parentDir;
+  }
+}
+
+/**
+ * Loads the closest `.firebaserc` file by walking up from the project root (or `cwd`).
+ */
+export function loadRC(options: { cwd?: string; configPath?: string }): RC {
   const cwd = options.cwd || process.cwd();
   const dir = detectProjectRoot(options);
-  const potential = path.resolve(dir || cwd, "./.firebaserc");
+  const startDir = path.resolve(dir || cwd);
+  const potential = findRCFile(startDir) || path.resolve(startDir, RC_FILENAME);
   return RC.loadFile(potential);
 }
 
