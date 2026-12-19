@@ -5,55 +5,121 @@ import { RulesDeploy, RulesetServiceType } from "../../rulesDeploy";
 import { FirebaseError } from "../../error";
 import { DeployOptions } from "..";
 
+interface StorageRuleConfig {
+  rules: string;
+  bucket?: string;
+  target?: string;
+}
+
+interface StorageContext {
+  projectId?: string;
+  storage?: {
+    rules: StorageRuleConfig[];
+    rulesConfigsToDeploy: StorageRuleConfig[];
+    rulesDeploy: RulesDeploy;
+  };
+}
+
+interface StorageSelection {
+  allStorage: boolean;
+  onlyTargets: Set<string>;
+}
+
+function invalidDeployTargetError(value: string): FirebaseError {
+  return new FirebaseError(
+    `Invalid Storage deploy target: "${value}". Expected "storage", "storage:rules", "storage:<target>", or "storage:<target>:rules".`,
+    { exit: 1 },
+  );
+}
+
+function parseStorageSelection(
+  only: string | undefined,
+  hasRulesTarget: boolean,
+): StorageSelection {
+  const onlyTargets = new Set<string>();
+  if (!only) {
+    return { allStorage: true, onlyTargets };
+  }
+
+  let allStorage = false;
+  for (const value of only.split(",")) {
+    if (value === "storage") {
+      allStorage = true;
+      continue;
+    }
+    if (!value.startsWith("storage:")) {
+      continue;
+    }
+
+    const parts = value.split(":");
+    const targetOrResource = parts[1];
+    const resource = parts[2];
+    if (!targetOrResource || parts.length > 3 || (parts.length === 3 && resource !== "rules")) {
+      throw invalidDeployTargetError(value);
+    }
+
+    if (targetOrResource === "rules" && !hasRulesTarget) {
+      if (resource) {
+        throw invalidDeployTargetError(value);
+      }
+      allStorage = true;
+      continue;
+    }
+
+    onlyTargets.add(targetOrResource);
+  }
+
+  return { allStorage, onlyTargets };
+}
+
 /**
  * Prepares for a Firebase Storage deployment.
  * @param context The deploy context.
  * @param options The CLI options object.
  */
-export default async function (context: any, options: DeployOptions): Promise<void> {
-  let rulesConfig = options.config.get("storage");
-  if (!rulesConfig) {
+export default async function (context: StorageContext, options: DeployOptions): Promise<void> {
+  const rawConfig = options.config.get("storage") as
+    | StorageRuleConfig
+    | StorageRuleConfig[]
+    | undefined;
+  if (!rawConfig) {
     return;
   }
 
-  const onlyTargets = new Set<string>();
-  let allStorage = !options.only;
-  if (options.only) {
-    const split = options.only.split(",");
-    if (split.includes("storage")) {
-      allStorage = true;
-    } else {
-      for (const value of split) {
-        if (value.startsWith("storage:")) {
-          onlyTargets.add(value.split(":")[1]);
-        }
+  const rawConfigs = Array.isArray(rawConfig) ? rawConfig : [rawConfig];
+  const hasRulesTarget = rawConfigs.some((config) => config.target === "rules");
+  const { allStorage, onlyTargets } = parseStorageSelection(options.only, hasRulesTarget);
+
+  const rulesDeploy = new RulesDeploy(options, RulesetServiceType.FIREBASE_STORAGE);
+  const rulesConfigsToDeploy: StorageRuleConfig[] = [];
+
+  let rulesConfig: StorageRuleConfig[];
+  if (!Array.isArray(rawConfig) && options.project) {
+    const defaultBucket = await gcp.storage.getDefaultBucket(options.project);
+    rulesConfig = [Object.assign(rawConfig, { bucket: defaultBucket })];
+  } else {
+    rulesConfig = rawConfigs;
+  }
+
+  const projectId = context.projectId ?? options.project ?? "";
+  for (const ruleConfig of rulesConfig) {
+    const target = ruleConfig.target;
+    if (target) {
+      options.rc.requireTarget(projectId, "storage", target);
+    }
+    if (allStorage || (target !== undefined && onlyTargets.has(target))) {
+      rulesDeploy.addFile(ruleConfig.rules); // Add the rules to the deploy object.
+      rulesConfigsToDeploy.push(ruleConfig); // Copy the rule config into our list of configs to deploy.
+      if (target !== undefined) {
+        onlyTargets.delete(target); // Remove the target from our only list.
       }
     }
   }
 
-  const rulesDeploy = new RulesDeploy(options, RulesetServiceType.FIREBASE_STORAGE);
-  const rulesConfigsToDeploy: any[] = [];
-
-  if (!Array.isArray(rulesConfig) && options.project) {
-    const defaultBucket = await gcp.storage.getDefaultBucket(options.project);
-    rulesConfig = [Object.assign(rulesConfig, { bucket: defaultBucket })];
-  }
-
-  for (const ruleConfig of rulesConfig) {
-    const target: string = ruleConfig.target;
-    if (target) {
-      options.rc.requireTarget(context.projectId, "storage", target);
-    }
-    if (allStorage || onlyTargets.has(target)) {
-      rulesDeploy.addFile(ruleConfig.rules); // Add the rules to the deploy object.
-      rulesConfigsToDeploy.push(ruleConfig); // Copy the rule config into our list of configs to deploy.
-      onlyTargets.delete(target); // Remove the target from our only list.
-    }
-  }
-
-  if (!allStorage && onlyTargets.size !== 0) {
+  if (onlyTargets.size !== 0) {
     throw new FirebaseError(
       `Could not find rules for the following storage targets: ${[...onlyTargets].join(", ")}`,
+      { exit: 1 },
     );
   }
 

@@ -177,6 +177,19 @@ export function getRelevantConfigs(target: string, options: Options): Deployable
       onlyConfigs = targetConfigs;
     }
     return onlyConfigs;
+  } else if (target === "storage") {
+    const hasRulesTarget = targetConfigs.some(
+      (config: Deployable & { target?: string }) => config.target === "rules",
+    );
+    if (!hasRulesTarget && onlyTargets.includes("rules")) {
+      return targetConfigs;
+    }
+    const normalizedTargets = onlyTargets.map((t) =>
+      t.endsWith(":rules") ? t.slice(0, -":rules".length) : t,
+    );
+    return targetConfigs.filter((config: Deployable & { target?: string }) => {
+      return !config.target || normalizedTargets.includes(config.target);
+    });
   } else {
     return targetConfigs.filter((config: any) => {
       return !config.target || onlyTargets.includes(config.target);
