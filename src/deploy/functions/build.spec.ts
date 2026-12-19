@@ -398,6 +398,10 @@ describe("envWithType", () => {
         type: "int",
       },
       {
+        name: "A_FLOAT",
+        type: "float",
+      },
+      {
         name: "A_BOOL",
         type: "boolean",
       },
@@ -405,12 +409,13 @@ describe("envWithType", () => {
     const rawEnvs: Record<string, string> = {
       A_STR: "foo",
       AN_INT: "1",
+      A_FLOAT: "1.5",
       A_BOOL: "true",
       NOT_PARAM: "not-a-param",
     };
     const out = build.envWithTypes(params, rawEnvs);
 
-    expect(out).to.include.keys(["A_STR", "AN_INT", "A_BOOL"]);
+    expect(out).to.include.keys(["A_STR", "AN_INT", "A_FLOAT", "A_BOOL"]);
 
     expect(out.A_STR.legalString).to.be.true;
     expect(out.A_STR.legalBoolean).to.be.false;
@@ -423,6 +428,12 @@ describe("envWithType", () => {
     expect(out.AN_INT.legalNumber).to.be.true;
     expect(out.AN_INT.legalList).to.be.false;
     expect(out.AN_INT.asNumber()).to.equal(1);
+
+    expect(out.A_FLOAT.legalString).to.be.false;
+    expect(out.A_FLOAT.legalBoolean).to.be.false;
+    expect(out.A_FLOAT.legalNumber).to.be.true;
+    expect(out.A_FLOAT.legalList).to.be.false;
+    expect(out.A_FLOAT.asNumber()).to.equal(1.5);
 
     expect(out.A_BOOL.legalString).to.be.false;
     expect(out.A_BOOL.legalBoolean).to.be.true;
@@ -1047,5 +1058,31 @@ describe("resolveBackend", () => {
     expect(result.backend.endpoints["europe-west1"]["myFunc"].vpc?.connector).to.equal(
       "projects/test-project/locations/europe-west1/connectors/my-connector",
     );
+  });
+
+  it("resolves float params in userEnvs and CEL expressions", async () => {
+    const testBuild = build.of({
+      myFunc: {
+        platform: "gcfv2",
+        entryPoint: "myFunc",
+        runtime: "nodejs22",
+        project: "test-project",
+        region: ["us-central1"],
+        httpsTrigger: {},
+        cpu: "{{ params.RATIO > 0.5 ? 2 : 1 }}",
+      },
+    });
+    testBuild.params = [{ name: "RATIO", type: "float" }];
+
+    const result = await build.resolveBackend({
+      build: testBuild,
+      firebaseConfig: { projectId: "test-project" },
+      userEnvs: { RATIO: "0.75" },
+      codebase: "default",
+      isEmulator: true,
+    });
+
+    expect(result.envs.RATIO.asNumber()).to.equal(0.75);
+    expect(result.backend.endpoints["us-central1"]["myFunc"].cpu).to.equal(2);
   });
 });

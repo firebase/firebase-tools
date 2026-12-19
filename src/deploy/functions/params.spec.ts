@@ -137,10 +137,15 @@ describe("resolveParams", () => {
         name: "bar",
         type: "int",
       },
+      {
+        name: "qux",
+        type: "float",
+      },
     ];
     const userEnv: Record<string, params.ParamValue> = {
       foo: new params.ParamValue("bar", false, { string: true, number: false, boolean: false }),
       bar: new params.ParamValue("24", false, { string: false, number: true, boolean: false }),
+      qux: new params.ParamValue("3.14", false, { string: false, number: true, boolean: false }),
       baz: new params.ParamValue("true", false, { string: false, number: false, boolean: true }),
     };
     expect(
@@ -157,6 +162,11 @@ describe("resolveParams", () => {
         {
           foo: new params.ParamValue("bar", false, { string: true, number: false, boolean: false }),
           bar: new params.ParamValue("24", false, { string: false, number: true, boolean: false }),
+          qux: new params.ParamValue("3.14", false, {
+            string: false,
+            number: true,
+            boolean: false,
+          }),
         },
         expectedInternalParams,
       ),
@@ -496,6 +506,149 @@ describe("resolveParams", () => {
     } finally {
       select.restore();
     }
+  });
+
+  it("prompts for a float param via text input and retries invalid values", async () => {
+    const loggerErrorStub = sinon.stub(logger, "error");
+    try {
+      input.onCall(0).resolves("not-a-number");
+      input.onCall(1).resolves("");
+      input.onCall(2).resolves("3.14");
+
+      const paramsToResolve: params.Param[] = [
+        {
+          name: "RANDOM_FLOAT",
+          type: "float",
+          default: 1.5,
+        },
+      ];
+      const resolved = await params.resolveParams({
+        params: paramsToResolve,
+        firebaseConfig: fakeConfig,
+        userEnvs: {},
+        codebase: "default",
+      });
+
+      expect(input).to.have.been.calledThrice;
+      expect(input.firstCall.args[0]).to.deep.equal({
+        default: "1.5",
+        message: "Enter a float value for RANDOM_FLOAT:",
+      });
+      expect(loggerErrorStub.firstCall.args[0]).to.include('"not-a-number" could not be converted');
+      expect(loggerErrorStub.secondCall.args[0]).to.include('"" could not be converted');
+      expect(resolved.paramValues.RANDOM_FLOAT).to.deep.equal(
+        new params.ParamValue("3.14", false, { string: false, number: true, boolean: false }),
+      );
+    } finally {
+      loggerErrorStub.restore();
+    }
+  });
+
+  it("preselects a float default in a select prompt", async () => {
+    const select = sinon.stub(prompt, "select").resolves("0.5");
+    try {
+      const paramsToResolve: params.Param[] = [
+        {
+          name: "SAMPLE_RATE",
+          type: "float",
+          default: 0.5,
+          input: {
+            select: {
+              options: [
+                { label: "Half", value: 0.5 },
+                { label: "Full", value: 1.0 },
+              ],
+            },
+          },
+        },
+      ];
+      const resolved = await params.resolveParams({
+        params: paramsToResolve,
+        firebaseConfig: fakeConfig,
+        userEnvs: {},
+        codebase: "default",
+      });
+      expect(select.firstCall.args[0].default).to.equal("0.5");
+      expect(resolved.paramValues.SAMPLE_RATE).to.deep.equal(
+        new params.ParamValue("0.5", false, { string: false, number: true, boolean: false }),
+      );
+    } finally {
+      select.restore();
+    }
+  });
+
+  it("resolves a CEL default expression for a float param", async () => {
+    const paramsToResolve: params.Param[] = [
+      {
+        name: "USE_HIGH",
+        type: "boolean",
+        default: true,
+      },
+      {
+        name: "THRESHOLD",
+        type: "float",
+        default: "{{ params.USE_HIGH ? 2.5 : 0.25 }}",
+      },
+    ];
+    input.onCall(0).resolves("true");
+    input.onCall(1).resolves("2.5");
+
+    const resolved = await params.resolveParams({
+      params: paramsToResolve,
+      firebaseConfig: fakeConfig,
+      userEnvs: {},
+      codebase: "default",
+    });
+
+    expect(input.getCall(1).args[0].default).to.equal("2.5");
+    expect(resolved.paramValues.THRESHOLD).to.deep.equal(
+      new params.ParamValue("2.5", false, { string: false, number: true, boolean: false }),
+    );
+  });
+
+  it("errors when an int param has a CEL float default", async () => {
+    input.resolves("1.5");
+    const paramsToResolve: params.Param[] = [
+      {
+        name: "FLOAT_PARAM",
+        type: "float",
+        default: 1.5,
+      },
+      {
+        name: "INT_PARAM",
+        type: "int",
+        default: "{{ params.FLOAT_PARAM }}",
+      },
+    ];
+    await expect(
+      params.resolveParams({
+        params: paramsToResolve,
+        firebaseConfig: fakeConfig,
+        userEnvs: {},
+        codebase: "default",
+      }),
+    ).to.eventually.be.rejectedWith(FirebaseError, /has default value 1\.5 of wrong type/);
+  });
+
+  it("errors when a float param uses a resource selector input", async () => {
+    const paramsToResolve: params.Param[] = [
+      {
+        name: "BAD_FLOAT",
+        type: "float",
+        input: { resource: { type: "storage.googleapis.com/Bucket" } },
+      },
+    ];
+    await expect(
+      params.resolveParams({
+        params: paramsToResolve,
+        firebaseConfig: fakeConfig,
+        userEnvs: {},
+        codebase: "default",
+      }),
+    ).to.eventually.be.rejectedWith(
+      FirebaseError,
+      /Numeric params cannot have Cloud Resource selector inputs/,
+    );
   });
 
   it("does not throw in non-interactive mode if secret exists in cloud", async () => {

@@ -397,7 +397,7 @@ export function envWithTypes(
             number: false,
             list: false,
           };
-        } else if (param.type === "int") {
+        } else if (param.type === "int" || param.type === "float") {
           providedType = {
             string: false,
             boolean: false,

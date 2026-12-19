@@ -160,6 +160,10 @@ export interface IntParam extends ParamBase<number> {
   type: "int";
 }
 
+export interface FloatParam extends ParamBase<number> {
+  type: "float";
+}
+
 export interface BooleanParam extends ParamBase<boolean> {
   type: "boolean";
 }
@@ -250,7 +254,7 @@ export interface SecretParam {
   inLocalEnvironment?: boolean;
 }
 
-export type Param = StringParam | IntParam | BooleanParam | ListParam | SecretParam;
+export type Param = StringParam | IntParam | FloatParam | BooleanParam | ListParam | SecretParam;
 type RawParamValue = string | number | boolean | string[];
 
 export function isSecretParam(param: Param): param is SecretParam {
@@ -361,6 +365,7 @@ function resolveDefaultCEL(
     case "string":
       return resolveString(expr, currentEnv);
     case "int":
+    case "float":
       return resolveInt(expr, currentEnv);
     case "list":
       return resolveList(expr, currentEnv);
@@ -379,6 +384,8 @@ function canSatisfyParam(param: Param, value: RawParamValue): boolean {
     return typeof value === "string";
   } else if (param.type === "int") {
     return typeof value === "number" && Number.isInteger(value);
+  } else if (param.type === "float") {
+    return typeof value === "number" && Number.isFinite(value);
   } else if (param.type === "boolean") {
     return typeof value === "boolean";
   } else if (param.type === "list") {
@@ -601,8 +608,8 @@ async function promptParam(
       resolvedDefault as string | undefined,
     );
     return new ParamValue(provided.toString(), false, { string: true });
-  } else if (param.type === "int") {
-    const provided = await promptIntParam(param, resolvedDefault as number | undefined);
+  } else if (param.type === "int" || param.type === "float") {
+    const provided = await promptNumericParam(param, resolvedDefault as number | undefined);
     return new ParamValue(provided.toString(), false, { number: true });
   } else if (param.type === "boolean") {
     const provided = await promptBooleanParam(param, resolvedDefault as boolean | undefined);
@@ -733,45 +740,45 @@ async function promptStringParam(
   }
 }
 
-async function promptIntParam(param: IntParam, resolvedDefault?: number): Promise<number> {
+async function promptNumericParam(
+  param: IntParam | FloatParam,
+  resolvedDefault?: number,
+): Promise<number> {
   if (!param.input) {
     const defaultToText: TextInput<number> = { text: {} };
     param.input = defaultToText;
   }
   const label = param.label || param.name;
+  const convertNumber = (res: string): number | retryInput => {
+    if (res.trim() === "" || !Number.isFinite(+res)) {
+      return { message: `"${res}" could not be converted to a number.` };
+    }
+    if (param.type === "int" && res.includes(".")) {
+      return { message: `${res} is not an integer value.` };
+    }
+    return +res;
+  };
 
   if (isSelectInput(param.input)) {
     return promptSelect(
       `Select a value for ${label}:`,
       param.input,
       resolvedDefault,
-      (res: string) => {
-        if (isNaN(+res)) {
-          return { message: `"${res}" could not be converted to a number.` };
-        }
-        if (res.includes(".")) {
-          return { message: `${res} is not an integer value.` };
-        }
-        return +res;
-      },
+      convertNumber,
     );
   } else if (isMultiSelectInput(param.input)) {
     throw new FirebaseError("Non-list params cannot have multi selector inputs");
   } else if (isTextInput(param.input)) {
+    const promptMessage =
+      param.type === "int"
+        ? `Enter an integer value for ${label}:`
+        : `Enter a float value for ${label}:`;
     return promptText<number>(
-      `Enter an integer value for ${label}:`,
+      promptMessage,
       param.input,
       resolvedDefault,
       param.input.text.nonEmpty,
-      (res: string) => {
-        if (isNaN(+res)) {
-          return { message: `"${res}" could not be converted to a number.` };
-        }
-        if (res.includes(".")) {
-          return { message: `${res} is not an integer value.` };
-        }
-        return +res;
-      },
+      convertNumber,
     );
   } else if (isResourceInput(param.input)) {
     throw new FirebaseError("Numeric params cannot have Cloud Resource selector inputs");
@@ -871,7 +878,7 @@ async function promptText<T extends RawParamValue>(
   converter: (res: string) => T | retryInput,
 ): Promise<T> {
   const res = await input({
-    default: resolvedDefault as string,
+    default: resolvedDefault?.toString(),
     message: prompt,
   });
   if (textInput.text.validationRegex) {

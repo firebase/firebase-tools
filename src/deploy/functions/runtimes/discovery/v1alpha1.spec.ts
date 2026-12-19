@@ -627,6 +627,7 @@ describe("buildFromV1Alpha", () => {
           description: "another test param",
         },
         { name: "BAR", type: "int" },
+        { name: "BAZ", type: "float" },
       ];
 
       const yaml: v1alpha1.WireManifest = {
