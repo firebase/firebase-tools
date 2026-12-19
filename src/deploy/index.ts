@@ -164,6 +164,23 @@ export const isDeployingWebFramework = (options: DeployOptions): boolean => {
   });
 };
 
+async function requireFunctionsPermissionsForHosting(options: DeployOptions): Promise<void> {
+  try {
+    await requirePermissions(options, TARGET_PERMISSIONS["functions"]);
+  } catch (e) {
+    if (isRunningInGithubAction()) {
+      throw new FirebaseError(
+        "It looks like you are deploying a Hosting site along with Cloud Functions " +
+          "using a GitHub action version that did not include Cloud Functions " +
+          "permissions. Please reinstall the GitHub action with" +
+          clc.bold("firebase init hosting:github"),
+        { original: e as Error },
+      );
+    }
+    throw e;
+  }
+}
+
 /**
  * The `deploy()` function runs through a three step deploy process for a listed
  * number of deploy targets. This allows deploys to be done all together or
@@ -185,30 +202,20 @@ export const deploy = async function (
   const postdeploys: Chain = [];
   const startTime = Date.now();
 
+  const hadFunctionsTarget = targetNames.includes("functions");
   if (targetNames.includes("hosting") && isDeployingWebFramework(options)) {
     experiments.assertEnabled("webframeworks", "deploy a web framework from source");
     await prepareFrameworks("deploy", targetNames, context, options);
+    if (!hadFunctionsTarget && targetNames.includes("functions")) {
+      await requireFunctionsPermissionsForHosting(options);
+    }
   }
 
   if (targetNames.includes("hosting") && hasPinnedFunctions(options)) {
     experiments.assertEnabled("pintags", "deploy a tagged function as a hosting rewrite");
     if (!targetNames.includes("functions")) {
       targetNames.unshift("functions");
-      try {
-        await requirePermissions(options, TARGET_PERMISSIONS["functions"]);
-      } catch (e) {
-        if (isRunningInGithubAction()) {
-          throw new FirebaseError(
-            "It looks like you are deploying a Hosting site along with Cloud Functions " +
-              "using a GitHub action version that did not include Cloud Functions " +
-              "permissions. Please reinstall the GitHub action with" +
-              clc.bold("firebase init hosting:github"),
-            { original: e as Error },
-          );
-        } else {
-          throw e;
-        }
-      }
+      await requireFunctionsPermissionsForHosting(options);
     }
     await addPinnedFunctionsToOnlyString(context, options);
   }

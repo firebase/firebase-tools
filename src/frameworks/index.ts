@@ -48,7 +48,7 @@ import {
   FrameworkContext,
   FrameworksOptions,
 } from "./interfaces";
-import { IS_WINDOWS, logWarning } from "../utils";
+import { IS_WINDOWS, logLabeledWarning, logWarning } from "../utils";
 import { ensureTargeted } from "../functions/ensureTargeted";
 import { isDeepStrictEqual } from "util";
 import { resolveProjectPath } from "../projectPath";
@@ -355,10 +355,27 @@ export async function prepareFrameworks(
         process.env.__FIREBASE_DEFAULTS__ = JSON.stringify(firebaseDefaults);
       }
 
+      const hasMinInstances = Boolean(frameworksBackend?.minInstances);
+      const shouldPinTag = experiments.isEnabled("pintags") && !hasMinInstances;
+
       if (context?.hostingChannel) {
         experiments.assertEnabled(
           "pintags",
           "deploy an app that requires a backend to a preview channel",
+        );
+        if (hasMinInstances && context.hostingChannel !== "live") {
+          throw new FirebaseError(
+            `Cannot deploy site ${site} with \`frameworksBackend.minInstances\` to preview channel ` +
+              `${context.hostingChannel} because preview channels require tag pinning, which is incompatible with \`minInstances\`.`,
+          );
+        }
+      }
+
+      if (experiments.isEnabled("pintags") && hasMinInstances && purpose === "deploy") {
+        logLabeledWarning(
+          `hosting[${site}]`,
+          `Disabling tag pinning for \`${functionId}\` because \`frameworksBackend.minInstances\` is set. ` +
+            "Atomic rollbacks with Hosting are not available when using `minInstances`.",
         );
       }
 
@@ -376,9 +393,8 @@ export async function prepareFrameworks(
 
       // N.B. the pin-tags experiment already does this holistically later.
       // This is just a fallback for previous behavior if the user manually
-      // disables the pintags experiment (e.g. there is a break and they would
-      // rather disable the experiment than roll back).
-      if (!experiments.isEnabled("pintags") || purpose !== "deploy") {
+      // disables the pintags experiment or minInstances disables tag pinning.
+      if (!shouldPinTag || purpose !== "deploy") {
         if (!targetNames.includes("functions")) {
           targetNames.unshift("functions");
         }
@@ -422,7 +438,7 @@ export async function prepareFrameworks(
         function: {
           functionId,
           region: ssrRegion,
-          pinTag: experiments.isEnabled("pintags"),
+          pinTag: shouldPinTag,
         },
       };
 

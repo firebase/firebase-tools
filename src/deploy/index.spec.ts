@@ -1,7 +1,14 @@
 import { expect } from "chai";
 import * as sinon from "sinon";
 
-import { isDeployingWebFramework } from "./index";
+import * as experiments from "../experiments";
+import * as frameworks from "../frameworks";
+import * as hostingPrepare from "./hosting/prepare";
+import * as functionsPrepare from "./functions/prepare";
+import * as requirePermissionsModule from "../requirePermissions";
+import { Config } from "../config";
+import { RC } from "../rc";
+import { deploy, DeployOptions, isDeployingWebFramework, TARGET_PERMISSIONS } from "./index";
 
 describe("Deploy", () => {
   describe("isDeployingWebFramework", () => {
@@ -140,5 +147,57 @@ describe("Deploy", () => {
         });
       });
     }
+  });
+
+  describe("deploy", () => {
+    let sandbox: sinon.SinonSandbox;
+    let wasWebFrameworksEnabled: boolean;
+
+    beforeEach(() => {
+      sandbox = sinon.createSandbox();
+      wasWebFrameworksEnabled = experiments.isEnabled("webframeworks");
+      experiments.setEnabled("webframeworks", true);
+    });
+
+    afterEach(() => {
+      sandbox.restore();
+      experiments.setEnabled("webframeworks", wasWebFrameworksEnabled);
+    });
+
+    it("requires functions permissions when prepareFrameworks adds the functions target", async () => {
+      sandbox.stub(frameworks, "prepareFrameworks").callsFake(async (_purpose, targetNames) => {
+        targetNames.unshift("functions");
+        return Promise.resolve();
+      });
+      sandbox.stub(hostingPrepare, "hasPinnedFunctions").returns(false);
+      const requirePermissionsStub = sandbox
+        .stub(requirePermissionsModule, "requirePermissions")
+        .resolves();
+      sandbox.stub(functionsPrepare, "prepare").resolves();
+      sandbox.stub(hostingPrepare, "prepare").resolves();
+
+      const options: DeployOptions = {
+        project: "my-project",
+        projectId: "my-project",
+        cwd: ".",
+        configPath: "firebase.json",
+        only: "hosting",
+        except: "",
+        config: new Config({ hosting: { source: "app", site: "my-site" } }, { projectDir: "." }),
+        filteredTargets: ["hosting"],
+        force: false,
+        nonInteractive: true,
+        debug: false,
+        dryRun: true,
+        rc: new RC(".firebaserc", {}),
+      };
+
+      await deploy(["hosting"], options);
+
+      expect(requirePermissionsStub).to.have.been.calledOnceWithExactly(
+        options,
+        TARGET_PERMISSIONS["functions"],
+      );
+    });
   });
 });
