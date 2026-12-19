@@ -149,15 +149,41 @@ export function calculateUpdate(want: backend.Endpoint, have: backend.Endpoint):
   const needsDelete =
     changedTriggerRegion(want, have) ||
     changedV2PubSubTopic(want, have) ||
-    upgradedScheduleFromV1ToV2(want, have);
+    upgradedScheduleFromV1ToV2(want, have) ||
+    (isFailedV2Create(have) && triggerType(want) !== triggerType(have));
   if (needsDelete) {
     update.deleteAndRecreate = have;
-  } else if (have.platform === "gcfv2" && have.state === "FAILED" && !have.runServiceId) {
-    // A failed GCFv2 update stays ACTIVE with its service, so FAILED with no service means
-    // the function was never created successfully.
+  } else if (isFailedV2Create(have)) {
     update.failedCreate = true;
   }
   return update;
+}
+
+function isFailedV2Create(have: backend.Endpoint): boolean {
+  // A failed GCFv2 update stays ACTIVE with its service, so FAILED with no service means
+  // the function was never created successfully.
+  return have.platform === "gcfv2" && have.state === "FAILED" && !have.runServiceId;
+}
+
+function triggerType(e: backend.Endpoint): string {
+  if (backend.isHttpsTriggered(e)) {
+    return "an HTTPS";
+  } else if (backend.isDataConnectGraphqlTriggered(e)) {
+    return "a SQL Connect HTTPS";
+  } else if (backend.isCallableTriggered(e)) {
+    return "a callable";
+  } else if (backend.isEventTriggered(e)) {
+    return "a background triggered";
+  } else if (backend.isScheduleTriggered(e)) {
+    return "a scheduled";
+  } else if (backend.isTaskQueueTriggered(e)) {
+    return "a task queue";
+  } else if (backend.isBlockingTriggered(e)) {
+    return e.blockingTrigger.eventType;
+  }
+  // Unfortunately TypeScript isn't like Scala and I can't prove to it
+  // that all cases have been handled
+  throw Error("Functions release planner is not able to handle an unknown trigger type");
 }
 
 /**
@@ -360,26 +386,6 @@ export function checkForUnsafeUpdate(want: backend.Endpoint, have: backend.Endpo
 
 /** Throws if there is an illegal update to a function. */
 export function checkForIllegalUpdate(want: backend.Endpoint, have: backend.Endpoint): void {
-  const triggerType = (e: backend.Endpoint): string => {
-    if (backend.isHttpsTriggered(e)) {
-      return "an HTTPS";
-    } else if (backend.isDataConnectGraphqlTriggered(e)) {
-      return "a SQL Connect HTTPS";
-    } else if (backend.isCallableTriggered(e)) {
-      return "a callable";
-    } else if (backend.isEventTriggered(e)) {
-      return "a background triggered";
-    } else if (backend.isScheduleTriggered(e)) {
-      return "a scheduled";
-    } else if (backend.isTaskQueueTriggered(e)) {
-      return "a task queue";
-    } else if (backend.isBlockingTriggered(e)) {
-      return e.blockingTrigger.eventType;
-    }
-    // Unfortunately TypeScript isn't like Scala and I can't prove to it
-    // that all cases have been handled
-    throw Error("Functions release planner is not able to handle an unknown trigger type");
-  };
   const wantType = triggerType(want);
   const haveType = triggerType(have);
 
@@ -387,7 +393,11 @@ export function checkForIllegalUpdate(want: backend.Endpoint, have: backend.Endp
   // The new version is firebase-functions/https which defines onCallFlow
   const upgradingHttpsFunction =
     backend.isHttpsTriggered(have) && backend.isCallableTriggered(want);
-  if (wantType !== haveType && !upgradingHttpsFunction) {
+  // When an initial GCFv2 create fails before trigger provisioning, GCFv2 omits eventTrigger and
+  // endpointFromFunction defaults it to HTTPS. Since no Cloud Run service exists yet, deleting
+  // and recreating with the desired trigger is safe.
+  const recreatingFailedCreate = isFailedV2Create(have) && want.platform === "gcfv2";
+  if (wantType !== haveType && !upgradingHttpsFunction && !recreatingFailedCreate) {
     throw new FirebaseError(
       `[${getFunctionLabel(
         want,
