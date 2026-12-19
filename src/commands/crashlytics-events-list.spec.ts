@@ -1,5 +1,6 @@
 import * as chai from "chai";
 import * as chaiAsPromised from "chai-as-promised";
+import { load } from "js-yaml";
 import * as sinon from "sinon";
 
 import { command } from "./crashlytics-events-list";
@@ -15,7 +16,10 @@ const expect = chai.expect;
 describe("crashlytics:events:list", () => {
   const appId = "1:1234567890:android:abcdef1234567890";
   const sampleEvent: Event = {
+    name: `projects/1234567890/apps/${appId}/events/evt_1`,
+    platform: "ANDROID",
     eventId: "evt_1",
+    device: { manufacturer: "Google", model: "Pixel 9" },
     issue: { id: "issue_1", errorType: ErrorType.FATAL },
     threads: [
       {
@@ -68,7 +72,7 @@ describe("crashlytics:events:list", () => {
   });
 
   it("should pass --max-frames and --full to events.toText", async () => {
-    const toTextStub = sinon.stub(events, "toText").returns({ eventId: "evt_1" });
+    const toTextStub = sinon.stub(events, "toText").returns("eventId: evt_1\n");
 
     await command.runner()({
       app: appId,
@@ -78,7 +82,7 @@ describe("crashlytics:events:list", () => {
     });
 
     expect(
-      toTextStub.calledOnceWithExactly(sampleEvent, {
+      toTextStub.calledOnceWithExactly([sampleEvent], {
         maxFrames: 5,
         full: true,
       }),
@@ -102,7 +106,21 @@ describe("crashlytics:events:list", () => {
     ).to.be.true;
     expect(result).to.deep.equal(sampleResponse);
     expect(loggerInfoStub.calledOnce).to.be.true;
-    expect(String(loggerInfoStub.firstCall.args[0])).to.include("com.example.Main.crash");
+    const output = String(loggerInfoStub.firstCall.args[0]);
+    expect(output).to.include("com.example.Main.crash");
+    expect(output).to.not.include("name: |");
+    expect(output).to.not.include("platform: |");
+    expect(output).to.not.include("device: |");
+    expect(output).to.not.include("issue: |");
+    const parsed = load(output) as Array<Record<string, unknown>>;
+    expect(parsed).to.have.length(1);
+    expect(parsed[0].name).to.equal(sampleEvent.name);
+    expect(parsed[0].platform).to.equal("ANDROID");
+    expect(parsed[0].device).to.deep.equal({ manufacturer: "Google", model: "Pixel 9" });
+    expect(parsed[0].issue).to.deep.equal({ id: "issue_1", errorType: ErrorType.FATAL });
+    expect(parsed[0].threads).to.equal(
+      "Thread: main (crashed)\nat com.example.Main.crash (Main.kt:10)",
+    );
   });
 
   it("should append --help hint when --filter fails with HTTP 400", async () => {

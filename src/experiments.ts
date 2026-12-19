@@ -27,9 +27,6 @@ export const ALL_EXPERIMENTS = experiments({
   rtdbrules: {
     shortDescription: "Advanced security rules management",
   },
-  rtdbmanagement: {
-    shortDescription: "Use new endpoint to administer realtime database instances",
-  },
   // Cloud Functions for Firebase experiments
   functionsv2deployoptimizations: {
     shortDescription: "Optimize deployments of v2 firebase functions",
@@ -131,24 +128,6 @@ export const ALL_EXPERIMENTS = experiments({
       "without a notice.",
   },
 
-  appcheckadmin: {
-    shortDescription: "Manage App Check enforcement and attestation providers from the CLI.",
-    fullDescription:
-      "Enables the `firebase appcheck:services`, `firebase appcheck:providers` and " +
-      "`firebase appcheck:apps` commands for reading and changing App Check enforcement per " +
-      "service and the attestation providers of each app. These commands are in preview and " +
-      "may change until the surface is API council approved. The `firebase appcheck:debugtokens` " +
-      "commands are generally available and are not affected by this experiment.",
-  },
-
-  ailogic: {
-    shortDescription: "Manage Firebase AI Logic from the CLI.",
-    fullDescription:
-      "Enables the `firebase ailogic` command surface for managing Firebase AI Logic, " +
-      "starting with the Gemini API providers. These commands are in preview and may " +
-      "change until the underlying API is finalized.",
-  },
-
   apphosting: {
     shortDescription: "Allow CLI option for Frameworks",
     default: true,
@@ -242,11 +221,6 @@ export const ALL_EXPERIMENTS = experiments({
     default: true,
     public: true,
   },
-  extdeprecationwarnings: {
-    shortDescription: "Show deprecation warnings for Firebase Extensions CLI commands.",
-    default: true,
-    public: true,
-  },
   extMigrationFeatures: {
     shortDescription:
       "Enable features intended to assist with the migration of Extension instances to Kits.",
@@ -264,8 +238,13 @@ export const ALL_EXPERIMENTS = experiments({
     default: false,
     public: false,
   },
-  crashlyticscli: {
-    shortDescription: "Enable read-only Crashlytics commands for issues, events, and reports.",
+  fdcsqlconnect: {
+    shortDescription: "Enable SQL Connect PostgREST and SQL migrations emulator support.",
+    default: false,
+    public: false,
+  },
+  crashlyticswritecli: {
+    shortDescription: "Enable Crashlytics commands for updating issues and managing notes.",
     default: false,
     public: false,
   },

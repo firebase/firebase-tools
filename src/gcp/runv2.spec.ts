@@ -7,8 +7,8 @@ import { latest } from "../deploy/functions/runtimes/supported";
 import { CODEBASE_LABEL } from "../functions/constants";
 import { Client } from "../apiv2";
 import { FirebaseError } from "../error";
-import { logger } from "../logger";
 import * as poller from "../operation-poller";
+import { logger } from "../logger";
 
 describe("runv2", () => {
   const PROJECT_ID = "project-id";
@@ -201,6 +201,36 @@ describe("runv2", () => {
       const result = runv2.serviceFromEndpoint(endpoint, IMAGE_URI);
       expect(result.labels?.["deployment-tool"]).to.be.undefined;
       expect(result.labels?.[runv2.CLIENT_NAME_LABEL]).to.equal("firebase-functions");
+    });
+
+    it("should set service.ingress instead of run.googleapis.com/ingress annotation", () => {
+      const cases: Array<{
+        ingressSettings: backend.IngressSettings | null | undefined;
+        expectedIngress: runv2.IngressTraffic | undefined;
+      }> = [
+        { ingressSettings: "ALLOW_ALL", expectedIngress: "INGRESS_TRAFFIC_ALL" },
+        {
+          ingressSettings: "ALLOW_INTERNAL_ONLY",
+          expectedIngress: "INGRESS_TRAFFIC_INTERNAL_ONLY",
+        },
+        {
+          ingressSettings: "ALLOW_INTERNAL_AND_GCLB",
+          expectedIngress: "INGRESS_TRAFFIC_INTERNAL_LOAD_BALANCER",
+        },
+        { ingressSettings: null, expectedIngress: "INGRESS_TRAFFIC_ALL" },
+        { ingressSettings: undefined, expectedIngress: undefined },
+      ];
+
+      for (const { ingressSettings, expectedIngress } of cases) {
+        const endpoint: backend.Endpoint = {
+          ...BASE_ENDPOINT_RUN,
+          httpsTrigger: {},
+          ingressSettings,
+        };
+        const result = runv2.serviceFromEndpoint(endpoint, IMAGE_URI);
+        expect(result.ingress).to.equal(expectedIngress);
+        expect(result.annotations?.["run.googleapis.com/ingress"]).to.be.undefined;
+      }
     });
   });
 
@@ -475,6 +505,47 @@ describe("runv2", () => {
 
       expect(runv2.endpointFromService(service)).to.deep.equal(expectedEndpoint);
     });
+
+    it("should map service.ingress to ingressSettings", () => {
+      const cases: Array<{
+        ingress: runv2.IngressTraffic | undefined;
+        expected: backend.IngressSettings;
+      }> = [
+        { ingress: "INGRESS_TRAFFIC_ALL", expected: "ALLOW_ALL" },
+        { ingress: "INGRESS_TRAFFIC_INTERNAL_ONLY", expected: "ALLOW_INTERNAL_ONLY" },
+        {
+          ingress: "INGRESS_TRAFFIC_INTERNAL_LOAD_BALANCER",
+          expected: "ALLOW_INTERNAL_AND_GCLB",
+        },
+        { ingress: undefined, expected: "ALLOW_ALL" },
+      ];
+
+      for (const { ingress, expected } of cases) {
+        const service: Omit<runv2.Service, runv2.ServiceOutputFields> = {
+          ...BASE_RUN_SERVICE,
+          name: `projects/${PROJECT_ID}/locations/${LOCATION}/services/${SERVICE_ID}`,
+          ingress,
+        };
+        expect(runv2.endpointFromService(service).ingressSettings).to.equal(expected);
+      }
+    });
+
+    it("should map INGRESS_TRAFFIC_NONE to ALLOW_ALL and log a debug message", () => {
+      const debugStub = sinon.stub(logger, "debug");
+      try {
+        const service: Omit<runv2.Service, runv2.ServiceOutputFields> = {
+          ...BASE_RUN_SERVICE,
+          name: `projects/${PROJECT_ID}/locations/${LOCATION}/services/${SERVICE_ID}`,
+          ingress: "INGRESS_TRAFFIC_NONE",
+        };
+        expect(runv2.endpointFromService(service).ingressSettings).to.equal("ALLOW_ALL");
+        expect(debugStub).to.have.been.calledWith(
+          "Converting a service with INGRESS_TRAFFIC_NONE to ALLOW_ALL",
+        );
+      } finally {
+        debugStub.restore();
+      }
+    });
   });
 
   describe("listServices", () => {
@@ -599,91 +670,21 @@ describe("runv2", () => {
     });
   });
 
-  describe("submitBuild, updateService, and createService", () => {
+  describe("updateService and createService", () => {
     let sandbox: sinon.SinonSandbox;
     let postStub: sinon.SinonStub;
     let patchStub: sinon.SinonStub;
     let pollStub: sinon.SinonStub;
-    let warnStub: sinon.SinonStub;
 
     beforeEach(() => {
       sandbox = sinon.createSandbox();
       postStub = sandbox.stub(Client.prototype, "post");
       patchStub = sandbox.stub(Client.prototype, "patch");
       pollStub = sandbox.stub(poller, "pollOperation");
-      warnStub = sandbox.stub(logger, "warn");
     });
 
     afterEach(() => {
       sandbox.restore();
-    });
-
-    it("submitBuild submits a build, logs baseImageWarning, and polls until SUCCESS", async () => {
-      postStub.resolves({
-        body: {
-          baseImageWarning: "nodejs20 is deprecated",
-          buildOperation: {
-            metadata: {
-              build: { name: "projects/p/locations/r/builds/b1", logUrl: "http://logs" },
-            },
-          },
-        },
-      });
-      pollStub.callsFake(async (opts: { doneFn?: (b: { status?: string }) => boolean }) => {
-        expect(opts.doneFn?.({ status: "WORKING" })).to.be.false;
-        expect(opts.doneFn?.({ status: "SUCCESS" })).to.be.true;
-      });
-
-      const build: runv2.Build = {
-        imageUri: IMAGE_URI,
-        storageSource: { bucket: "b", object: "o" },
-        buildpackBuild: { baseImage: "nodejs22" },
-      };
-      await runv2.submitBuild(PROJECT_ID, LOCATION, build);
-
-      expect(postStub).to.have.been.calledOnceWithExactly(
-        `/projects/${PROJECT_ID}/locations/${LOCATION}/builds:submit`,
-        build,
-      );
-      expect(warnStub).to.have.been.calledOnceWithExactly("nodejs20 is deprecated");
-      expect(pollStub).to.have.been.calledOnce;
-    });
-
-    it("submitBuild throws when no build metadata is returned", async () => {
-      postStub.resolves({ body: { buildOperation: {} } });
-
-      await expect(
-        runv2.submitBuild(PROJECT_ID, LOCATION, {
-          imageUri: IMAGE_URI,
-          storageSource: { bucket: "b", object: "o" },
-          buildpackBuild: {},
-        }),
-      ).to.be.rejectedWith("Failed to submit build: no build was returned.");
-    });
-
-    it("submitBuild throws when the Cloud Build fails", async () => {
-      postStub.resolves({
-        body: {
-          buildOperation: {
-            metadata: {
-              build: { name: "projects/p/locations/r/builds/b1", logUrl: "http://logs" },
-            },
-          },
-        },
-      });
-      pollStub.callsFake(async (opts: { doneFn?: (b: { status?: string }) => boolean }) => {
-        expect(opts.doneFn?.({ status: "FAILURE" })).to.be.true;
-      });
-
-      await expect(
-        runv2.submitBuild(PROJECT_ID, LOCATION, {
-          imageUri: IMAGE_URI,
-          storageSource: { bucket: "b", object: "o" },
-          buildpackBuild: {},
-        }),
-      ).to.be.rejectedWith(
-        "Cloud Build failed with status FAILURE. View the build logs at http://logs",
-      );
     });
 
     it("updateService uses explicit updateMask and pollTimeoutMs when provided", async () => {

@@ -3,7 +3,7 @@ import { FirebaseError } from "../error";
 
 // TODO: Consider making this use REP in the future so we can be used by more
 // customers.
-import { cloudbuildOrigin, runOrigin } from "../api";
+import { runOrigin } from "../api";
 import * as proto from "./proto";
 import { assertImplements, RecursiveKeyOf } from "../metaprogramming";
 import { LongRunningOperation, pollOperation } from "../operation-poller";
@@ -32,7 +32,8 @@ export interface Scaling {
 
 export interface Container {
   name: string;
-  image: string;
+  /** Unset when Cloud Run builds the image via `buildConfig`. */
+  image?: string;
   command?: string[];
   args?: string[];
   env?: EnvVar[];
@@ -51,8 +52,23 @@ export interface Container {
   sourceCode?: {
     cloudStorageSource: StorageSource;
   };
+  /** Build configuration for Cloud Run's unified build API (used with `sourceCode`). */
+  buildConfig?: ContainerBuildConfig;
   // Lots more. Most intereeseting is baseImageUri and maybe buildInfo.
 }
+
+/** Build configuration for building a container image from `Container.sourceCode`. */
+export interface ContainerBuildConfig {
+  /** Artifact Registry image URI without a tag (e.g. `us-central1-docker.pkg.dev/proj/repo/svc`). */
+  imageRepositoryUri: string;
+  /** Build-time env vars (not set at runtime). Secrets are not supported by Cloud Run's build API. */
+  environmentVariables?: PlaintextEnvVar[];
+  buildpacksBuild?: {
+    /** Base image to build on; required when `Container.baseImageUri` is set. */
+    buildBaseImageUri?: string;
+  };
+}
+
 export interface RevisionTemplate {
   revision?: string;
   labels?: Record<string, string>;
@@ -98,6 +114,18 @@ export type IngressTraffic =
   | "INGRESS_TRAFFIC_INTERNAL_ONLY"
   | "INGRESS_TRAFFIC_INTERNAL_LOAD_BALANCER"
   | "INGRESS_TRAFFIC_NONE";
+
+const INGRESS_TRAFFIC_BY_SETTING: Record<backend.IngressSettings, IngressTraffic> = {
+  ALLOW_ALL: "INGRESS_TRAFFIC_ALL",
+  ALLOW_INTERNAL_ONLY: "INGRESS_TRAFFIC_INTERNAL_ONLY",
+  ALLOW_INTERNAL_AND_GCLB: "INGRESS_TRAFFIC_INTERNAL_LOAD_BALANCER",
+} as const;
+
+const INGRESS_SETTING_BY_TRAFFIC: Partial<Record<IngressTraffic, backend.IngressSettings>> = {
+  INGRESS_TRAFFIC_ALL: "ALLOW_ALL",
+  INGRESS_TRAFFIC_INTERNAL_ONLY: "ALLOW_INTERNAL_ONLY",
+  INGRESS_TRAFFIC_INTERNAL_LOAD_BALANCER: "ALLOW_INTERNAL_AND_GCLB",
+} as const;
 
 // NOTE: This is a minmal copy of Cloud Run needed for our current API usage.
 // Add more as needed.
@@ -148,78 +176,6 @@ export interface StorageSource {
   bucket: string;
   object: string;
   generation?: string;
-}
-
-export interface BuildpacksBuild {
-  // Deprecated, presumedly in favor of baseImage?
-  runtime?: string;
-  functionTarget?: string;
-  cacheImageUrl?: string;
-  baseImage?: string;
-
-  // NOTE: build-time environment variables, which are not currently used.
-  environmentVariables?: Record<string, string>;
-
-  enableAutomaticUpdates?: boolean;
-  projectDescriptor?: string;
-}
-
-export interface Build {
-  runtime?: string;
-  functionTarget?: string;
-  storageSource: StorageSource;
-  imageUri: string;
-  buildpackBuild: BuildpacksBuild;
-}
-
-export interface SubmitBuildResponse {
-  buildOperation: {
-    metadata?: { build?: { name: string; logUrl?: string } };
-  };
-  baseImageUri?: string;
-  baseImageWarning?: string;
-}
-
-const PENDING_BUILD_STATUSES = ["STATUS_UNKNOWN", "PENDING", "QUEUED", "WORKING"];
-
-/**
- * Submits a build to Cloud Build using the v2 API and waits for the build to finish.
- * Used for building source code into container images.
- */
-export async function submitBuild(
-  projectId: string,
-  location: string,
-  build: Build,
-): Promise<void> {
-  const res = await client.post<Build, SubmitBuildResponse>(
-    `/projects/${projectId}/locations/${location}/builds:submit`,
-    build,
-  );
-  if (res.body?.baseImageWarning) {
-    logger.warn(res.body.baseImageWarning);
-  }
-  const cloudBuild = res.body?.buildOperation?.metadata?.build;
-  if (!cloudBuild) {
-    throw new FirebaseError("Failed to submit build: no build was returned.");
-  }
-  // The returned operation can't be polled for regional builds, so poll the build itself.
-  let status: string | undefined;
-  await pollOperation({
-    apiOrigin: cloudbuildOrigin(),
-    apiVersion: "v1",
-    operationResourceName: cloudBuild.name,
-    masterTimeout: 30 * 60 * 1000,
-    maxBackoff: 10_000,
-    doneFn: (b?: { status?: string }) => {
-      status = b?.status;
-      return !b?.status || !PENDING_BUILD_STATUSES.includes(b.status);
-    },
-  });
-  if (status !== "SUCCESS") {
-    throw new FirebaseError(
-      `Cloud Build failed with status ${status ?? "UNKNOWN"}. View the build logs at ${cloudBuild.logUrl ?? ""}`,
-    );
-  }
 }
 
 /**
@@ -641,6 +597,10 @@ export function endpointFromService(service: Omit<Service, ServiceOutputFields>)
     logger.debug("Converting a service to an endpoint with an invalid memory option", memory);
   }
   const cpu = Number(service.template.containers![0]!.resources!.limits!.cpu);
+  if (service.ingress === "INGRESS_TRAFFIC_NONE") {
+    logger.debug("Converting a service with INGRESS_TRAFFIC_NONE to ALLOW_ALL");
+  }
+
   const endpoint: backend.Endpoint = {
     platform:
       service.labels?.[CLIENT_NAME_LABEL] === "cloud-functions" ||
@@ -664,11 +624,8 @@ export function endpointFromService(service: Omit<Service, ServiceOutputFields>)
       : 60,
     serviceAccount: service.template.serviceAccount || null,
     runServiceId: svcId,
-    ingressSettings: (service.annotations?.["run.googleapis.com/ingress"] === "internal"
-      ? "ALLOW_INTERNAL_ONLY"
-      : service.annotations?.["run.googleapis.com/ingress"] === "internal-and-cloud-load-balancing"
-        ? "ALLOW_INTERNAL_AND_GCLB"
-        : "ALLOW_ALL") as backend.IngressSettings,
+    ingressSettings:
+      (service.ingress && INGRESS_SETTING_BY_TRAFFIC[service.ingress]) || "ALLOW_ALL",
     // TODO: Figure out how to encode all trigger types to the underlying Run service that is compatible with both V2 functions and "direct to run" functions
     ...(!service.annotations?.[TRIGGER_TYPE_ANNOTATION] ||
     service.annotations?.[TRIGGER_TYPE_ANNOTATION] === "HTTP_TRIGGER"
@@ -820,17 +777,10 @@ export function serviceFromEndpoint(
     };
   }
 
-  if (endpoint.ingressSettings) {
-    const ingressAnnotation =
-      endpoint.ingressSettings === "ALLOW_INTERNAL_ONLY"
-        ? "internal"
-        : endpoint.ingressSettings === "ALLOW_INTERNAL_AND_GCLB"
-          ? "internal-and-cloud-load-balancing"
-          : "all";
-    service.annotations = {
-      ...service.annotations,
-      "run.googleapis.com/ingress": ingressAnnotation,
-    };
+  if (endpoint.ingressSettings === null) {
+    service.ingress = "INGRESS_TRAFFIC_ALL";
+  } else if (endpoint.ingressSettings) {
+    service.ingress = INGRESS_TRAFFIC_BY_SETTING[endpoint.ingressSettings];
   }
 
   return service;

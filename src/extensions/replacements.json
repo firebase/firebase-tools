@@ -110,7 +110,8 @@
       "extensionRepositoryUrl": "https://github.com/alexmamo/firebase-extensions/tree/main/firestore-document-size/README.md"
     },
     "algolia/firestore-algolia-search": {
-      "status": "PENDING_PUBLISHER",
+      "status": "REPLACEMENT_AVAILABLE",
+      "npmPackage": "@algolia/firestore-search",
       "extensionRepositoryUrl": "https://github.com/algolia/firestore-algolia-search/tree/master/README.md"
     },
     "bkrtools/firemongo-bridge": {
@@ -342,7 +343,8 @@
       "extensionRepositoryUrl": "https://github.com/FlywheelStudio/pushfire-libs-firebase-extension/tree/main/README.md"
     },
     "revenuecat/firestore-revenuecat-purchases": {
-      "status": "PENDING_PUBLISHER",
+      "status": "REPLACEMENT_AVAILABLE",
+      "npmPackage": "@revenuecat/firestore-revenuecat-purchases",
       "extensionRepositoryUrl": "https://github.com/RevenueCat/firestore-revenuecat-purchases/tree/main/README.md"
     },
     "rowy/firestore-user-document": {
