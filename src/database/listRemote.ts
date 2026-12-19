@@ -39,20 +39,18 @@ export class RTDBListRemote implements ListRemote {
   ): Promise<string[]> {
     const url = new URL(utils.getDatabaseUrl(this.host, this.instance, path + ".json"));
 
-    const params: any = {
-      shallow: true,
-      limitToFirst: numSubPath,
-    };
+    url.searchParams.set("shallow", "true");
+    url.searchParams.set("limitToFirst", `${numSubPath}`);
     if (startAfter) {
-      params.startAfter = startAfter;
+      url.searchParams.set("startAfter", startAfter);
     }
     if (timeout) {
-      params.timeout = `${timeout}ms`;
+      url.searchParams.set("timeout", `${timeout}ms`);
     }
 
     const t0 = Date.now();
     const res = await this.apiClient.get<{ [key: string]: unknown }>(url.pathname, {
-      queryParams: params,
+      queryParams: url.searchParams,
     });
     const paths = res.body ? Object.keys(res.body) : [];
     const dt = Date.now() - t0;

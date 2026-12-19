@@ -38,26 +38,28 @@ export class RTDBRemoveRemote implements RemoveRemote {
   }
 
   deleteSubPath(path: string, subPaths: string[]): Promise<boolean> {
-    const body: any = {};
+    const body: Record<string, null> = {};
     for (const c of subPaths) {
       body[c] = null;
     }
     return this.patch(path, body, `${subPaths.length} subpaths`);
   }
 
-  private async patch(path: string, body: any, note: string): Promise<boolean> {
+  private async patch(
+    path: string,
+    body: Record<string, null> | null,
+    note: string,
+  ): Promise<boolean> {
     const t0 = Date.now();
     const url = new URL(utils.getDatabaseUrl(this.host, this.instance, path + ".json"));
-    const queryParams = {
-      print: "silent",
-      writeSizeLimit: "tiny",
-      disableTriggers: this.disableTriggers.toString(),
-    };
+    url.searchParams.set("print", "silent");
+    url.searchParams.set("writeSizeLimit", "tiny");
+    url.searchParams.set("disableTriggers", this.disableTriggers.toString());
     const res = await this.apiClient.request({
       method: "PATCH",
       path: url.pathname,
       body,
-      queryParams,
+      queryParams: url.searchParams,
       responseType: "stream",
       resolveOnHTTPError: true,
     });
