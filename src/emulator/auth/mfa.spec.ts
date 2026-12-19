@@ -471,6 +471,161 @@ describeAuthEmulator("mfa enrollment", ({ authApi, getClock }) => {
       });
   });
 
+  it("should use static verification code for configured project testPhoneNumbers in MFA flows", async () => {
+    const testCode = "112233";
+    await updateConfig(
+      authApi(),
+      PROJECT_ID,
+      {
+        signIn: {
+          phoneNumber: {
+            testPhoneNumbers: {
+              [TEST_PHONE_NUMBER]: testCode,
+            },
+          },
+        },
+      },
+      "signIn.phoneNumber.testPhoneNumbers",
+    );
+
+    const email = "mfa-test-phone@example.com";
+    const password = "password";
+    const { idToken, localId } = await registerUser(authApi(), { email, password });
+    await updateAccountByLocalId(authApi(), localId, { emailVerified: true });
+
+    const enrollSessionInfo = await authApi()
+      .post("/identitytoolkit.googleapis.com/v2/accounts/mfaEnrollment:start")
+      .query({ key: "fake-api-key" })
+      .send({ idToken, phoneEnrollmentInfo: { phoneNumber: TEST_PHONE_NUMBER } })
+      .then((res) => {
+        expectStatusCode(200, res);
+        return res.body.phoneSessionInfo.sessionInfo as string;
+      });
+
+    await authApi()
+      .post("/identitytoolkit.googleapis.com/v2/accounts/mfaEnrollment:finalize")
+      .query({ key: "fake-api-key" })
+      .send({
+        idToken,
+        displayName: "Test Phone",
+        phoneVerificationInfo: { sessionInfo: enrollSessionInfo, code: testCode },
+      })
+      .then((res) => expectStatusCode(200, res));
+
+    const { mfaPendingCredential, mfaEnrollmentId } = await signInWithPassword(
+      authApi(),
+      email,
+      password,
+      true,
+    );
+
+    const signInSessionInfo = await authApi()
+      .post("/identitytoolkit.googleapis.com/v2/accounts/mfaSignIn:start")
+      .query({ key: "fake-api-key" })
+      .send({ mfaEnrollmentId, mfaPendingCredential })
+      .then((res) => {
+        expectStatusCode(200, res);
+        return res.body.phoneResponseInfo.sessionInfo as string;
+      });
+
+    await authApi()
+      .post("/identitytoolkit.googleapis.com/v2/accounts/mfaSignIn:finalize")
+      .query({ key: "fake-api-key" })
+      .send({
+        mfaPendingCredential,
+        phoneVerificationInfo: { sessionInfo: signInSessionInfo, code: testCode },
+      })
+      .then((res) => {
+        expectStatusCode(200, res);
+        expect(res.body.idToken).to.be.a("string");
+      });
+  });
+
+  it("should use static verification code for configured tenant testPhoneNumbers in MFA flows", async () => {
+    const testCode = "445566";
+    const tenant = await registerTenant(authApi(), PROJECT_ID, {
+      allowPasswordSignup: true,
+      disableAuth: false,
+      mfaConfig: {
+        state: "ENABLED",
+        enabledProviders: ["PHONE_SMS"],
+      },
+      testPhoneNumbers: {
+        [TEST_PHONE_NUMBER]: testCode,
+      },
+    });
+
+    const email = "tenant-mfa-test-phone@example.com";
+    const password = "password";
+    const { idToken, localId } = await registerUser(authApi(), {
+      email,
+      password,
+      tenantId: tenant.tenantId,
+    });
+    await updateAccountByLocalId(authApi(), localId, {
+      emailVerified: true,
+      tenantId: tenant.tenantId,
+    });
+
+    const enrollSessionInfo = await authApi()
+      .post("/identitytoolkit.googleapis.com/v2/accounts/mfaEnrollment:start")
+      .query({ key: "fake-api-key" })
+      .send({
+        idToken,
+        phoneEnrollmentInfo: { phoneNumber: TEST_PHONE_NUMBER },
+        tenantId: tenant.tenantId,
+      })
+      .then((res) => {
+        expectStatusCode(200, res);
+        return res.body.phoneSessionInfo.sessionInfo as string;
+      });
+
+    await authApi()
+      .post("/identitytoolkit.googleapis.com/v2/accounts/mfaEnrollment:finalize")
+      .query({ key: "fake-api-key" })
+      .send({
+        idToken,
+        displayName: "Tenant Test Phone",
+        phoneVerificationInfo: { sessionInfo: enrollSessionInfo, code: testCode },
+        tenantId: tenant.tenantId,
+      })
+      .then((res) => expectStatusCode(200, res));
+
+    const { mfaPendingCredential, mfaEnrollmentId } = await authApi()
+      .post("/identitytoolkit.googleapis.com/v1/accounts:signInWithPassword")
+      .query({ key: "fake-api-key" })
+      .send({ email, password, tenantId: tenant.tenantId })
+      .then((res) => {
+        expectStatusCode(200, res);
+        return {
+          mfaPendingCredential: res.body.mfaPendingCredential as string,
+          mfaEnrollmentId: (res.body.mfaInfo as MfaEnrollment[])[0].mfaEnrollmentId,
+        };
+      });
+
+    const signInSessionInfo = await authApi()
+      .post("/identitytoolkit.googleapis.com/v2/accounts/mfaSignIn:start")
+      .query({ key: "fake-api-key" })
+      .send({ mfaEnrollmentId, mfaPendingCredential, tenantId: tenant.tenantId })
+      .then((res) => {
+        expectStatusCode(200, res);
+        return res.body.phoneResponseInfo.sessionInfo as string;
+      });
+
+    await authApi()
+      .post("/identitytoolkit.googleapis.com/v2/accounts/mfaSignIn:finalize")
+      .query({ key: "fake-api-key" })
+      .send({
+        mfaPendingCredential,
+        phoneVerificationInfo: { sessionInfo: signInSessionInfo, code: testCode },
+        tenantId: tenant.tenantId,
+      })
+      .then((res) => {
+        expectStatusCode(200, res);
+        expect(res.body.idToken).to.be.a("string");
+      });
+  });
+
   describe("when blocking functions are present", () => {
     afterEach(async () => {
       await updateConfig(

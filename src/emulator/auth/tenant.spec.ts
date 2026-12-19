@@ -372,6 +372,43 @@ describeAuthEmulator("tenant management", ({ authApi }) => {
             enabledProviders: [],
             state: "DISABLED",
           });
+          expect(res.body).to.not.have.property("testPhoneNumbers");
+        });
+    });
+
+    it("updates and validates testPhoneNumbers on tenant", async () => {
+      const projectId = "project-id";
+      const tenant = await registerTenant(authApi(), projectId, {
+        testPhoneNumbers: { "+15555550100": "123456" },
+      });
+      expect(tenant.testPhoneNumbers).to.eql({ "+15555550100": "123456" });
+
+      await authApi()
+        .patch(
+          `/identitytoolkit.googleapis.com/v2/projects/${projectId}/tenants/${tenant.tenantId}`,
+        )
+        .set("Authorization", "Bearer owner")
+        .query({ updateMask: "testPhoneNumbers" })
+        .send({
+          testPhoneNumbers: { "+15555550101": "654321" },
+        })
+        .then((res) => {
+          expectStatusCode(200, res);
+          expect(res.body.testPhoneNumbers).to.eql({ "+15555550101": "654321" });
+        });
+
+      await authApi()
+        .patch(
+          `/identitytoolkit.googleapis.com/v2/projects/${projectId}/tenants/${tenant.tenantId}`,
+        )
+        .set("Authorization", "Bearer owner")
+        .query({ updateMask: "testPhoneNumbers" })
+        .send({
+          testPhoneNumbers: { "+15555550101": "bad" },
+        })
+        .then((res) => {
+          expectStatusCode(400, res);
+          expect(res.body.error).to.have.property("message").contains("INVALID_ARGUMENT");
         });
     });
   });

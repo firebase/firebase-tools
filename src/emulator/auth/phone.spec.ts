@@ -422,6 +422,71 @@ describeAuthEmulator("phone auth sign-in", ({ authApi }) => {
       });
   });
 
+  it("should use static verification code for configured testPhoneNumbers", async () => {
+    const testCode = "654321";
+    await updateConfig(
+      authApi(),
+      PROJECT_ID,
+      {
+        signIn: {
+          phoneNumber: {
+            testPhoneNumbers: {
+              [TEST_PHONE_NUMBER]: testCode,
+            },
+          },
+        },
+      },
+      "signIn.phoneNumber.testPhoneNumbers",
+    );
+
+    const sessionInfo = await authApi()
+      .post("/identitytoolkit.googleapis.com/v1/accounts:sendVerificationCode")
+      .query({ key: "fake-api-key" })
+      .send({ phoneNumber: TEST_PHONE_NUMBER, recaptchaToken: "ignored" })
+      .then((res) => {
+        expectStatusCode(200, res);
+        return res.body.sessionInfo as string;
+      });
+
+    const codes = await inspectVerificationCodes(authApi());
+    expect(codes).to.have.length(1);
+    expect(codes[0].code).to.equal(testCode);
+
+    // Wrong code should still fail
+    await authApi()
+      .post("/identitytoolkit.googleapis.com/v1/accounts:signInWithPhoneNumber")
+      .query({ key: "fake-api-key" })
+      .send({ sessionInfo, code: "000000" })
+      .then((res) => {
+        expectStatusCode(400, res);
+        expect(res.body.error).to.have.property("message").equals("INVALID_CODE");
+      });
+
+    // Configured static code should succeed
+    await authApi()
+      .post("/identitytoolkit.googleapis.com/v1/accounts:signInWithPhoneNumber")
+      .query({ key: "fake-api-key" })
+      .send({ sessionInfo, code: testCode })
+      .then((res) => {
+        expectStatusCode(200, res);
+        expect(res.body).to.have.property("phoneNumber").equals(TEST_PHONE_NUMBER);
+      });
+
+    // Unconfigured phone numbers still get a random 6-digit code
+    const unconfiguredSessionInfo = await authApi()
+      .post("/identitytoolkit.googleapis.com/v1/accounts:sendVerificationCode")
+      .query({ key: "fake-api-key" })
+      .send({ phoneNumber: TEST_PHONE_NUMBER_2, recaptchaToken: "ignored" })
+      .then((res) => {
+        expectStatusCode(200, res);
+        return res.body.sessionInfo as string;
+      });
+    const unconfiguredCodes = await inspectVerificationCodes(authApi());
+    expect(unconfiguredCodes).to.have.length(1);
+    expect(unconfiguredCodes[0].sessionInfo).to.equal(unconfiguredSessionInfo);
+    expect(unconfiguredCodes[0].code).to.match(/^\d{6}$/);
+  });
+
   describe("when blocking functions are present", () => {
     afterEach(() => {
       expect(nock.isDone()).to.be.true;
