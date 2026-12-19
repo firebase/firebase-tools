@@ -1,2 +1,3 @@
+- Fixed Next.js hosting emulator and deploy commands failing when executed from outside the hosting source directory. (#5903)
 - Fixed `.env` values written by the CLI for function params and extensions being truncated at `#`, trimmed, split across lines, or joined to the previous line when read back.
 - Fixed `firebase deploy --only` running `predeploy` and `postdeploy` hooks for all functions codebases when deploying multiple functions from the same codebase. (#11475)

@@ -574,9 +574,12 @@ export async function whichNextConfigFile(dir: string): Promise<NextConfigFileNa
 /**
  * Helper function to find the path of esbuild using `npm which`
  */
-export function findEsbuildPath(): string | null {
+export function findEsbuildPath(cwd?: string): string | null {
   try {
-    const esbuildBinPath = execSync("npx which esbuild", { encoding: "utf8" })?.trim();
+    const esbuildBinPath = execSync(
+      "npx which esbuild",
+      cwd ? { encoding: "utf8", cwd } : { encoding: "utf8" },
+    )?.trim();
     if (!esbuildBinPath) {
       return null;
     }
@@ -615,10 +618,10 @@ export function getGlobalEsbuildVersion(binPath: string): string | null {
 /**
  * Helper function to install esbuild dynamically
  */
-export function installEsbuild(version: string): void {
+export function installEsbuild(version: string, cwd?: string): void {
   const installCommand = `npm install esbuild@${version} --no-save`;
   try {
-    execSync(installCommand, { stdio: "inherit" });
+    execSync(installCommand, cwd ? { stdio: "inherit", cwd } : { stdio: "inherit" });
   } catch (error: any) {
     if (error instanceof FirebaseError) {
       throw error;
