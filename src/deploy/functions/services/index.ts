@@ -54,7 +54,8 @@ export type Name =
   | "firestore"
   | "dataconnect"
   | "ailogic"
-  | "autheventarc";
+  | "autheventarc"
+  | "eventarc";
 
 /** A service interface for the underlying GCP event services */
 export interface Service {
@@ -194,6 +195,18 @@ const authEventarcService: Service = {
   getDefaultRegion: () => Promise.resolve(DEFAULT_GLOBAL_TRIGGER_REGION),
 };
 
+/** A generic Eventarc service object for custom event triggers */
+const eventarcService: Service = {
+  name: "eventarc",
+  api: "eventarc.googleapis.com",
+  requiredProjectBindings: noopProjectBindings,
+  ensureTriggerRegion: noop,
+  validateTrigger: syncNoop,
+  registerTrigger: noop,
+  unregisterTrigger: noop,
+  getDefaultRegion: () => Promise.resolve(FALLBACK_DEPLOYMENT_REGION),
+};
+
 /** Mapping from event type string to service object */
 // TODO: See if there's a way to deduplicate these consts while still ensuring type safety and exhaustion
 const EVENT_SERVICE_MAPPING: Record<events.Event, Service> = {
@@ -236,5 +249,17 @@ export function serviceForEndpoint(endpoint: backend.Endpoint | build.Endpoint):
     eventType = endpoint.blockingTrigger.eventType;
   }
 
-  return eventType ? EVENT_SERVICE_MAPPING[eventType as events.Event] || noOpService : noOpService;
+  if (eventType && Object.prototype.hasOwnProperty.call(EVENT_SERVICE_MAPPING, eventType)) {
+    return EVENT_SERVICE_MAPPING[eventType as events.Event];
+  }
+
+  if (
+    "eventTrigger" in endpoint &&
+    endpoint.eventTrigger &&
+    (endpoint.eventTrigger.channel || endpoint.platform !== "gcfv1")
+  ) {
+    return eventarcService;
+  }
+
+  return noOpService;
 }
