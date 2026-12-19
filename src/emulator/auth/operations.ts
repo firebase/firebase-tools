@@ -1171,10 +1171,6 @@ export function setAccountInfoImpl(
       signInProvider = PROVIDER_PASSWORD;
     }
 
-    if (reqBody.password || reqBody.validSince || updates.email) {
-      updates.validSince = toUnixTimestamp(new Date()).toString();
-    }
-
     // if the request specifies an `mfa` key and enrollments are present and non-empty, set the enrollments
     // as the current MFA state for the user. if the `mfa` key is specified and no enrollments are present,
     // clear any existing MFA data for the user. if no `mfa` key is specified, MFA is left unchanged.
@@ -1207,6 +1203,9 @@ export function setAccountInfoImpl(
         "lastLoginAt",
         "validSince",
       );
+    }
+    if (reqBody.password || reqBody.validSince || updates.email || updates.phoneNumber) {
+      updates.validSince = toUnixTimestamp(new Date()).toString();
     }
     for (const field of fieldsToCopy) {
       if (reqBody[field] != null) {

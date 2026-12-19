@@ -233,6 +233,52 @@ describeAuthEmulator("token refresh", ({ authApi, getClock }) => {
         expect(res.body.error.message).to.contain("INVALID_REFRESH_TOKEN");
       });
   });
+
+  it("should error with TOKEN_EXPIRED if refresh token was issued before validSince", async () => {
+    const { refreshToken, localId } = await registerAnonUser(authApi());
+
+    getClock().tick(2000);
+    await updateAccountByLocalId(authApi(), localId, {
+      validSince: toUnixTimestamp(new Date()).toString(),
+    });
+
+    await authApi()
+      .post("/securetoken.googleapis.com/v1/token")
+      .type("form")
+      .send({ refresh_token: refreshToken, grantType: "refresh_token" })
+      .query({ key: "fake-api-key" })
+      .then((res) => {
+        expectStatusCode(400, res);
+        expect(res.body.error.message).to.equal("TOKEN_EXPIRED");
+      });
+  });
+
+  it("should allow legacy refresh tokens without iat when validSince is set", async () => {
+    const { localId } = await registerAnonUser(authApi());
+
+    getClock().tick(2000);
+    await updateAccountByLocalId(authApi(), localId, {
+      validSince: toUnixTimestamp(new Date()).toString(),
+    });
+
+    const legacyRefreshToken = encodeRefreshToken({
+      _AuthEmulatorRefreshToken: "DO NOT MODIFY",
+      localId,
+      provider: "anonymous",
+      extraClaims: {},
+      projectId: PROJECT_ID,
+    });
+
+    await authApi()
+      .post("/securetoken.googleapis.com/v1/token")
+      .type("form")
+      .send({ refresh_token: legacyRefreshToken, grantType: "refresh_token" })
+      .query({ key: "fake-api-key" })
+      .then((res) => {
+        expectStatusCode(200, res);
+        expect(res.body.id_token).to.be.a("string");
+      });
+  });
 });
 
 describeAuthEmulator("createSessionCookie", ({ authApi }) => {

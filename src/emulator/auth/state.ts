@@ -4,6 +4,7 @@ import {
   mirrorFieldTo,
   randomDigits,
   isValidPhoneNumber,
+  toUnixTimestamp,
   DeepPartial,
 } from "./utils";
 import { MakeRequired } from "./utils";
@@ -418,7 +419,7 @@ export abstract class ProjectState {
     } = {},
   ): string {
     const localId = userInfo.localId;
-    const refreshTokenRecord = {
+    const refreshTokenRecord: RefreshTokenRecord = {
       _AuthEmulatorRefreshToken: "DO NOT MODIFY",
       localId,
       provider,
@@ -426,6 +427,7 @@ export abstract class ProjectState {
       projectId: this.projectId,
       secondFactor,
       tenantId: userInfo.tenantId,
+      iat: toUnixTimestamp(new Date()),
     };
     const refreshToken = encodeRefreshToken(refreshTokenRecord);
     return refreshToken;
@@ -445,6 +447,10 @@ export abstract class ProjectState {
     }
     const user = this.getUserByLocalId(record.localId);
     assert(user, "INVALID_REFRESH_TOKEN");
+    assert(
+      record.iat === undefined || !user.validSince || record.iat >= Number(user.validSince),
+      "TOKEN_EXPIRED",
+    );
     return {
       user,
       provider: record.provider,
@@ -927,6 +933,7 @@ export interface RefreshTokenRecord {
   projectId: string;
   secondFactor?: SecondFactorRecord;
   tenantId?: string;
+  iat?: number;
 }
 
 export interface SecondFactorRecord {
