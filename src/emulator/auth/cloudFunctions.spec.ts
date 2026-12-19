@@ -38,12 +38,11 @@ describe("cloudFunctions", () => {
             },
             providerData: [
               {
-                rawId: "google-uid-123",
+                uid: "google-uid-123",
                 providerId: "google.com",
                 email: "user@example.com",
                 displayName: "Test User",
                 photoURL: "https://example.com/photo.png",
-                federatedId: "fed-123",
               },
             ],
             customClaims: {},
@@ -121,7 +120,7 @@ describe("cloudFunctions", () => {
             },
             providerData: [
               {
-                rawId: "github-uid-456",
+                uid: "github-uid-456",
                 providerId: "github.com",
               },
             ],
@@ -207,6 +206,74 @@ describe("cloudFunctions", () => {
         localId: "foobar",
         createdAt: "not-a-valid-timestamp",
         lastLoginAt: "99999999999999999",
+      });
+      expect(nock.isDone()).to.be.true;
+    });
+
+    it("should map rawId to uid and omit phoneNumber from providerData for phone users", async () => {
+      const functionsUrl = EmulatorRegistry.url(Emulators.FUNCTIONS).toString();
+      nock(functionsUrl)
+        .post("/functions/projects/project-foo/trigger_multicast", {
+          eventId: /.*/,
+          eventType: "providers/firebase.auth/eventTypes/user.create",
+          resource: {
+            name: "projects/project-foo",
+            service: "firebaseauth.googleapis.com",
+          },
+          params: {},
+          timestamp: /.*/,
+          data: {
+            uid: "phone-user",
+            phoneNumber: "+5521983487233",
+            metadata: {},
+            providerData: [
+              {
+                uid: "+5521983487233",
+                providerId: "phone",
+              },
+            ],
+            customClaims: {},
+          },
+        })
+        .reply(200, {});
+
+      nock(functionsUrl)
+        .matchHeader("content-type", /application\/cloudevents\+json/)
+        .post("/functions/projects/project-foo/trigger_multicast", {
+          specversion: "1.0",
+          id: /.*/,
+          time: /.*/,
+          type: "google.firebase.auth.user.v2.created",
+          source: "//identitytoolkit.googleapis.com/projects/project-foo",
+          subject: "users/phone-user",
+          data: {
+            value: {
+              uid: "phone-user",
+              phoneNumber: "+5521983487233",
+              metadata: {},
+              providerData: [
+                {
+                  uid: "+5521983487233",
+                  providerId: "phone",
+                },
+              ],
+              customClaims: {},
+            },
+          },
+        })
+        .reply(200, {});
+
+      const cf = new AuthCloudFunction("project-foo");
+      await cf.dispatch("create", {
+        localId: "phone-user",
+        phoneNumber: "+5521983487233",
+        providerUserInfo: [
+          {
+            providerId: "phone",
+            phoneNumber: "+5521983487233",
+            rawId: "+5521983487233",
+          },
+        ],
       });
       expect(nock.isDone()).to.be.true;
     });
