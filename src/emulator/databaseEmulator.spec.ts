@@ -100,4 +100,33 @@ describe("DatabaseEmulator", () => {
       expect(stopStub.calledWith(Emulators.DATABASE)).to.be.true;
     });
   });
+
+  describe("start", () => {
+    it("should omit wrapper-only and undefined args when starting downloadable emulator", async () => {
+      const fakeWatcher = sandbox.createStubInstance(chokidar.FSWatcher);
+      fakeWatcher.close.resolves();
+      fakeWatcher.on.returns(fakeWatcher);
+      sandbox.stub(chokidar, "watch").returns(fakeWatcher);
+      const startStub = sandbox.stub(downloadableEmulators, "start").resolves();
+      sandbox.stub(downloadableEmulators, "stop").resolves();
+
+      const emulator = new DatabaseEmulator({
+        port: 9000,
+        host: "127.0.0.1",
+        projectId: "demo-2",
+        auto_download: true,
+        rules: [{ instance: "test-instance", rules: "database.rules.json" }],
+        single_project_mode: undefined,
+      });
+
+      await emulator.start();
+      await emulator.stop();
+
+      expect(startStub).to.have.been.calledOnceWithExactly(Emulators.DATABASE, {
+        port: 9000,
+        host: "127.0.0.1",
+        auto_download: true,
+      });
+    });
+  });
 });

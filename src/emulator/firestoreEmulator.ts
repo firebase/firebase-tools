@@ -83,7 +83,21 @@ export class FirestoreEmulator implements EmulatorInstance {
       });
     }
 
-    return downloadableEmulators.start(Emulators.FIRESTORE, this.args);
+    return downloadableEmulators.start(
+      Emulators.FIRESTORE,
+      downloadableEmulators.pickDefinedArgs(this.args, [
+        "port",
+        "host",
+        "websocket_port",
+        "database-edition",
+        "project_id",
+        "rules",
+        "functions_emulator",
+        "seed_from_export",
+        "single_project_mode",
+        "auto_download",
+      ]),
+    );
   }
 
   connect(): Promise<void> {
