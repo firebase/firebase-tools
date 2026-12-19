@@ -1,4 +1,7 @@
 import { expect } from "chai";
+import { ChildProcess } from "child_process";
+import { EventEmitter } from "events";
+import * as sinon from "sinon";
 import * as supertest from "supertest";
 
 import {
@@ -7,6 +10,7 @@ import {
   FunctionsEmulator,
   getAllowedEmulatorUIOrigins,
 } from "./functionsEmulator";
+import * as python from "../functions/python";
 import { EmulatorRegistry } from "./registry";
 import { Emulators } from "./types";
 import { FakeEmulator } from "./testing/fakeEmulator";
@@ -165,5 +169,63 @@ describe("FunctionsEmulator /backends CORS and origin enforcement", () => {
       expect(blockedRes.get("access-control-allow-origin")).to.be.undefined;
       expect(blockedBody.backends).to.be.undefined;
     });
+  });
+});
+
+describe("FunctionsEmulator.startPython", () => {
+  let child: ChildProcess;
+  let track: sinon.SinonStub;
+  let untrack: sinon.SinonStub;
+
+  beforeEach(() => {
+    child = Object.assign(new EventEmitter(), {
+      pid: 4242,
+      exitCode: null,
+      signalCode: null,
+    }) as unknown as ChildProcess;
+    sinon.stub(python, "runWithVirtualEnv").returns(child);
+    track = sinon.stub(python, "trackVirtualEnvChild");
+    untrack = sinon.stub(python, "untrackVirtualEnvChild");
+  });
+
+  afterEach(() => {
+    sinon.restore();
+  });
+
+  async function startPython(): Promise<void> {
+    const backend: EmulatableBackend = {
+      functionsDir: "/workspace/demo-project/functions",
+      env: {},
+      secretEnv: [],
+      codebase: "default",
+    };
+    const emu = new FunctionsEmulator({
+      projectId: "demo-project",
+      projectDir: "/workspace/demo-project",
+      emulatableBackends: [backend],
+      debugPort: false,
+    });
+    await emu.startPython(backend, {});
+  }
+
+  it("tracks the runtime so the CLI going away still stops it", async () => {
+    await startPython();
+
+    expect(track).to.have.been.calledOnceWithExactly(child);
+    expect(untrack).to.not.have.been.called;
+  });
+
+  it("untracks the runtime once it exits", async () => {
+    await startPython();
+    child.emit("exit", 0, null);
+
+    expect(untrack).to.have.been.calledOnceWithExactly(child);
+  });
+
+  it("untracks the runtime when it fails to spawn", async () => {
+    await startPython();
+    child.emit("error", new Error("spawn ENOENT"));
+
+    expect(untrack).to.have.been.calledOnceWithExactly(child);
   });
 });

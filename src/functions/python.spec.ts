@@ -5,7 +5,12 @@ import { EventEmitter } from "events";
 import { expect } from "chai";
 import * as sinon from "sinon";
 
-import { killProcessTree, trackVirtualEnvChild, untrackVirtualEnvChild } from "./python";
+import {
+  killProcessTree,
+  setSignalsHandledByCaller,
+  trackVirtualEnvChild,
+  untrackVirtualEnvChild,
+} from "./python";
 import { IS_WINDOWS } from "../utils";
 import { logger } from "../logger";
 
@@ -83,6 +88,7 @@ describe("virtual env child tracking", () => {
   });
 
   afterEach(() => {
+    setSignalsHandledByCaller(false);
     untrackVirtualEnvChild(child);
     sandbox.restore();
     for (const [signal, listeners] of foreignListeners) {
@@ -158,6 +164,23 @@ describe("virtual env child tracking", () => {
     process.emit("SIGHUP", "SIGHUP");
 
     expect(exitStub).to.have.been.calledOnceWithExactly(128 + os.constants.signals.SIGHUP);
+  });
+
+  itPosix("leaves signals to a caller that handles them, and still kills on exit", () => {
+    const callerShutdown = (): void => undefined;
+    process.on("SIGINT", callerShutdown);
+    try {
+      setSignalsHandledByCaller(true);
+      trackVirtualEnvChild(child);
+      process.emit("SIGINT", "SIGINT");
+
+      expect(killStub).to.not.have.been.called;
+
+      process.emit("exit", 0);
+      expect(killStub).to.have.been.calledOnceWithExactly(-4242, "SIGKILL");
+    } finally {
+      process.removeListener("SIGINT", callerShutdown);
+    }
   });
 
   it("restores default signal behaviour once nothing is left to clean up", () => {

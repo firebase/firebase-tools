@@ -86,6 +86,16 @@ const CLEANUP_SIGNALS: NodeJS.Signals[] = ["SIGINT", "SIGTERM", "SIGHUP", "SIGQU
 
 const trackedChildren = new Set<cp.ChildProcess>();
 const signalHandlers = new Map<NodeJS.Signals, () => void>();
+let signalsHandledByCaller = false;
+
+/**
+ * For a command whose own signal handling stops its tracked children after a
+ * graceful shutdown, such as the emulators draining in-flight work. Signals are
+ * then left to it, and the 'exit' handler still kills any child it misses.
+ */
+export function setSignalsHandledByCaller(handled: boolean): void {
+  signalsHandledByCaller = handled;
+}
 
 /**
  * Terminate as if the signal had never been handled. Windows implements only
@@ -130,6 +140,9 @@ function addCleanupHandlers(): void {
   process.on("exit", killAllTrackedChildren);
   for (const signal of CLEANUP_SIGNALS) {
     const handler = (): void => {
+      if (signalsHandledByCaller) {
+        return;
+      }
       killAllTrackedChildren();
       // A signal listener suppresses Node's default terminate-on-signal, so
       // restore it, unless another listener is still driving the exit itself.
