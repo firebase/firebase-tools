@@ -8,7 +8,7 @@ RUN apk update && \
     apk add --no-cache python3 openjdk25-jre-headless bash && \
     apk upgrade && \
     wget https://bootstrap.pypa.io/get-pip.py && \
-    python3 get-pip.py --no-cache-dir --break-system-packages && \
+    python3 get-pip.py --no-cache-dir --break-system-packages --root-user-action=ignore && \
     rm get-pip.py && \
     rm -rf /usr/lib/python*/ensurepip && \
     rm -rf /var/cache/apk/*

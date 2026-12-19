@@ -8,8 +8,8 @@ RUN apt-get update && \
 RUN curl -fsSL --output hub.tgz https://github.com/github/hub/releases/download/v2.11.2/hub-linux-amd64-2.11.2.tgz
 RUN tar --strip-components=2 -C /usr/bin -xf hub.tgz hub-linux-amd64-2.11.2/bin/hub
 
-# Upgrade npm to 9.
-RUN npm install --global npm@9.5
+# Upgrade npm to match package-builder and CI check-package-lock (supports min-release-age).
+RUN npm install --global npm@11.17
 
 # Create app directory
 WORKDIR /usr/src/app
