@@ -317,10 +317,6 @@ debug(`Welcome to firepit v${version}!`);
   if (flags["setup-check"]) {
     const bins = FindTool("firebase-tools/lib/bin/firebase");
 
-    for (const bin of bins) {
-      bins[bin] = await getSafeCrossPlatformPath(bins[bin]);
-    }
-
     console.log(JSON.stringify({ bins }));
     return;
   }
@@ -408,7 +404,7 @@ debug(`Welcome to firepit v${version}!`);
       path.join(__dirname, "/welcome.js")
     );
 
-    const firebaseToolsCommand = await getFirebaseToolsCommand();
+    const firebaseToolsArgs = await getFirebaseToolsCommandArgs();
 
     /*
       This function adds a directory onto the PATH env variable. On Windows they're ; separated
@@ -419,10 +415,13 @@ debug(`Welcome to firepit v${version}!`);
     /*
       As I mentioned above, we set the FIREPIT_VERSION env variable so that the shell we spawn
       doesn't spawn another window and it instead acts as a headless firepit.
+      We also clear PKG_EXECPATH so @yao-pkg/pkg treats invocations of the packaged binary
+      as Firepit rather than raw Node.js (which breaks on non-8.3 volumes such as D:).
      */
     const shellEnv = {
+      ...process.env,
       FIREPIT_VERSION: version,
-      ...process.env
+      PKG_EXECPATH: ""
     };
 
     if (isWindows) {
@@ -435,22 +434,20 @@ debug(`Welcome to firepit v${version}!`);
        */
       const shellConfig = {
         stdio: "inherit",
-        env: shellEnv
+        env: shellEnv,
+        windowsVerbatimArguments: true
       };
 
-      spawn(
-        "cmd",
-        [
-          "/k",
-          [
-            `doskey firebase=${firebaseToolsCommand} $*`,
-            `doskey npm=${firebaseToolsCommand} is:npm $*`,
-            `set prompt=${chalk.yellow("$G")}`,
-            `${firebaseToolsCommand} is:node ${welcome_path} ${firebaseToolsCommand}`
-          ].join(" & ")
-        ],
-        shellConfig
-      );
+      const quoteWinArg = arg => `"${arg}"`;
+      const firebaseToolsCmd = firebaseToolsArgs.map(quoteWinArg).join(" ");
+      const cmdLine = [
+        `doskey firebase=${firebaseToolsCmd} $*`,
+        `doskey npm=${firebaseToolsCmd} is:npm $*`,
+        `set prompt=${chalk.yellow("$G")}`,
+        `${firebaseToolsCmd} is:node ${quoteWinArg(welcome_path)} ${firebaseToolsCmd}`
+      ].join(" & ");
+
+      spawn("cmd", ["/k", `"${cmdLine}"`], shellConfig);
 
       process.on("SIGINT", () => {
         debug("Received SIGINT. Refusing to close top-level shell.");
@@ -464,7 +461,7 @@ debug(`Welcome to firepit v${version}!`);
         ...process.argv.slice(0, 2),
         "is:node",
         welcome_path,
-        firebaseToolsCommand
+        ...firebaseToolsArgs
       ];
       const code = await ImitateNode();
 
@@ -861,32 +858,31 @@ function uninstallLegacyFirepit() {
   debug(shell.rm("-rf", path.join(homePath, ".cache", "firebase")));
 }
 
-async function getFirebaseToolsCommand() {
+async function getFirebaseToolsCommandArgs() {
   /*
-    This helper function produces an absolute, cross-platform "firebase" command reference.
+    This helper function produces an absolute, cross-platform "firebase" command argument list.
 
-    It outputs either "c:\path\to\firebase.exe" or "c:\path\to\firebase.exe path\to\firebase.js"
+    It outputs either ["c:\\path\\to\\firebase.exe"] or ["c:\\path\\to\\node.exe", "path\\to\\firepit.js"].
     As discussed above, whether running the firepit binary results in a Node.js runtime or the
-    "firebase" command can change (seemingly randomly, but it's not) depending on if we're
-    inside of an existing pkg process. Doing this check ensures that we get a command which
-    when ran results in "firebase" being ran regardless of environment.
+    "firebase" command can change depending on if we're running under pkg or plain Node.
+    Doing this check ensures that we get a command which when ran results in "firebase" being ran
+    regardless of environment.
    */
   const isRuntime = await VerifyNodePath(safeNodePath);
   debug(`Node path ${safeNodePath} is runtime? ${isRuntime}`);
 
-  let firebase_command;
+  let firebaseCommandArgs;
   if (isRuntime) {
     const script_path = await getSafeCrossPlatformPath(
       isWindows,
       path.join(__dirname, "/firepit.js")
     );
-    //TODO: We should store this as an array to prevent issues with spaces
-    firebase_command = `${safeNodePath} ${script_path}`;
+    firebaseCommandArgs = [safeNodePath, script_path];
   } else {
-    firebase_command = safeNodePath;
+    firebaseCommandArgs = [safeNodePath];
   }
-  debug(firebase_command);
-  return firebase_command;
+  debug(firebaseCommandArgs.join(" "));
+  return firebaseCommandArgs;
 }
 
 async function VerifyNodePath(nodePath) {
@@ -912,14 +908,14 @@ async function VerifyNodePath(nodePath) {
     isWindows,
     path.join(__dirname, "check.js")
   );
-  return new Promise(resolve => {
+  return new Promise((resolve, reject) => {
     const cmd = spawn(nodePath, [runtimeCheckPath, "--tool:runtime-check"], {
-      shell: true
+      env: { ...process.env, PKG_EXECPATH: "" }
     });
 
     let result = "";
     cmd.on("error", error => {
-      throw error;
+      reject(error);
     });
 
     cmd.stderr.on("data", stderr => {

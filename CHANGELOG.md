@@ -1,2 +1,3 @@
+- Fixed `firebase-tools-instant-win.exe` failing at startup with `SyntaxError: Unexpected end of JSON input` when run from non-`C:` drives, paths with spaces, or 8.3-compatible filenames. (#3432)
 - Fixed `.env` values written by the CLI for function params and extensions being truncated at `#`, trimmed, split across lines, or joined to the previous line when read back.
 - Fixed `firebase deploy --only` running `predeploy` and `postdeploy` hooks for all functions codebases when deploying multiple functions from the same codebase. (#11475)
