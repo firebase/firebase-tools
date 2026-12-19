@@ -57,7 +57,7 @@ describe("setup tool", () => {
 
     expect(text).to.include("Firebase Crashlytics for Web Apps - Setup Guide");
     expect(text).to.include("Crashlytics setup via this tool only applies to **Web apps**");
-    expect(text).to.include("Step 1: Configure Firebase / Cloud Project");
+    expect(text).to.include("Step 1: Configure Firebase / Google Cloud Project");
     expect(text).to.include("Option 1: Using Firebase Console");
     expect(text).to.include("Option 2: Using Firebase CLI");
     expect(text).to.include("firebase crashlytics:setup");

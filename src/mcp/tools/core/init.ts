@@ -57,7 +57,7 @@ export const init = tool(
               .string()
               .optional()
               .default("nam5")
-              .describe("The GCP region ID to set up the Firestore database."),
+              .describe("The Google Cloud region ID to set up the Firestore database."),
             rules_filename: z
               .string()
               .optional()
@@ -84,12 +84,12 @@ export const init = tool(
               .string()
               .optional()
               .default(FDC_DEFAULT_REGION)
-              .describe("The GCP region ID to set up the Firebase SQL Connect service."),
+              .describe("The Google Cloud region ID to set up the Firebase SQL Connect service."),
             cloudsql_instance_id: z
               .string()
               .optional()
               .describe(
-                "The GCP Cloud SQL instance ID to use in the Firebase SQL Connect service. By default, use <serviceId>-fdc. " +
+                "The Cloud SQL instance ID to use in the Firebase SQL Connect service. By default, use <serviceId>-fdc. " +
                   "\nSet `provision_cloudsql` to true to start Cloud SQL provisioning.",
               ),
             cloudsql_database: z

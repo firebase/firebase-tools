@@ -176,7 +176,7 @@ export function cloudSQLBeingCreated(
    Meanwhile, your data are saved in a temporary database and will be migrated once complete.` +
     (isFreeTrial && !billingEnabled
       ? ` 
-   Your free trial instance won't show in google cloud console until a billing account is added.
+   Your free trial instance won't show in Google Cloud Console until a billing account is added.
    However, you can still use the gcloud cli to monitor your database instance:\n\n\te.g. gcloud sql instances list --project ${projectId}\n`
       : ` 
    Monitor its progress at\n\n\t${cloudSqlAdminClient.instanceConsoleLink(projectId, instanceId)}\n`)

@@ -104,13 +104,13 @@ const resourceManagerClient = new Client({
 });
 
 /**
- * Create a new Google Cloud Platform project and add Firebase resources to it
+ * Create a new Google Cloud project and add Firebase resources to it
  */
 export async function createFirebaseProjectAndLog(
   projectId: string,
   options: { displayName?: string; parentResource?: ProjectParentResource },
 ): Promise<FirebaseProjectMetadata> {
-  const spinner = ora("Creating Google Cloud Platform project").start();
+  const spinner = ora("Creating Google Cloud project").start();
 
   try {
     await createCloudProject(projectId, options);
@@ -124,13 +124,13 @@ export async function createFirebaseProjectAndLog(
 }
 
 /**
- * Add Firebase resources to a Google Cloud Platform project
+ * Add Firebase resources to a Google Cloud project
  */
 export async function addFirebaseToCloudProjectAndLog(
   projectId: string,
 ): Promise<FirebaseProjectMetadata> {
   let projectInfo;
-  const spinner = ora("Adding Firebase resources to Google Cloud Platform project").start();
+  const spinner = ora("Adding Firebase resources to Google Cloud project").start();
 
   try {
     projectInfo = await addFirebaseToCloudProject(projectId);
@@ -249,7 +249,7 @@ function getProjectId(cloudProject: CloudProjectInfo): string {
 }
 
 /**
- * Prompt user to select an available GCP project to add Firebase resources
+ * Prompt user to select an available Google Cloud project to add Firebase resources
  */
 export async function promptAvailableProjectId(): Promise<string> {
   const { projects, nextPageToken } = await getAvailableCloudProjectPage(MAXIMUM_PROMPT_LIST);
@@ -275,16 +275,16 @@ export async function promptAvailableProjectId(): Promise<string> {
       })
       .sort((a, b) => a.name.localeCompare(b.name));
     return await prompt.select<string>({
-      message: "Select the Google Cloud Platform project you would like to add Firebase:",
+      message: "Select the Google Cloud project you would like to add Firebase:",
       choices,
     });
   }
 }
 
 /**
- * Send an API request to create a new Google Cloud Platform project and poll the LRO to get the
+ * Send an API request to create a new Google Cloud project and poll the LRO to get the
  * new project information.
- * @return a promise that resolves to the new cloud project information
+ * @return a promise that resolves to the new Google Cloud project information
  */
 export async function createCloudProject(
   projectId: string,
@@ -356,7 +356,7 @@ function isTosNotAcceptedError(err: unknown): boolean {
 }
 
 /**
- * Send an API request to add Firebase to the Google Cloud Platform project and poll the LRO
+ * Send an API request to add Firebase to the Google Cloud project and poll the LRO
  * to get the new Firebase project information.
  * @return a promise that resolves to the new firebase project information
  */
@@ -382,12 +382,12 @@ export async function addFirebaseToCloudProject(
     logger.debug(err.message);
     if (isTosNotAcceptedError(err)) {
       throw new FirebaseError(
-        `Failed to add Firebase to Google Cloud Platform project ${clc.bold(projectId)} because your account has not accepted the Firebase Terms of Service. Please accept the Terms of Service in the Firebase console at ${api.consoleOrigin()}/?forceCheckTos=true and try again.`,
+        `Failed to add Firebase to Google Cloud project ${clc.bold(projectId)} because your account has not accepted the Firebase Terms of Service. Please accept the Terms of Service in the Firebase console at ${api.consoleOrigin()}/?forceCheckTos=true and try again.`,
         { exit: 2, original: err },
       );
     }
     throw new FirebaseError(
-      "Failed to add Firebase to Google Cloud Platform project. See firebase-debug.log for more info.",
+      "Failed to add Firebase to Google Cloud project. See firebase-debug.log for more info.",
       { exit: 2, original: err },
     );
   }
@@ -451,7 +451,7 @@ export async function getFirebaseProjectPage(
 }
 
 /**
- * Lists a page of available Google Cloud Platform projects that are available to have Firebase
+ * Lists a page of available Google Cloud projects that are available to have Firebase
  * resources added, using the paginated API, identified by the page token and its size.
  */
 export async function getAvailableCloudProjectPage(
@@ -467,7 +467,7 @@ export async function getAvailableCloudProjectPage(
   } catch (err: any) {
     logger.debug(err.message);
     throw new FirebaseError(
-      "Failed to list available Google Cloud Platform projects. See firebase-debug.log for more info.",
+      "Failed to list available Google Cloud projects. See firebase-debug.log for more info.",
       { exit: 2, original: err },
     );
   }
@@ -545,7 +545,7 @@ export async function getFirebaseProject(projectId: string): Promise<FirebasePro
         // TODO: Update copy based on Rachel/Yvonne's feedback.
         // TODO: Add link
         // logger.info(`Project ${clc.bold(projectId)} is not a Firebase project.`);
-        // logger.info('It can only use products governed by the Google Cloud Platform terms of service.');
+        // logger.info('It can only use products governed by the Google Cloud terms of service.');
         // logger.info('If you wish to use products governed by the Firebase terms of service, upgrade to a Firebase project <link here>');
         return info;
       } catch (err: any) {
@@ -575,7 +575,7 @@ export interface ProjectInfo {
 }
 
 /**
- * Gets basic information about any Cloud project. Does not use Firebase TOS APIs, so this is safe for core app projects.
+ * Gets basic information about any Google Cloud project. Does not use Firebase TOS APIs, so this is safe for core app projects.
  * @param projectId
  */
 export async function getProject(projectId: string): Promise<ProjectInfo> {
@@ -585,7 +585,7 @@ export async function getProject(projectId: string): Promise<ProjectInfo> {
 }
 
 /**
- * Checks if Firebase services are enabled for a Google Cloud Platform project.
+ * Checks if Firebase services are enabled for a Google Cloud project.
  * @param projectId The project ID to check
  * @return A promise that resolves to the Firebase project metadata if enabled, undefined otherwise
  */
