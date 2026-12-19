@@ -404,7 +404,7 @@ export type Endpoint = TargetIds &
     // between the serverside and local copies of the function.
     hash?: string;
 
-    // Marked as true if a user specifically called this function or codebase with the --only flag.
+    // Marked as true if a user specifically targeted this function with the --only flag.
     targetedByOnly?: boolean;
 
     // Output only. For v2 functions, this is the run service ID.

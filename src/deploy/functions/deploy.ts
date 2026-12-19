@@ -5,7 +5,12 @@ import * as fs from "fs";
 import { checkHttpIam } from "./checkIam";
 import { logLabeledWarning, logLabeledSuccess, logWarning } from "../../utils";
 import { Options } from "../../options";
-import { configForCodebase, hasConfiguredRuntime } from "../../functions/projectConfig";
+import {
+  DEFAULT_CODEBASE,
+  configForCodebase,
+  hasConfiguredRuntime,
+} from "../../functions/projectConfig";
+import { isCodebasePartiallyFiltered } from "./functionsDeployHelper";
 import * as args from "./args";
 import * as gcs from "../../gcp/storage";
 import * as gcf from "../../gcp/cloudfunctions";
@@ -203,7 +208,7 @@ export async function deploy(
     const uploads: Promise<void>[] = [];
     for (const [codebase, { wantBackend, haveBackend }] of Object.entries(payload.functions)) {
       const compareRuntime = hasConfiguredRuntime(context.config, codebase);
-      if (shouldUploadBeSkipped(context, wantBackend, haveBackend, compareRuntime)) {
+      if (shouldUploadBeSkipped(context, wantBackend, haveBackend, compareRuntime, codebase)) {
         continue;
       }
       const projectNumber = options.projectNumber || (await getProjectNumber(context.projectId));
@@ -222,14 +227,17 @@ export function shouldUploadBeSkipped(
   wantBackend: backend.Backend,
   haveBackend: backend.Backend,
   compareRuntime = false,
+  codebase?: string,
 ): boolean {
-  // If function targets are specified by --only flag, assume that function will be deployed
-  // and go ahead and upload the source.
-  if (context.filters && context.filters.length > 0) {
-    return false;
-  }
   const wantEndpoints = backend.allEndpoints(wantBackend);
   const haveEndpoints = backend.allEndpoints(haveBackend);
+  const resolvedCodebase = codebase ?? wantEndpoints[0]?.codebase ?? DEFAULT_CODEBASE;
+
+  // If specific functions within this codebase are targeted by --only, assume they will be
+  // deployed and go ahead and upload the source.
+  if (isCodebasePartiallyFiltered(resolvedCodebase, context.filters)) {
+    return false;
+  }
 
   // Mismatching length immediately tells us they are different, and we should not skip.
   if (wantEndpoints.length !== haveEndpoints.length) {
