@@ -1,6 +1,7 @@
 import { expect } from "chai";
 import { decode as decodeJwt, JwtHeader } from "jsonwebtoken";
 import { FirebaseJwtPayload } from "./operations";
+import { toUnixTimestamp } from "./utils";
 import { ProviderUserInfo, PROVIDER_PASSWORD, PROVIDER_PHONE } from "./state";
 import { describeAuthEmulator, PROJECT_ID } from "./testing/setup";
 import {
@@ -1057,6 +1058,110 @@ describeAuthEmulator("accounts:update", ({ authApi, getClock }) => {
     await expectIdTokenExpired(authApi(), idToken2);
     await getAccountInfoByIdToken(authApi(), idToken3);
   }).timeout(5000);
+
+  it("should update auth_time to match validSince when updating email without modifying lastLoginAt", async () => {
+    getClock().tick(1000);
+    const { idToken } = await registerUser(authApi(), {
+      email: "alice@example.com",
+      password: "notasecret",
+    });
+    const userBefore = await getAccountInfoByIdToken(authApi(), idToken);
+    const initialLastLoginAt = userBefore.lastLoginAt;
+    expect(initialLastLoginAt).to.equal("1000");
+
+    // Advance time so the email update sets a newer validSince.
+    getClock().tick(2000);
+    const expectedValidSince = toUnixTimestamp(new Date());
+
+    const updateRes = await authApi()
+      .post("/identitytoolkit.googleapis.com/v1/accounts:update")
+      .query({ key: "fake-api-key" })
+      .send({
+        idToken,
+        email: "alice-updated@example.com",
+        returnSecureToken: true,
+      })
+      .then((res) => {
+        expectStatusCode(200, res);
+        return res.body as { idToken: string; refreshToken: string };
+      });
+
+    const userAfter = await getAccountInfoByIdToken(authApi(), updateRes.idToken);
+    expect(userAfter.lastLoginAt).to.equal(initialLastLoginAt);
+    expect(Number(userAfter.validSince)).to.equal(expectedValidSince);
+
+    const decodedAfterUpdate = decodeIdTokenPayload(updateRes.idToken);
+    expect(decodedAfterUpdate.auth_time).to.equal(expectedValidSince);
+
+    // Subsequent token refresh should preserve the updated auth_time, not revert to lastLoginAt or advance to refresh time.
+    getClock().tick(5000);
+    const refreshRes = await authApi()
+      .post("/securetoken.googleapis.com/v1/token")
+      .type("form")
+      .send({ refresh_token: updateRes.refreshToken, grantType: "refresh_token" })
+      .query({ key: "fake-api-key" })
+      .then((res) => {
+        expectStatusCode(200, res);
+        return res.body as { id_token: string };
+      });
+
+    const decodedAfterRefresh = decodeIdTokenPayload(refreshRes.id_token);
+    expect(decodedAfterRefresh.auth_time).to.equal(expectedValidSince);
+  });
+
+  it("should update auth_time to match validSince on password or validSince update, and keep lastLoginAt when validSince is earlier", async () => {
+    getClock().tick(1000);
+    const { localId, idToken } = await registerUser(authApi(), {
+      email: "bob@example.com",
+      password: "notasecret",
+    });
+
+    getClock().tick(2000);
+    const expectedValidSince = toUnixTimestamp(new Date());
+    const passwordUpdateRes = await authApi()
+      .post("/identitytoolkit.googleapis.com/v1/accounts:update")
+      .query({ key: "fake-api-key" })
+      .send({
+        idToken,
+        password: "newpassword",
+        returnSecureToken: true,
+      })
+      .then((res) => {
+        expectStatusCode(200, res);
+        return res.body as { idToken: string; refreshToken: string };
+      });
+
+    const decodedPasswordUpdate = decodeIdTokenPayload(passwordUpdateRes.idToken);
+    expect(decodedPasswordUpdate.auth_time).to.equal(expectedValidSince);
+
+    // If a privileged caller sets validSince earlier than lastLoginAt, auth_time still uses lastLoginAt.
+    await updateAccountByLocalId(authApi(), localId, { validSince: "0" });
+    getClock().tick(2000);
+    const refreshedAfterPrivileged = await authApi()
+      .post("/securetoken.googleapis.com/v1/token")
+      .type("form")
+      .send({ refresh_token: passwordUpdateRes.refreshToken, grantType: "refresh_token" })
+      .query({ key: "fake-api-key" })
+      .then((res) => {
+        expectStatusCode(200, res);
+        return res.body as { id_token: string };
+      });
+
+    const decodedAfterPrivileged = decodeIdTokenPayload(refreshedAfterPrivileged.id_token);
+    expect(decodedAfterPrivileged.auth_time).to.equal(1);
+  });
+
+  function decodeIdTokenPayload(idToken: string): FirebaseJwtPayload {
+    const decoded = decodeJwt(idToken, { complete: true }) as {
+      header: JwtHeader;
+      payload: FirebaseJwtPayload;
+    } | null;
+    expect(decoded, "JWT returned by emulator is invalid").not.to.be.null;
+    if (!decoded) {
+      throw new Error("JWT returned by emulator is invalid");
+    }
+    return decoded.payload;
+  }
 
   function itShouldDeleteProvider(
     createUser: () => Promise<{ idToken: string; email?: string }>,
