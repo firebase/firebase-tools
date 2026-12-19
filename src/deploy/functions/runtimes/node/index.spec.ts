@@ -235,6 +235,78 @@ describe("NodeDelegate", () => {
       expect(stdout).to.equal(JSON.stringify([sourceDir]));
     });
 
+    describe("spawnFunctionsProcess NODE_OPTIONS", () => {
+      let origNodeOptions: string | undefined;
+
+      beforeEach(() => {
+        origNodeOptions = process.env.NODE_OPTIONS;
+        delete process.env.NODE_OPTIONS;
+      });
+
+      afterEach(() => {
+        if (origNodeOptions === undefined) {
+          delete process.env.NODE_OPTIONS;
+        } else {
+          process.env.NODE_OPTIONS = origNodeOptions;
+        }
+      });
+
+      async function runSpawnedSdk(envs: Record<string, string>): Promise<{
+        nodeOptions: string | undefined;
+        traceDeprecation: boolean;
+        throwDeprecation: boolean;
+      }> {
+        const sdkDir = installSdk("", [], "lib/bin/firebase-functions.js");
+        fs.writeFileSync(
+          path.join(sdkDir, BIN_ENTRY),
+          "process.stdout.write(JSON.stringify({ nodeOptions: process.env.NODE_OPTIONS, traceDeprecation: Boolean(process.traceDeprecation), throwDeprecation: Boolean(process.throwDeprecation) }));",
+        );
+        const delegate = new node.Delegate(PROJECT_ID, projectDir, sourceDir, "nodejs24");
+        const child = delegate["spawnFunctionsProcess"]({}, envs);
+        let stdout = "";
+        child.stdout?.on("data", (chunk: Buffer) => (stdout += chunk.toString("utf8")));
+        const exitCode = await new Promise((resolve, reject) => {
+          child.on("error", reject);
+          child.on("close", resolve);
+        });
+        expect(exitCode).to.equal(0);
+        return JSON.parse(stdout) as {
+          nodeOptions: string | undefined;
+          traceDeprecation: boolean;
+          throwDeprecation: boolean;
+        };
+      }
+
+      it("forwards process.env.NODE_OPTIONS when spawning firebase-functions", async () => {
+        process.env.NODE_OPTIONS = "--trace-deprecation";
+        const result = await runSpawnedSdk({});
+        expect(result).to.deep.equal({
+          nodeOptions: "--trace-deprecation",
+          traceDeprecation: true,
+          throwDeprecation: false,
+        });
+      });
+
+      it("preserves envs.NODE_OPTIONS when process.env.NODE_OPTIONS is unset", async () => {
+        const result = await runSpawnedSdk({ NODE_OPTIONS: "--throw-deprecation" });
+        expect(result).to.deep.equal({
+          nodeOptions: "--throw-deprecation",
+          traceDeprecation: false,
+          throwDeprecation: true,
+        });
+      });
+
+      it("prefers envs.NODE_OPTIONS over process.env.NODE_OPTIONS", async () => {
+        process.env.NODE_OPTIONS = "--trace-deprecation";
+        const result = await runSpawnedSdk({ NODE_OPTIONS: "--throw-deprecation" });
+        expect(result).to.deep.equal({
+          nodeOptions: "--throw-deprecation",
+          traceDeprecation: false,
+          throwDeprecation: true,
+        });
+      });
+    });
+
     describe("findSdkBinEntry", () => {
       it("finds the bin entry in a Bun store", () => {
         const sdkDir = installSdk(
