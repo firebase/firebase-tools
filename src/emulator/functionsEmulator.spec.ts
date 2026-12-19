@@ -1,4 +1,6 @@
 import { expect } from "chai";
+import * as http from "http";
+import * as sinon from "sinon";
 import * as supertest from "supertest";
 
 import {
@@ -7,9 +9,12 @@ import {
   FunctionsEmulator,
   getAllowedEmulatorUIOrigins,
 } from "./functionsEmulator";
+import { EmulatedTriggerDefinition } from "./functionsEmulatorShared";
+import { RuntimeWorkerPool } from "./functionsRuntimeWorker";
 import { EmulatorRegistry } from "./registry";
 import { Emulators } from "./types";
 import { FakeEmulator } from "./testing/fakeEmulator";
+import * as track from "../track";
 
 describe("FunctionsEmulator /backends CORS and origin enforcement", () => {
   const originalWebHost = process.env.WEB_HOST;
@@ -165,5 +170,218 @@ describe("FunctionsEmulator /backends CORS and origin enforcement", () => {
       expect(blockedRes.get("access-control-allow-origin")).to.be.undefined;
       expect(blockedBody.backends).to.be.undefined;
     });
+  });
+});
+
+describe("FunctionsEmulator multi-codebase debug mode work queues", () => {
+  const projectId = "demo-multi-codebase";
+  let emu: FunctionsEmulator | undefined;
+  let pendingCleanups: Array<() => void> = [];
+
+  function createCodebaseBackend(codebase: string): EmulatableBackend {
+    return {
+      functionsDir: `/workspace/demo-project/${codebase}`,
+      env: {},
+      secretEnv: [],
+      codebase,
+      runtime: "nodejs20",
+    };
+  }
+
+  function createHttpTrigger(name: string, codebase: string): EmulatedTriggerDefinition {
+    return {
+      entryPoint: name,
+      name,
+      id: `us-central1-${name}`,
+      region: "us-central1",
+      platform: "gcfv2",
+      codebase,
+      httpsTrigger: {},
+    };
+  }
+
+  function registerTrigger(
+    emulator: FunctionsEmulator,
+    name: string,
+    backend: EmulatableBackend,
+  ): void {
+    emulator.addTriggerRecord(createHttpTrigger(name, backend.codebase), {
+      backend,
+      ignored: false,
+    });
+  }
+
+  function createDeferred(): { promise: Promise<void>; resolve: () => void } {
+    let resolve!: () => void;
+    const promise = new Promise<void>((res) => {
+      resolve = res;
+    });
+    return { promise, resolve };
+  }
+
+  afterEach(async () => {
+    for (const cleanup of pendingCleanups) {
+      cleanup();
+    }
+    pendingCleanups = [];
+    sinon.restore();
+    if (emu) {
+      await emu.stop();
+      emu = undefined;
+    }
+  });
+
+  it("allows an HTTP trigger in one codebase to invoke an HTTP trigger in another codebase in debug mode", async () => {
+    sinon.stub(track, "trackEmulator").resolves();
+    const apiBackend = createCodebaseBackend("api");
+    const workerBackend = createCodebaseBackend("worker");
+
+    emu = new FunctionsEmulator({
+      projectId,
+      projectDir: "/workspace/demo-project",
+      emulatableBackends: [apiBackend, workerBackend],
+      debugPort: true,
+      verbosity: "QUIET",
+      host: "127.0.0.1",
+      port: 5001,
+    });
+    registerTrigger(emu, "api", apiBackend);
+    registerTrigger(emu, "worker", workerBackend);
+
+    const app = emu.createHubServer();
+    const server = http.createServer(app);
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    pendingCleanups.push(() => {
+      server.closeAllConnections();
+      server.close();
+    });
+
+    const abortPending = createDeferred();
+    pendingCleanups.push(abortPending.resolve);
+
+    sinon.stub(RuntimeWorkerPool.prototype, "readyForWork").returns(true);
+    sinon
+      .stub(RuntimeWorkerPool.prototype, "submitRequest")
+      .callsFake(async (triggerId, _req, resp: http.ServerResponse) => {
+        if (triggerId === "us-central1-api") {
+          const workerRes = await Promise.race([
+            supertest(server).get(`/${projectId}/us-central1/worker`).expect(200),
+            abortPending.promise.then(() => undefined),
+          ]);
+          if (!workerRes) {
+            resp.statusCode = 504;
+            resp.end("aborted");
+            return;
+          }
+          resp.statusCode = 200;
+          resp.end(`api->${workerRes.text}`);
+          return;
+        }
+        if (triggerId === "us-central1-worker") {
+          resp.statusCode = 200;
+          resp.end("worker-ok");
+          return;
+        }
+        resp.statusCode = 404;
+        resp.end("unknown");
+      });
+
+    const timeout = new Promise<never>((_, reject) => {
+      const timer = setTimeout(() => {
+        reject(new Error("Cross-codebase request deadlocked in debug mode"));
+      }, 500);
+      pendingCleanups.push(() => clearTimeout(timer));
+    });
+
+    const res = await Promise.race([
+      supertest(server).get(`/${projectId}/us-central1/api`).expect(200),
+      timeout,
+    ]);
+    expect(res.text).to.equal("api->worker-ok");
+  });
+
+  it("still executes requests within the same codebase sequentially in debug mode", async () => {
+    sinon.stub(track, "trackEmulator").resolves();
+    const apiBackend = createCodebaseBackend("api");
+
+    emu = new FunctionsEmulator({
+      projectId,
+      projectDir: "/workspace/demo-project",
+      emulatableBackends: [apiBackend],
+      debugPort: true,
+      verbosity: "QUIET",
+      host: "127.0.0.1",
+      port: 5001,
+    });
+    registerTrigger(emu, "apiOne", apiBackend);
+    registerTrigger(emu, "apiTwo", apiBackend);
+
+    const app = emu.createHubServer();
+    const server = http.createServer(app);
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    pendingCleanups.push(() => {
+      server.closeAllConnections();
+      server.close();
+    });
+
+    const events: string[] = [];
+    const apiOneStarted = createDeferred();
+    const releaseApiOne = createDeferred();
+    pendingCleanups.push(releaseApiOne.resolve);
+
+    sinon.stub(RuntimeWorkerPool.prototype, "readyForWork").returns(true);
+    sinon
+      .stub(RuntimeWorkerPool.prototype, "submitRequest")
+      .callsFake(async (triggerId, _req, resp: http.ServerResponse) => {
+        if (triggerId === "us-central1-apiOne") {
+          events.push("apiOne:start");
+          apiOneStarted.resolve();
+          await releaseApiOne.promise;
+          events.push("apiOne:end");
+          resp.statusCode = 200;
+          resp.end("one");
+          return;
+        }
+        events.push("apiTwo:start");
+        resp.statusCode = 200;
+        resp.end("two");
+      });
+
+    const firstReq = supertest(server)
+      .get(`/${projectId}/us-central1/apiOne`)
+      .expect(200)
+      .then((res) => res);
+    await apiOneStarted.promise;
+
+    const secondReq = supertest(server)
+      .get(`/${projectId}/us-central1/apiTwo`)
+      .expect(200)
+      .then((res) => res);
+    await new Promise((res) => setTimeout(res, 30));
+
+    expect(events).to.deep.equal(["apiOne:start"]);
+
+    releaseApiOne.resolve();
+    const [resOne, resTwo] = await Promise.all([firstReq, secondReq]);
+    expect(resOne.text).to.equal("one");
+    expect(resTwo.text).to.equal("two");
+    expect(events).to.deep.equal(["apiOne:start", "apiOne:end", "apiTwo:start"]);
+  });
+
+  it("returns 404 immediately for unknown triggers", async () => {
+    const apiBackend = createCodebaseBackend("api");
+    emu = new FunctionsEmulator({
+      projectId,
+      projectDir: "/workspace/demo-project",
+      emulatableBackends: [apiBackend],
+      debugPort: true,
+      verbosity: "QUIET",
+      host: "127.0.0.1",
+      port: 5001,
+    });
+    registerTrigger(emu, "api", apiBackend);
+
+    const app = emu.createHubServer();
+    await supertest(app).get(`/${projectId}/us-central1/missing`).expect(404);
   });
 });
