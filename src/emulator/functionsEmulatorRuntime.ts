@@ -11,7 +11,11 @@ import { EmulatorLog } from "./types";
 import { getErrMsg, getErrStack } from "../error";
 import { Constants } from "./constants";
 import { findModuleRoot, FunctionsRuntimeBundle, SignatureType } from "./functionsEmulatorShared";
-import { compareVersionStrings, isLocalHost } from "./functionsEmulatorUtils";
+import {
+  compareVersionStrings,
+  isEntryModuleEsmError,
+  isLocalHost,
+} from "./functionsEmulatorUtils";
 import { EventUtils } from "./events/types";
 
 interface RequestWithRawBody extends express.Request {
@@ -756,22 +760,31 @@ async function initializeRuntime(): Promise<void> {
   await initializeFirebaseAdminStubs();
 }
 
-async function loadTriggers(): Promise<any> {
-  let triggerModule;
+/**
+ * Loads the user's Cloud Functions module from the current working directory,
+ * falling back to dynamic import() only when the entry point itself is an ES module.
+ */
+export async function loadTriggers(): Promise<unknown> {
+  let triggerModule: unknown;
   try {
     triggerModule = require(process.cwd());
   } catch (err: unknown) {
-    if (typeof err === "object" && err !== null && "code" in err) {
-      const code = (err as { code: unknown }).code;
-      if (code !== "ERR_REQUIRE_ESM") {
+    if (!(err instanceof Error)) {
+      throw err;
+    }
+    const code = (err as { code?: unknown }).code;
+    if (code !== "ERR_REQUIRE_ESM") {
+      if ("code" in err) {
         // Try to run diagnostics to see what could've gone wrong before rethrowing the error.
-        await moduleResolutionDetective(err as unknown as Error);
-        throw err;
+        await moduleResolutionDetective(err);
       }
-    } else {
       throw err;
     }
     const modulePath = require.resolve(process.cwd());
+    if (!isEntryModuleEsmError(err, modulePath)) {
+      await moduleResolutionDetective(err);
+      throw err;
+    }
     // Resolve module path to file:// URL. Required for windows support.
     const moduleURL = pathToFileURL(modulePath).href;
     triggerModule = await dynamicImport(moduleURL);

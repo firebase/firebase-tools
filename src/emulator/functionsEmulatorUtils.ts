@@ -6,8 +6,14 @@
  * TODO(samstern): Audit dependencies of functionsEmulatorShared
  */
 
+import * as fs from "fs";
+import * as path from "path";
+import * as vm from "vm";
+
 const wildcardRegex = new RegExp("{[^/{}]*}");
 const wildcardKeyRegex = new RegExp("^{(.+)}$");
+const REQUIRE_ESM_PREFIX = "require() of ES Module ";
+const LEGACY_REQUIRE_ESM_PREFIX = "Must use import to load ES Module: ";
 
 export interface ModuleVersion {
   major: number;
@@ -133,4 +139,93 @@ export function compareVersionStrings(a?: string, b?: string) {
  */
 export function isLocalHost(href: string): boolean {
   return !!href.match(/^(http(s)?:\/\/)?(localhost|127.0.0.1|\[::1])/);
+}
+
+function safeRealpath(filePath: string): string {
+  try {
+    return fs.realpathSync(filePath);
+  } catch {
+    return filePath;
+  }
+}
+
+function matchesEntryPath(lineAfterPrefix: string, entryPath: string, realEntry: string): boolean {
+  for (const candidate of [entryPath, realEntry]) {
+    if (
+      lineAfterPrefix === candidate ||
+      lineAfterPrefix.startsWith(`${candidate} `) ||
+      lineAfterPrefix.startsWith(`${candidate}\r`)
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function nearestPackageType(dir: string): unknown {
+  let current = dir;
+  for (;;) {
+    const pkgPath = path.join(current, "package.json");
+    if (fs.existsSync(pkgPath)) {
+      try {
+        const parsed = JSON.parse(fs.readFileSync(pkgPath, "utf8")) as { type?: unknown };
+        return parsed.type;
+      } catch {
+        return "commonjs";
+      }
+    }
+    const parent = path.dirname(current);
+    if (parent === current) {
+      return undefined;
+    }
+    current = parent;
+  }
+}
+
+function hasEsmSyntax(filePath: string): boolean {
+  try {
+    const source = fs.readFileSync(filePath, "utf8").replace(/^#![^\r\n]*/, "");
+    vm.compileFunction(source, ["exports", "require", "module", "__filename", "__dirname"]);
+    return false;
+  } catch (err: unknown) {
+    return err instanceof SyntaxError;
+  }
+}
+
+function isEsmEntry(entryPath: string): boolean {
+  const ext = path.extname(entryPath);
+  if (ext === ".mjs") {
+    return true;
+  }
+  if (ext === ".cjs") {
+    return false;
+  }
+  const pkgType = nearestPackageType(path.dirname(entryPath));
+  if (pkgType === "module") {
+    return true;
+  }
+  if (pkgType === "commonjs") {
+    return false;
+  }
+  return (ext === ".js" || ext === "") && hasEsmSyntax(entryPath);
+}
+
+/**
+ * Returns whether an ERR_REQUIRE_ESM error was thrown directly for entryPath
+ * itself (an ES module entry point), rather than for an ES module dependency
+ * required by a CommonJS entry point (which dynamic import() would evaluate a
+ * second time).
+ */
+export function isEntryModuleEsmError(err: Error, entryPath: string): boolean {
+  const firstLine = err.message.split(/\r?\n/, 1)[0];
+  const realEntry = safeRealpath(entryPath);
+
+  if (firstLine.startsWith(REQUIRE_ESM_PREFIX)) {
+    return matchesEntryPath(firstLine.slice(REQUIRE_ESM_PREFIX.length), entryPath, realEntry);
+  }
+  if (firstLine.startsWith(LEGACY_REQUIRE_ESM_PREFIX)) {
+    const target = firstLine.slice(LEGACY_REQUIRE_ESM_PREFIX.length).trim();
+    return target === entryPath || target === realEntry;
+  }
+  return isEsmEntry(entryPath);
 }

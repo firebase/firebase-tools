@@ -1,5 +1,7 @@
 import { expect } from "chai";
 import * as chokidar from "chokidar";
+import * as fs from "fs";
+import * as os from "os";
 import * as path from "path";
 import { createIgnoredFilter } from "./functionsEmulator";
 import {
@@ -9,6 +11,7 @@ import {
   compareVersionStrings,
   parseRuntimeVersion,
   isLocalHost,
+  isEntryModuleEsmError,
 } from "./functionsEmulatorUtils";
 
 describe("FunctionsEmulatorUtils", () => {
@@ -259,6 +262,85 @@ describe("FunctionsEmulatorUtils", () => {
       expect(matches(filter, inFunctions("deployment/a.json"))).to.be.true;
       expect(matches(filter, inFunctions("deployment/sub/b.json"))).to.be.true;
       expect(matches(filter, inFunctions("src/deployment/a.json"))).to.be.false;
+    });
+  });
+
+  describe("isEntryModuleEsmError", () => {
+    let dir: string;
+
+    beforeEach(() => {
+      dir = fs.mkdtempSync(path.join(os.tmpdir(), "esm-entry-err-"));
+    });
+
+    afterEach(() => {
+      fs.rmSync(dir, { recursive: true, force: true });
+    });
+
+    function writeFile(relPath: string, contents = ""): string {
+      const fullPath = path.join(dir, relPath);
+      fs.mkdirSync(path.dirname(fullPath), { recursive: true });
+      fs.writeFileSync(fullPath, contents);
+      return fullPath;
+    }
+
+    it("returns true when the ERR_REQUIRE_ESM message targets the entry module", () => {
+      const entry = writeFile("index.js");
+      const err = new Error(
+        `require() of ES Module ${entry} from /path/to/runtime.js not supported.`,
+      );
+      expect(isEntryModuleEsmError(err, entry)).to.be.true;
+    });
+
+    it("returns true for the older ERR_REQUIRE_ESM message format targeting the entry", () => {
+      const entry = writeFile("index.js");
+      const err = new Error(
+        `Must use import to load ES Module: ${entry}\nrequire() of ES modules is not supported.`,
+      );
+      expect(isEntryModuleEsmError(err, entry)).to.be.true;
+    });
+
+    it("returns false when ERR_REQUIRE_ESM targets a dependency instead of the entry", () => {
+      const entry = writeFile("index.js");
+      const dep = writeFile("node_modules/node-fetch/src/index.js");
+      const err = new Error(`require() of ES Module ${dep} from ${entry} not supported.`);
+      expect(isEntryModuleEsmError(err, entry)).to.be.false;
+    });
+
+    it("returns false for the older ERR_REQUIRE_ESM message format targeting a dependency", () => {
+      const entry = writeFile("index.js");
+      const dep = writeFile("node_modules/node-fetch/src/index.js");
+      const err = new Error(`Must use import to load ES Module: ${dep}`);
+      expect(isEntryModuleEsmError(err, entry)).to.be.false;
+    });
+
+    it("returns false when a dependency path shares the entry path as a prefix", () => {
+      const entry = writeFile("index.js");
+      const dep = `${entry}.mjs`;
+      const err = new Error(`require() of ES Module ${dep} from ${entry} not supported.`);
+      expect(isEntryModuleEsmError(err, entry)).to.be.false;
+    });
+
+    it("falls back to entry metadata when the message format is unrecognized", () => {
+      writeFile("esm-pkg/package.json", JSON.stringify({ type: "module" }));
+      const esmEntry = writeFile("esm-pkg/index.js");
+      const mjsEntry = writeFile("cjs-pkg/index.mjs");
+      writeFile("cjs-pkg/package.json", JSON.stringify({ type: "commonjs" }));
+      const cjsEntry = writeFile("cjs-pkg/index.js", 'require("node-fetch");\n');
+      const customErr = new Error("unrecognized message");
+
+      expect(isEntryModuleEsmError(customErr, esmEntry)).to.be.true;
+      expect(isEntryModuleEsmError(customErr, mjsEntry)).to.be.true;
+      expect(isEntryModuleEsmError(customErr, cjsEntry)).to.be.false;
+    });
+
+    it("detects ESM syntax in fallback mode when package.json has no type", () => {
+      writeFile("package.json", JSON.stringify({ main: "index.js" }));
+      const esmSyntaxEntry = writeFile("esm.js", "#!/usr/bin/env node\nexport const a = 1;\n");
+      const cjsSyntaxEntry = writeFile("cjs.js", "#!/usr/bin/env node\nexports.a = 1;\n");
+      const customErr = new Error("unrecognized message");
+
+      expect(isEntryModuleEsmError(customErr, esmSyntaxEntry)).to.be.true;
+      expect(isEntryModuleEsmError(customErr, cjsSyntaxEntry)).to.be.false;
     });
   });
 });
