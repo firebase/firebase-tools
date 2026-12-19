@@ -450,7 +450,9 @@ function batchCreate(
         fields.phoneNumber = userInfo.phoneNumber;
       }
 
-      fields.validSince = toUnixTimestamp(uploadTime).toString();
+      if (userInfo.validSince?.trim() && !isNaN(Number(userInfo.validSince))) {
+        fields.validSince = userInfo.validSince;
+      }
       fields.createdAt = uploadTime.getTime().toString();
       if (fields.createdAt && !isNaN(Number(userInfo.createdAt))) {
         fields.createdAt = userInfo.createdAt;
