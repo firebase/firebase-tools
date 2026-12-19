@@ -224,6 +224,57 @@ describe("commandUtils", () => {
 
       expect(commandUtils.getJavaBinary()).to.equal(expectedJavaBin);
     });
+
+    it("should reject with JAVA_HINT when java -version exits with a non-zero code", async () => {
+      sandbox.stub(utils, "IS_WINDOWS").value(false);
+
+      const fakeChild = new EventEmitter() as childProcess.ChildProcess;
+      fakeChild.stdout = new PassThrough();
+      fakeChild.stderr = new PassThrough();
+
+      sandbox.stub(childProcess, "spawn").callsFake(() => {
+        process.nextTick(() => {
+          fakeChild.stderr?.emit(
+            "data",
+            Buffer.from(
+              "The operation couldn’t be completed. Unable to locate a Java Runtime.\n" +
+                "Please visit http://www.java.com for information on installing Java.\n",
+            ),
+          );
+          fakeChild.emit("exit", 1, null);
+        });
+        return fakeChild;
+      });
+
+      await expect(commandUtils.checkJavaMajorVersion()).to.be.rejectedWith(
+        FirebaseError,
+        commandUtils.JAVA_HINT,
+      );
+      expect(commandUtils.JAVA_HINT).to.include(
+        String(commandUtils.MIN_SUPPORTED_JAVA_MAJOR_VERSION),
+      );
+      expect(commandUtils.JAVA_HINT).to.include("https://jdk.java.net");
+    });
+
+    it("should reject with JAVA_HINT when spawning java -version emits an error", async () => {
+      sandbox.stub(utils, "IS_WINDOWS").value(false);
+
+      const fakeChild = new EventEmitter() as childProcess.ChildProcess;
+      fakeChild.stdout = new PassThrough();
+      fakeChild.stderr = new PassThrough();
+
+      sandbox.stub(childProcess, "spawn").callsFake(() => {
+        process.nextTick(() => {
+          fakeChild.emit("error", new Error("spawn java ENOENT"));
+        });
+        return fakeChild;
+      });
+
+      await expect(commandUtils.checkJavaMajorVersion()).to.be.rejectedWith(
+        FirebaseError,
+        commandUtils.JAVA_HINT,
+      );
+    });
   });
 
   describe("getListenSuffix", () => {

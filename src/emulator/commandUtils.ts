@@ -525,7 +525,13 @@ export async function emulatorExec(script: string, options: any): Promise<void> 
 // See: http://openjdk.java.net/jeps/223
 const JAVA_VERSION_REGEX = /version "([1-9][0-9]*)/;
 const JAVA_HOME_REGEX = /^\s*java\.home\s*=\s*(.+)$/m;
-const JAVA_HINT = "Please make sure Java is installed and on your system PATH.";
+export const MIN_SUPPORTED_JAVA_MAJOR_VERSION = 25;
+export const JAVA_HINT =
+  `Please install a JDK at version ${MIN_SUPPORTED_JAVA_MAJOR_VERSION} or above ` +
+  `(e.g. from https://jdk.java.net) and make sure \`java\` is on your system PATH.`;
+export const JAVA_DEPRECATION_WARNING =
+  `firebase-tools no longer supports Java version before ${MIN_SUPPORTED_JAVA_MAJOR_VERSION}. ` +
+  `Please install a JDK at version ${MIN_SUPPORTED_JAVA_MAJOR_VERSION} or above (e.g. from https://jdk.java.net) to get a compatible runtime.`;
 
 let resolvedJavaBinary: string | undefined;
 
@@ -705,8 +711,3 @@ export async function checkJavaMajorVersion(): Promise<number> {
   }
   return versionInt;
 }
-
-export const MIN_SUPPORTED_JAVA_MAJOR_VERSION = 25;
-export const JAVA_DEPRECATION_WARNING =
-  "firebase-tools no longer supports Java version before 25. " +
-  "Please install a JDK at version 25 or above to get a compatible runtime.";
