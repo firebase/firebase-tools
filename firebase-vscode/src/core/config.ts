@@ -195,7 +195,6 @@ async function registerFirebaseConfig(
     dispose: onChange(firebaseConfig, () => notifyFirebaseConfig(broker)),
   });
 
-  // When no config is selected, or the selected config is deleted, select the first one.
   context.subscriptions.push({
     dispose: effect(() => {
       const configUri = selectedFirebaseConfigUri.value;
@@ -206,9 +205,10 @@ async function registerFirebaseConfig(
         return;
       }
 
-      if (allConfigUris[0] !== selectedFirebaseConfigUri.value) {
-        selectedFirebaseConfigUri.value = allConfigUris[0];
-      }
+      const root = getConfigPath();
+      selectedFirebaseConfigUri.value =
+        allConfigUris.find((uri) => path.dirname(uri.fsPath) === root) ??
+        allConfigUris[0];
     }),
   });
 

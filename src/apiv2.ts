@@ -57,7 +57,6 @@ interface BaseRequestOptions<T> extends VerbOptions {
   responseType?: "json" | "xml" | "stream" | "arraybuffer" | "blob" | "text" | "unknown";
   redirect?: "error" | "follow" | "manual";
   compress?: boolean;
-  ignoreQuotaProject?: boolean;
 }
 
 interface RequestOptionsWithSignal<T> extends BaseRequestOptions<T> {
@@ -95,12 +94,22 @@ interface ClientHandlingOptions {
   retryMinTimeout?: number;
   /** Maximum timeout between retries. Defaults to 5s. */
   retryMaxTimeout?: number;
+  /** Do not automatically attach the `x-goog-user-project` quota project header. */
+  ignoreQuotaProject?: boolean;
+  /**
+   * Per-request default quota project (`x-goog-user-project`) to use when
+   * `GOOGLE_CLOUD_QUOTA_PROJECT` and an explicit `x-goog-user-project` header
+   * are not set. Takes precedence over the global `defaultQuotaProject` and
+   * shares its `USER_PROJECT_DENIED` session fallback.
+   */
+  defaultQuotaProject?: string;
 }
 
 export type ClientRequestOptions<T> = RequestOptions<T> & ClientVerbOptions;
 
 interface BaseInternalClientRequestOptions {
   headers?: Headers;
+  usedDefaultQuotaProject?: string;
 }
 
 type InternalClientRequestOptions<T> = BaseInternalClientRequestOptions & ClientRequestOptions<T>;
@@ -115,6 +124,85 @@ export type ClientResponse<T> = {
 
 let accessToken = "";
 let refreshToken = "";
+let defaultQuotaProject = "";
+const deniedQuotaProjects = new Set<string>();
+
+/**
+ * Sets the default quota project (`x-goog-user-project` header) for authenticated
+ * API requests when `GOOGLE_CLOUD_QUOTA_PROJECT` is not set and the request does
+ * not specify its own header or `ignoreQuotaProject: true`.
+ * @param projectId project ID or project number. Pass `""` to clear.
+ */
+export function setDefaultQuotaProject(projectId = ""): void {
+  defaultQuotaProject = projectId;
+  if (!projectId) {
+    deniedQuotaProjects.clear();
+  }
+}
+
+/**
+ * Returns true if an HTTP 403 response indicates the caller lacks
+ * `serviceusage.services.use` on the `x-goog-user-project` quota project.
+ */
+export function isUserProjectDeniedError(status: number, body: unknown): boolean {
+  if (status !== 403 || !body) {
+    return false;
+  }
+  if (typeof body === "string") {
+    return body.includes("serviceusage.services.use") || body.includes("USER_PROJECT_DENIED");
+  }
+  if (typeof body !== "object") {
+    return false;
+  }
+  const record = body as Record<string, unknown>;
+  const errObj =
+    record.error && typeof record.error === "object"
+      ? (record.error as Record<string, unknown>)
+      : record;
+  if (Array.isArray(errObj.details)) {
+    for (const detail of errObj.details) {
+      if (
+        detail &&
+        typeof detail === "object" &&
+        (detail as Record<string, unknown>).reason === "USER_PROJECT_DENIED"
+      ) {
+        return true;
+      }
+    }
+  }
+  if (typeof errObj.message === "string") {
+    return (
+      errObj.message.includes("serviceusage.services.use") ||
+      errObj.message.includes("USER_PROJECT_DENIED")
+    );
+  }
+  return false;
+}
+
+/**
+ * Gets the default quota project currently configured for API requests.
+ */
+export function getDefaultQuotaProject(): string {
+  return defaultQuotaProject;
+}
+
+/**
+ * Returns true if the given quota project was previously rejected with
+ * `USER_PROJECT_DENIED` in this session.
+ */
+export function isQuotaProjectDenied(projectId: string): boolean {
+  return deniedQuotaProjects.has(projectId);
+}
+
+/**
+ * Records a quota project as rejected with `USER_PROJECT_DENIED` for the
+ * remainder of this session so subsequent requests omit `x-goog-user-project`.
+ */
+export function markQuotaProjectDenied(projectId: string): void {
+  if (projectId) {
+    deniedQuotaProjects.add(projectId);
+  }
+}
 
 /**
  * Sets the refresh token.
@@ -134,7 +222,7 @@ export function setAccessToken(token = ""): void {
 
 /**
  * Gets a singleton access token
- * @returns An access token
+ * @return An access token
  */
 export async function getAccessToken(): Promise<string> {
   const valid = auth.haveValidTokens(refreshToken, []);
@@ -282,6 +370,7 @@ export type ClientOptions = {
   urlPrefix: string;
   apiVersion?: string;
   auth?: boolean;
+  ignoreQuotaProject?: boolean;
 };
 
 interface FetchOptions extends RequestInit {
@@ -447,12 +536,21 @@ export class Client {
         reqOptions.headers.set("Content-Type", "application/json");
       }
     }
-    if (
-      !reqOptions.ignoreQuotaProject &&
-      process.env.GOOGLE_CLOUD_QUOTA_PROJECT &&
-      process.env.GOOGLE_CLOUD_QUOTA_PROJECT !== ""
-    ) {
-      reqOptions.headers.set(GOOG_USER_PROJECT_HEADER, process.env.GOOGLE_CLOUD_QUOTA_PROJECT);
+    const ignoreQuotaProject = reqOptions.ignoreQuotaProject ?? this.opts.ignoreQuotaProject;
+    if (!ignoreQuotaProject) {
+      const candidateQuotaProject = reqOptions.defaultQuotaProject || defaultQuotaProject;
+      if (process.env.GOOGLE_CLOUD_QUOTA_PROJECT && process.env.GOOGLE_CLOUD_QUOTA_PROJECT !== "") {
+        reqOptions.headers.set(GOOG_USER_PROJECT_HEADER, process.env.GOOGLE_CLOUD_QUOTA_PROJECT);
+      } else if (
+        this.opts.auth &&
+        !isLocalInsecureRequest(this.opts.urlPrefix) &&
+        candidateQuotaProject &&
+        !deniedQuotaProjects.has(candidateQuotaProject) &&
+        !reqOptions.headers.has(GOOG_USER_PROJECT_HEADER)
+      ) {
+        reqOptions.headers.set(GOOG_USER_PROJECT_HEADER, candidateQuotaProject);
+        reqOptions.usedDefaultQuotaProject = candidateQuotaProject;
+      }
     }
     return reqOptions;
   }
@@ -690,6 +788,26 @@ export class Client {
         this.logResponse(res, body, options);
 
         if (res.status >= 400) {
+          if (options.usedDefaultQuotaProject && isUserProjectDeniedError(res.status, body)) {
+            const deniedProject = options.usedDefaultQuotaProject;
+            deniedQuotaProjects.add(deniedProject);
+            if (bodyReplayable) {
+              logger.debug(
+                `*** [apiv2] ${GOOG_USER_PROJECT_HEADER} (${deniedProject}) was denied ` +
+                  `(missing serviceusage.services.use); retrying without ${GOOG_USER_PROJECT_HEADER} ` +
+                  `and omitting it for subsequent requests in this session.`,
+              );
+              const retryHeaders = new Headers(options.headers);
+              retryHeaders.delete(GOOG_USER_PROJECT_HEADER);
+              return resolve(
+                this.doRequest<ReqT, ResT>({
+                  ...options,
+                  headers: retryHeaders,
+                  usedDefaultQuotaProject: undefined,
+                }),
+              );
+            }
+          }
           if (res.status === 401 && this.opts.auth) {
             // If we get a 401, access token is expired or otherwise invalid.
             // Throw it away and get a new one. We check for validity before using
