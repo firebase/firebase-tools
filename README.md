@@ -257,6 +257,23 @@ Complete the following steps to run Firebase commands in a CI environment. Find 
 
 To disable access for the service account, [find the service account](https://console.cloud.google.com/projectselector/iam-admin/serviceaccounts) for your project in the Google Cloud Console, and then either remove the key, or disable or delete the service account.
 
+### Non-Interactive Mode
+
+By default, the Firebase CLI runs commands in **non-interactive mode** whenever any of the following is true:
+
+- You pass `--non-interactive`.
+- You pass `-j` / `--json` (JSON output implies non-interactive mode).
+- Standard input is not a TTY (`!process.stdin.isTTY`), which is common in CI environments and piped scripts.
+- An AI coding agent environment is detected (via `AI_AGENT` or supported agent environment variables).
+
+In non-interactive mode:
+
+- Interactive prompts with a default value automatically use their default instead of waiting for user input.
+- Interactive prompts without a default value (and commands that require interactive input) immediately error out.
+- Supported confirmation prompts can be auto-accepted with `-f` / `--force`.
+
+Pass `--non-interactive` explicitly in CI scripts if you want to guarantee non-interactive behavior even if a runner allocates a TTY. To override automatic detection and force prompts to be displayed, pass `-i` / `--interactive`.
+
 ## Using as a Module
 
 The Firebase CLI can also be used programmatically as a standard Node module.
