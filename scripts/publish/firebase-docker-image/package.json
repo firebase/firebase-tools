@@ -20,5 +20,9 @@
       "minimatch": "^11.0.8"
     },
     "ws": "^8.23.0"
+  },
+  "allowScripts": {
+    "protobufjs": false,
+    "re2": false
   }
 }
