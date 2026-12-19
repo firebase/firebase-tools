@@ -912,11 +912,9 @@ export class FunctionsEmulator implements EmulatorInstance {
           case Constants.SERVICE_REALTIME_DATABASE:
             added = await this.addRealtimeDatabaseTrigger(
               this.args.projectId,
-              definition.id,
               key,
               definition.eventTrigger,
               signature,
-              definition.region,
             );
             break;
           case Constants.SERVICE_PUBSUB:
@@ -1247,13 +1245,7 @@ export class FunctionsEmulator implements EmulatorInstance {
     return { bundle, apiPath, instance };
   }
 
-  private getV2DatabaseApiAttributes(
-    projectId: string,
-    id: string,
-    key: string,
-    eventTrigger: EventTrigger,
-    region: string,
-  ) {
+  private getV2DatabaseApiAttributes(projectId: string, key: string, eventTrigger: EventTrigger) {
     const instance =
       eventTrigger.eventFilters?.instance || eventTrigger.eventFilterPathPatterns?.instance;
     if (!instance) {
@@ -1265,18 +1257,12 @@ export class FunctionsEmulator implements EmulatorInstance {
       throw new FirebaseError("A database reference must be supplied.");
     }
 
-    // TODO(colerogers): yank/change if RTDB emulator ever supports multiple regions
-    if (region !== "us-central1") {
-      this.logger.logLabeled(
-        "WARN",
-        `functions[${id}]`,
-        `function region is defined outside the database region, will not trigger.`,
-      );
-    }
-
-    // The 'namespacePattern' determines that we are using the v2 interface
+    // The RTDB emulator runs all database instances in us-central1 and filters v2 triggers
+    // by `/locations/${dbRegion}/triggers/`. Register under us-central1 regardless of the
+    // function's region so non-us-central1 v2 triggers still fire locally.
+    // The 'namespacePattern' determines that we are using the v2 interface.
     const bundle = JSON.stringify({
-      name: `projects/${projectId}/locations/${region}/triggers/${key}`,
+      name: `projects/${projectId}/locations/us-central1/triggers/${key}`,
       path: ref,
       event: eventTrigger.eventType,
       topic: `projects/${projectId}/topics/${key}`,
@@ -1291,11 +1277,9 @@ export class FunctionsEmulator implements EmulatorInstance {
 
   async addRealtimeDatabaseTrigger(
     projectId: string,
-    id: string,
     key: string,
     eventTrigger: EventTrigger,
     signature: SignatureType,
-    region: string,
   ): Promise<boolean> {
     if (!EmulatorRegistry.isRunning(Emulators.DATABASE)) {
       return false;
@@ -1303,7 +1287,7 @@ export class FunctionsEmulator implements EmulatorInstance {
 
     const { bundle, apiPath, instance } =
       signature === "cloudevent"
-        ? this.getV2DatabaseApiAttributes(projectId, id, key, eventTrigger, region)
+        ? this.getV2DatabaseApiAttributes(projectId, key, eventTrigger)
         : this.getV1DatabaseApiAttributes(projectId, key, eventTrigger);
 
     logger.debug(`addRealtimeDatabaseTrigger[${instance}]`, JSON.stringify(bundle));
