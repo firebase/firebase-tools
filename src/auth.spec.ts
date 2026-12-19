@@ -1,15 +1,21 @@
 import { expect } from "chai";
 import * as sinon from "sinon";
 
+import * as apiv2 from "./apiv2";
+import { googleOrigin } from "./api";
+import * as auth from "./auth";
 import {
   assertAccount,
   getAdditionalAccounts,
   getAllAccounts,
   getGlobalDefaultAccount,
   getProjectDefaultAccount,
+  loginRemotelyComplete,
   selectAccount,
 } from "./auth";
 import { configstore } from "./configstore";
+import { FirebaseError } from "./error";
+import nock from "./test/helpers/nock";
 import { Account } from "./types/auth";
 
 describe("auth", () => {
@@ -36,6 +42,7 @@ describe("auth", () => {
 
   afterEach(() => {
     fakeConfigStore = {};
+    nock.cleanAll();
     sandbox.restore();
   });
 
@@ -172,6 +179,118 @@ describe("auth", () => {
     it("should throw an error if the account does not exist", () => {
       expect(() => assertAccount("nonexistent@test.com")).to.throw(
         "Account nonexistent@test.com does not exist",
+      );
+    });
+  });
+
+  describe("TLS and network errors during authentication", () => {
+    function callRealGetAccessToken(
+      refreshToken: string,
+      authScopes: string[],
+    ): ReturnType<typeof auth.getAccessToken> {
+      const fn = auth.getAccessToken as typeof auth.getAccessToken & {
+        wrappedMethod?: typeof auth.getAccessToken;
+      };
+      const target = fn.wrappedMethod ?? fn;
+      return target.call(auth, refreshToken, authScopes);
+    }
+
+    it("surfaces SSL/TLS certificate errors from getAccessToken instead of invalid credential errors", async () => {
+      nock(googleOrigin()).post("/oauth2/v3/token").once().replyWithError({
+        message: "self-signed certificate in certificate chain",
+        code: "SELF_SIGNED_CERT_IN_CHAIN",
+      });
+
+      const err = await callRealGetAccessToken("valid-refresh-token", []).then(
+        () => expect.fail("getAccessToken should have failed"),
+        (e: FirebaseError) => e,
+      );
+
+      expect(err).to.be.instanceOf(FirebaseError);
+      expect(err.message).to.include("SSL/TLS certificate error");
+      expect(err.message).to.include("NODE_EXTRA_CA_CERTS");
+      expect(err.message).to.not.include("Your credentials are no longer valid");
+      expect(nock.isDone()).to.be.true;
+    });
+
+    it("surfaces transport errors from getAccessToken without masking as invalid credentials", async () => {
+      const transportErr = new FirebaseError("Failed to make request to https://example.com", {
+        original: Object.assign(new Error("connect ECONNREFUSED"), { code: "ECONNREFUSED" }),
+      });
+      sandbox.stub(apiv2.Client.prototype, "request").rejects(transportErr);
+
+      const err = await callRealGetAccessToken("valid-refresh-token", []).then(
+        () => expect.fail("getAccessToken should have failed"),
+        (e: FirebaseError) => e,
+      );
+
+      expect(err).to.equal(transportErr);
+      expect(err.message).to.not.include("Your credentials are no longer valid");
+    });
+
+    it("still supports --token passthrough when OAuth returns HTTP 400", async () => {
+      sandbox.stub(apiv2.Client.prototype, "request").resolves({
+        status: 400,
+        response: new Response(),
+        body: { error: "invalid_request" },
+      });
+
+      const tokens = await callRealGetAccessToken("ci-token-value", []);
+      expect(tokens).to.deep.equal({ access_token: "ci-token-value" });
+    });
+
+    it("still throws invalid credential error for invalid_rapt responses", async () => {
+      sandbox.stub(apiv2.Client.prototype, "request").resolves({
+        status: 400,
+        response: new Response(),
+        body: { error: "invalid_grant", error_subtype: "invalid_rapt" },
+      });
+
+      const err = await callRealGetAccessToken("reauth-needed-token", []).then(
+        () => expect.fail("getAccessToken should have failed"),
+        (e: FirebaseError) => e,
+      );
+
+      expect(err).to.be.instanceOf(FirebaseError);
+      expect(err.message).to.include("Authentication Error: Your credentials are no longer valid");
+    });
+
+    it("surfaces SSL/TLS certificate errors from loginRemotelyComplete", async () => {
+      const tlsErr = new FirebaseError(
+        "Failed to make request to https://accounts.google.com/o/oauth2/token: SSL/TLS certificate error (self-signed certificate). If you are behind a proxy or using a custom CA, set the NODE_EXTRA_CA_CERTS environment variable to the path of your CA certificate.",
+        {
+          original: Object.assign(new Error("self-signed certificate"), {
+            code: "DEPTH_ZERO_SELF_SIGNED_CERT",
+          }),
+        },
+      );
+      sandbox.stub(apiv2.Client.prototype, "request").rejects(tlsErr);
+
+      const err = await loginRemotelyComplete("auth-code", "verifier").then(
+        () => expect.fail("loginRemotelyComplete should have failed"),
+        (e: FirebaseError) => e,
+      );
+
+      expect(err).to.equal(tlsErr);
+      expect(err.message).to.include("SSL/TLS certificate error");
+      expect(err.message).to.include("NODE_EXTRA_CA_CERTS");
+    });
+
+    it("still throws unable-to-authenticate error when loginRemotelyComplete fails with an HTTP error", async () => {
+      const httpErr = new FirebaseError("Request had HTTP Error: 400", {
+        status: 400,
+        context: { body: { error: "invalid_grant" } },
+      });
+      sandbox.stub(apiv2.Client.prototype, "request").rejects(httpErr);
+
+      const err = await loginRemotelyComplete("bad-code", "verifier").then(
+        () => expect.fail("loginRemotelyComplete should have failed"),
+        (e: FirebaseError) => e,
+      );
+
+      expect(err).to.be.instanceOf(FirebaseError);
+      expect(err.message).to.equal(
+        "Unable to authenticate using the provided code. Please try again.",
       );
     });
   });

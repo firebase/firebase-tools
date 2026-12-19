@@ -14,6 +14,7 @@ import {
   CLI_OAUTH_PROJECT_NUMBER,
   getDefaultQuotaProject,
   isQuotaProjectDenied,
+  isTlsCertificateError,
   markQuotaProjectDenied,
   noKeepAliveAgent,
   setDefaultQuotaProject,
@@ -1261,6 +1262,58 @@ describe("apiv2", () => {
       const r = await c.delete("/path/to/foo");
       expect(r.body).to.deep.equal({ foo: "bar" });
       expect(nock.isDone()).to.be.true;
+    });
+
+    it("should surface SSL/TLS certificate errors with NODE_EXTRA_CA_CERTS guidance", async () => {
+      nock("https://example.com").get("/path/to/foo").replyWithError({
+        message: "self-signed certificate in certificate chain",
+        code: "SELF_SIGNED_CERT_IN_CHAIN",
+      });
+
+      const c = new Client({ urlPrefix: "https://example.com" });
+      const err = await c
+        .request({
+          method: "GET",
+          path: "/path/to/foo",
+          retries: 0,
+        })
+        .then(
+          () => expect.fail("request should have failed"),
+          (e: FirebaseError) => e,
+        );
+
+      expect(err).to.be.instanceOf(FirebaseError);
+      expect(err.message).to.include("Failed to make request to https://example.com/path/to/foo");
+      expect(err.message).to.include("SSL/TLS certificate error");
+      expect(err.message).to.include("self-signed certificate in certificate chain");
+      expect(err.message).to.include("NODE_EXTRA_CA_CERTS");
+      expect(err.original).to.be.instanceOf(Error);
+      expect(nock.isDone()).to.be.true;
+    });
+  });
+
+  describe("isTlsCertificateError", () => {
+    it("detects direct and nested TLS certificate error codes", () => {
+      const direct = Object.assign(new Error("self-signed certificate"), {
+        code: "DEPTH_ZERO_SELF_SIGNED_CERT",
+      });
+      const viaCause = new Error("fetch failed", { cause: direct });
+      const viaOriginal = new FirebaseError("Request failed", { original: viaCause });
+
+      expect(isTlsCertificateError(direct)).to.be.true;
+      expect(isTlsCertificateError(viaCause)).to.be.true;
+      expect(isTlsCertificateError(viaOriginal)).to.be.true;
+    });
+
+    it("returns false for non-TLS errors and handles cyclic references", () => {
+      const cyclic: Error & { cause?: unknown } = Object.assign(new Error("ECONNREFUSED"), {
+        code: "ECONNREFUSED",
+      });
+      cyclic.cause = cyclic;
+
+      expect(isTlsCertificateError(cyclic)).to.be.false;
+      expect(isTlsCertificateError(undefined)).to.be.false;
+      expect(isTlsCertificateError("not an error")).to.be.false;
     });
   });
 });

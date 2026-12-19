@@ -346,6 +346,59 @@ export function authTransporterAgent(): typeof noKeepAliveAgent | undefined {
   return proxyURIFromEnv() ? undefined : noKeepAliveAgent;
 }
 
+const TLS_CERT_ERROR_CODES: readonly string[] = [
+  "DEPTH_ZERO_SELF_SIGNED_CERT",
+  "SELF_SIGNED_CERT_IN_CHAIN",
+  "UNABLE_TO_VERIFY_LEAF_SIGNATURE",
+  "UNABLE_TO_GET_ISSUER_CERT",
+  "UNABLE_TO_GET_ISSUER_CERT_LOCALLY",
+  "CERT_HAS_EXPIRED",
+  "CERT_NOT_YET_VALID",
+  "CERT_UNTRUSTED",
+  "CERT_REVOKED",
+  "CERT_SIGNATURE_FAILURE",
+  "CERT_REJECTED",
+  "ERR_TLS_CERT_ALTNAME_INVALID",
+  "INVALID_CA",
+];
+
+/**
+ * Returns true if the error (or a nested `cause`/`original` error) has a
+ * Node.js/OpenSSL TLS certificate verification error code.
+ */
+export function isTlsCertificateError(err: unknown): boolean {
+  const queue: unknown[] = [err];
+  for (let i = 0; i < queue.length && i < 10; i++) {
+    const current = queue[i];
+    if (!current || typeof current !== "object") {
+      continue;
+    }
+    const candidate = current as { code?: unknown; cause?: unknown; original?: unknown };
+    if (typeof candidate.code === "string" && TLS_CERT_ERROR_CODES.includes(candidate.code)) {
+      return true;
+    }
+    if (candidate.cause && !queue.includes(candidate.cause)) {
+      queue.push(candidate.cause);
+    }
+    if (candidate.original && !queue.includes(candidate.original)) {
+      queue.push(candidate.original);
+    }
+  }
+  return false;
+}
+
+/**
+ * Formats an actionable error message for TLS certificate verification failures,
+ * including `NODE_EXTRA_CA_CERTS` guidance for proxies and custom CAs.
+ */
+export function tlsCertificateErrorMessage(prefix: string, err: unknown): string {
+  const detail = err instanceof Error && err.message ? ` (${err.message})` : "";
+  return (
+    `${prefix}: SSL/TLS certificate error${detail}. ` +
+    "If you are behind a proxy or using a custom CA, set the NODE_EXTRA_CA_CERTS environment variable to the path of your CA certificate."
+  );
+}
+
 function isPrematureCloseError(err: unknown): boolean {
   for (const candidate of [err, (err as { original?: unknown } | undefined)?.original]) {
     if (!candidate) {
@@ -721,6 +774,12 @@ export class Client {
               throw new FirebaseError(`Timeout reached making request to ${loggedURL}`, {
                 original: err,
               });
+            }
+            if (isTlsCertificateError(err)) {
+              throw new FirebaseError(
+                tlsCertificateErrorMessage(`Failed to make request to ${loggedURL}`, err),
+                { original: err },
+              );
             }
             throw new FirebaseError(`Failed to make request to ${loggedURL}`, { original: err });
           } finally {
