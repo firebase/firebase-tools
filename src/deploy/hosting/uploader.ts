@@ -22,6 +22,20 @@ function progressMessage(message: string, current: number, total: number): strin
   return `${message} [${current}/${total}] (${clc.bold(clc.green(`${percent}%`))})`;
 }
 
+/**
+ * Returns true if `statSync` failed with ENOENT because `resolvedPath` is a broken symlink.
+ */
+function isBrokenSymlink(resolvedPath: string, err: unknown): boolean {
+  if (!(err instanceof Error) || !("code" in err) || err.code !== "ENOENT") {
+    return false;
+  }
+  try {
+    return fs.lstatSync(resolvedPath).isSymbolicLink();
+  } catch {
+    return false;
+  }
+}
+
 export class Uploader {
   private version: string;
   private cwd: string;
@@ -104,7 +118,7 @@ export class Uploader {
     }
     this.hashQueue.close();
     this.hashQueue.process();
-    this.hashQueue
+    const hashPipeline = this.hashQueue
       .wait()
       .then(this.queuePopulate.bind(this))
       .then(() => {
@@ -128,14 +142,11 @@ export class Uploader {
       }
     });
 
-    const fin = (err: unknown): void => {
+    try {
+      await Promise.all([hashPipeline, this.wait()]);
+    } finally {
       logger.debug("[hosting][upload queue][FINAL]", this.uploadQueue.stats());
-      if (err) {
-        throw err;
-      }
-    };
-
-    return this.wait().then(fin).catch(fin);
+    }
   }
 
   async wait(): Promise<void> {
@@ -163,7 +174,19 @@ export class Uploader {
   }
 
   async hashHandler(filePath: string): Promise<void> {
-    const stats = fs.statSync(path.resolve(this.public, filePath));
+    const resolvedPath = path.resolve(this.public, filePath);
+    let stats: fs.Stats;
+    try {
+      stats = fs.statSync(resolvedPath);
+    } catch (err: unknown) {
+      if (isBrokenSymlink(resolvedPath, err)) {
+        throw new FirebaseError(
+          `Cannot deploy broken symlink '${filePath}' (target does not exist). Remove the symlink or ignore it in firebase.json "hosting.ignore".`,
+          { original: err instanceof Error ? err : undefined },
+        );
+      }
+      throw err;
+    }
     const mtime = stats.mtime.getTime();
     this.sizeMap[filePath] = stats.size;
     const cached = this.cache.get(filePath);
