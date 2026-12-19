@@ -14,6 +14,7 @@ const TARGET_TYPES: { [type: string]: { resource: string; exclusive: boolean } }
   storage: { resource: "bucket", exclusive: true },
   database: { resource: "instance", exclusive: true },
   hosting: { resource: "site", exclusive: true },
+  firestore: { resource: "database", exclusive: true },
 };
 
 export function loadRC(options: { cwd?: string; [other: string]: any }) {
