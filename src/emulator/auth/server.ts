@@ -594,6 +594,8 @@ function wrapValidateBody(pluginContext: ExegesisPluginContext): void {
   }
 }
 
+const SCALAR_JSON_SCHEMA_TYPES = new Set(["string", "boolean", "number", "integer"]);
+
 function validateAndFixRestMappingRequestBody(
   validate: ValidatorFunction,
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -604,7 +606,8 @@ function validateAndFixRestMappingRequestBody(
   // Protobuf JSON parser accepts enum values as either string or int index, but
   // the JSON schema only accepts strings, causing validation errors. We catch
   // these errors and fix the paths. This is needed for e.g. Android SDK.
-  // Similarly, convert numbers to strings for e.g. Node Admin SDK.
+  // Similarly, convert numbers to strings for e.g. Node Admin SDK, and treat
+  // null as unset for scalar fields (e.g. JS SDK updateProfile).
   let result: ReturnType<ValidatorFunction>;
   let keepFixing = false; // Keep fixing issues as long as we can.
   const fixedPaths = new Set<string>();
@@ -620,14 +623,25 @@ function validateAndFixRestMappingRequestBody(
       }
       const dataPath = jsonPointerToPath(path);
       const value = _.get(body, dataPath);
-      if (ajvError.keyword === "type" && (ajvError.params as { type: string }).type === "string") {
-        if (typeof value === "number") {
+      if (ajvError.keyword === "type") {
+        const expectedType = (ajvError.params as { type: string }).type;
+        if (expectedType === "string" && typeof value === "number") {
           // Coerce numbers to strings.
           // Ideally, we should handle enums differently right now, but we don't
           // know if it is an enum yet (ajvError.schema is somehow undefined).
           // So we'll just leave it to the next iteration and handle it below.
           _.set(body, dataPath, value.toString());
           keepFixing = true;
+        } else if (
+          value === null &&
+          SCALAR_JSON_SCHEMA_TYPES.has(expectedType) &&
+          dataPath.length > 0
+        ) {
+          const parent = dataPath.length === 1 ? body : _.get(body, dataPath.slice(0, -1));
+          if (!Array.isArray(parent)) {
+            _.unset(body, dataPath);
+            keepFixing = true;
+          }
         }
       } else if (ajvError.keyword === "enum") {
         const params = ajvError.params as { allowedValues: string[] };

@@ -79,6 +79,33 @@ describeAuthEmulator("REST API mapping", ({ authApi }) => {
         expect(res.body.error.message).to.equal("USER_NOT_FOUND");
       });
   });
+
+  it("should treat null as unset for scalar fields", async () => {
+    // Protobuf JSON parser treats null as unset for scalar fields, e.g. JS SDK
+    // updateProfile sends displayName: null and photoUrl: null.
+    await authApi()
+      .post("/identitytoolkit.googleapis.com/v1/accounts:update")
+      .set("Authorization", "Bearer owner")
+      .send({ localId: "nosuch", displayName: null, photoUrl: null, returnSecureToken: null })
+      .then((res) => {
+        expectStatusCode(400, res);
+        // It should pass JSON schema validation and get into handler logic.
+        expect(res.body.error.message).to.equal("USER_NOT_FOUND");
+      });
+  });
+
+  it("should reject null elements inside arrays", async () => {
+    await authApi()
+      .post("/identitytoolkit.googleapis.com/v1/accounts:update")
+      .set("Authorization", "Bearer owner")
+      .send({ localId: "nosuch", deleteAttribute: [null] })
+      .then((res) => {
+        expectStatusCode(400, res);
+        expect(res.body.error.message).to.equal(
+          "Invalid JSON payload received. /deleteAttribute/0 must be string",
+        );
+      });
+  });
 });
 
 describeAuthEmulator("authentication", ({ authApi }) => {
