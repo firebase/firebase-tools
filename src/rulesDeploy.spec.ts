@@ -457,6 +457,73 @@ describe("RulesDeploy", () => {
         expect(resourceManager.addServiceAccountToRoles).not.called;
         expect(promptSpy).not.called;
       });
+
+      it("should fail in non-interactive mode without --force if role is not granted", async () => {
+        sinon.stub(resourceManager, "serviceAccountHasRoles").resolves(false);
+        sinon.stub(resourceManager, "addServiceAccountToRoles").resolves();
+        const promptSpy = sinon.spy(prompt, "confirm");
+        rd = new RulesDeploy(
+          { ...CROSS_SERVICE_OPTIONS, nonInteractive: true },
+          RulesetServiceType.FIREBASE_STORAGE,
+        );
+        rd.addFile("storage.rules");
+
+        await expect(rd.createRulesets(RulesetServiceType.FIREBASE_STORAGE)).to.be.rejectedWith(
+          FirebaseError,
+          /--force/,
+        );
+
+        expect(gcp.rules.createRuleset).not.called;
+        expect(resourceManager.addServiceAccountToRoles).not.called;
+        expect(promptSpy).not.called;
+      });
+
+      it("should deploy in non-interactive mode without --force if role is already granted", async () => {
+        sinon.stub(resourceManager, "serviceAccountHasRoles").resolves(true);
+        sinon.stub(resourceManager, "addServiceAccountToRoles").resolves();
+        const promptSpy = sinon.spy(prompt, "confirm");
+        rd = new RulesDeploy(
+          { ...CROSS_SERVICE_OPTIONS, nonInteractive: true },
+          RulesetServiceType.FIREBASE_STORAGE,
+        );
+        rd.addFile("storage.rules");
+
+        const result = rd.createRulesets(RulesetServiceType.FIREBASE_STORAGE);
+        await expect(result).to.eventually.deep.equal(["compiled"]);
+
+        expect(gcp.rules.createRuleset).calledOnceWithExactly(
+          BASE_OPTIONS.project,
+          [{ name: "storage.rules", content: sinon.match.string }],
+          undefined,
+        );
+        expect(resourceManager.addServiceAccountToRoles).not.called;
+        expect(promptSpy).not.called;
+      });
+
+      it("should grant permissions and deploy in non-interactive mode with --force", async () => {
+        sinon.stub(resourceManager, "serviceAccountHasRoles").resolves(false);
+        sinon.stub(resourceManager, "addServiceAccountToRoles").resolves();
+        rd = new RulesDeploy(
+          { ...CROSS_SERVICE_OPTIONS, nonInteractive: true, force: true },
+          RulesetServiceType.FIREBASE_STORAGE,
+        );
+        rd.addFile("storage.rules");
+
+        const result = rd.createRulesets(RulesetServiceType.FIREBASE_STORAGE);
+        await expect(result).to.eventually.deep.equal(["compiled"]);
+
+        expect(gcp.rules.createRuleset).calledOnceWithExactly(
+          BASE_OPTIONS.project,
+          [{ name: "storage.rules", content: sinon.match.string }],
+          undefined,
+        );
+        expect(resourceManager.addServiceAccountToRoles).calledOnceWithExactly(
+          "12345",
+          "service-12345@gcp-sa-firebasestorage.iam.gserviceaccount.com",
+          ["roles/firebaserules.firestoreServiceAgent"],
+          true,
+        );
+      });
     });
 
     describe("when there are quota issues", () => {
