@@ -1,5 +1,7 @@
 import { expect } from "chai";
+import * as nock from "nock";
 import { FirestoreApi } from "./api";
+import { firestoreOrigin } from "../api";
 import { FirebaseError } from "../error";
 import * as API from "./api-types";
 import { ApiScope, DatabaseEdition, Density } from "./api-types";
@@ -1889,5 +1891,138 @@ describe("IndexSorting", () => {
     };
 
     expect([b, a, d, c].sort(sort.compareApiField)).to.eql([a, b, c, d]);
+  });
+});
+
+describe("makeIndexSpec", () => {
+  it("should omit ttl on field overrides without ttlConfig, including wildcard fieldPath", () => {
+    const fields: API.Field[] = [
+      {
+        name: "projects/myproject/databases/(default)/collectionGroups/notIndexed/fields/*",
+        indexConfig: {
+          indexes: [],
+        },
+      },
+      {
+        name: "projects/myproject/databases/(default)/collectionGroups/posts/fields/author",
+        indexConfig: {
+          indexes: [
+            {
+              queryScope: API.QueryScope.COLLECTION,
+              fields: [{ fieldPath: "author", order: API.Order.ASCENDING }],
+            },
+          ],
+        },
+      },
+    ];
+
+    const spec = idx.makeIndexSpec([], fields);
+    expect(spec.fieldOverrides).to.eql([
+      {
+        collectionGroup: "notIndexed",
+        fieldPath: "*",
+        indexes: [],
+      },
+      {
+        collectionGroup: "posts",
+        fieldPath: "author",
+        indexes: [
+          {
+            order: API.Order.ASCENDING,
+            arrayConfig: undefined,
+            queryScope: API.QueryScope.COLLECTION,
+            apiScope: undefined,
+            density: undefined,
+            multikey: undefined,
+            unique: undefined,
+          },
+        ],
+      },
+    ]);
+    expect("ttl" in spec.fieldOverrides![0]).to.be.false;
+    expect("ttl" in spec.fieldOverrides![1]).to.be.false;
+  });
+
+  it("should include ttl: true on field overrides with ttlConfig", () => {
+    const fields: API.Field[] = [
+      {
+        name: "projects/myproject/databases/(default)/collectionGroups/posts/fields/expireAt",
+        indexConfig: {
+          indexes: [],
+        },
+        ttlConfig: {
+          state: API.StateTtl.ACTIVE,
+        },
+      },
+    ];
+
+    const spec = idx.makeIndexSpec([], fields);
+    expect(spec.fieldOverrides).to.eql([
+      {
+        collectionGroup: "posts",
+        fieldPath: "expireAt",
+        ttl: true,
+        indexes: [],
+      },
+    ]);
+  });
+});
+
+describe("patchField", () => {
+  afterEach(() => {
+    nock.cleanAll();
+  });
+
+  it("should use updateMask=indexConfig when fieldPath is * even if ttl is false", async () => {
+    const scope = nock(firestoreOrigin())
+      .patch("/v1/projects/myproject/databases/(default)/collectionGroups/notIndexed/fields/*", {
+        indexConfig: { indexes: [] },
+      })
+      .query({ updateMask: "indexConfig" })
+      .reply(200, {});
+
+    await idx.patchField("myproject", {
+      collectionGroup: "notIndexed",
+      fieldPath: "*",
+      ttl: false,
+      indexes: [],
+    });
+
+    expect(scope.isDone()).to.be.true;
+  });
+
+  it("should omit updateMask when disabling ttl on a single field", async () => {
+    const scope = nock(firestoreOrigin())
+      .patch("/v1/projects/myproject/databases/(default)/collectionGroups/posts/fields/expireAt", {
+        indexConfig: { indexes: [] },
+      })
+      .reply(200, {});
+
+    await idx.patchField("myproject", {
+      collectionGroup: "posts",
+      fieldPath: "expireAt",
+      ttl: false,
+      indexes: [],
+    });
+
+    expect(scope.isDone()).to.be.true;
+  });
+
+  it("should send ttlConfig when enabling ttl on a single field", async () => {
+    const scope = nock(firestoreOrigin())
+      .patch("/v1/projects/myproject/databases/(default)/collectionGroups/posts/fields/expireAt", {
+        indexConfig: { indexes: [] },
+        ttlConfig: {},
+      })
+      .reply(200, {});
+
+    await idx.patchField("myproject", {
+      collectionGroup: "posts",
+      fieldPath: "expireAt",
+      ttl: true,
+      indexes: [],
+    });
+
+    expect(scope.isDone()).to.be.true;
   });
 });
