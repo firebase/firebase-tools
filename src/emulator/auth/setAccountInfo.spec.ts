@@ -1058,6 +1058,90 @@ describeAuthEmulator("accounts:update", ({ authApi, getClock }) => {
     await getAccountInfoByIdToken(authApi(), idToken3);
   }).timeout(5000);
 
+  it("should invalidate existing ID and refresh tokens when admin updates email or phoneNumber", async () => {
+    const uid = "custom-token-user";
+    const signIn = await authApi()
+      .post("/identitytoolkit.googleapis.com/v1/accounts:signInWithCustomToken")
+      .query({ key: "fake-api-key" })
+      .send({ token: JSON.stringify({ uid }) })
+      .then((res) => {
+        expectStatusCode(200, res);
+        return {
+          idToken: res.body.idToken as string,
+          refreshToken: res.body.refreshToken as string,
+        };
+      });
+
+    // Move time forward so initial tokens' iat is in the past.
+    getClock().tick(2000);
+
+    await updateAccountByLocalId(authApi(), uid, { email: "alice@example.com" });
+
+    await expectIdTokenExpired(authApi(), signIn.idToken);
+    await authApi()
+      .post("/securetoken.googleapis.com/v1/token")
+      .type("form")
+      .send({ refresh_token: signIn.refreshToken, grantType: "refresh_token" })
+      .query({ key: "fake-api-key" })
+      .then((res) => {
+        expectStatusCode(400, res);
+        expect(res.body.error).to.have.property("message").equals("TOKEN_EXPIRED");
+      });
+
+    // Re-sign in and verify phoneNumber update also revokes ID and refresh tokens.
+    const reSignIn = await authApi()
+      .post("/identitytoolkit.googleapis.com/v1/accounts:signInWithCustomToken")
+      .query({ key: "fake-api-key" })
+      .send({ token: JSON.stringify({ uid }) })
+      .then((res) => {
+        expectStatusCode(200, res);
+        return {
+          idToken: res.body.idToken as string,
+          refreshToken: res.body.refreshToken as string,
+        };
+      });
+
+    getClock().tick(2000);
+
+    await updateAccountByLocalId(authApi(), uid, { phoneNumber: TEST_PHONE_NUMBER });
+
+    await expectIdTokenExpired(authApi(), reSignIn.idToken);
+    await authApi()
+      .post("/securetoken.googleapis.com/v1/token")
+      .type("form")
+      .send({ refresh_token: reSignIn.refreshToken, grantType: "refresh_token" })
+      .query({ key: "fake-api-key" })
+      .then((res) => {
+        expectStatusCode(400, res);
+        expect(res.body.error).to.have.property("message").equals("TOKEN_EXPIRED");
+      });
+  }).timeout(5000);
+
+  it("should not invalidate tokens when admin updates non-credential fields or sets the same phoneNumber", async () => {
+    const { localId, idToken, refreshToken } = await signInWithPhoneNumber(
+      authApi(),
+      TEST_PHONE_NUMBER,
+    );
+
+    getClock().tick(2000);
+
+    await updateAccountByLocalId(authApi(), localId, {
+      phoneNumber: TEST_PHONE_NUMBER,
+      displayName: "Alice",
+    });
+
+    await getAccountInfoByIdToken(authApi(), idToken);
+    await authApi()
+      .post("/securetoken.googleapis.com/v1/token")
+      .type("form")
+      .send({ refresh_token: refreshToken, grantType: "refresh_token" })
+      .query({ key: "fake-api-key" })
+      .then((res) => {
+        expectStatusCode(200, res);
+        expect(res.body.id_token).to.be.a("string");
+      });
+  });
+
   function itShouldDeleteProvider(
     createUser: () => Promise<{ idToken: string; email?: string }>,
     providerId: string,
