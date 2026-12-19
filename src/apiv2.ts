@@ -39,6 +39,11 @@ const GOOG_QUOTA_USER_HEADER = "x-goog-quota-user";
 export const GOOG_USER_PROJECT_HEADER = "x-goog-user-project";
 export const CLI_OAUTH_PROJECT_NUMBER = "563584335869";
 
+// Buffer before ADC token expiry to refresh proactively; must be smaller than
+// google-auth-library's default 5-minute eagerRefreshThresholdMillis so
+// client.getAccessToken() actually refreshes instead of returning the cached token.
+const ADC_REFRESH_BUFFER_MS = 4 * 60 * 1000;
+
 export type HttpMethod =
   | "GET"
   | "PUT"
@@ -110,6 +115,7 @@ export type ClientRequestOptions<T> = RequestOptions<T> & ClientVerbOptions;
 interface BaseInternalClientRequestOptions {
   headers?: Headers;
   usedDefaultQuotaProject?: string;
+  retriedAuth?: boolean;
 }
 
 type InternalClientRequestOptions<T> = BaseInternalClientRequestOptions & ClientRequestOptions<T>;
@@ -123,6 +129,7 @@ export type ClientResponse<T> = {
 };
 
 let accessToken = "";
+let accessTokenExpiresAt: number | undefined;
 let refreshToken = "";
 let defaultQuotaProject = "";
 const deniedQuotaProjects = new Set<string>();
@@ -215,8 +222,19 @@ export function setRefreshToken(token = ""): void {
 /**
  * Sets the access token.
  * @param token access token.
+ * @param expiresAt optional expiration timestamp in ms since epoch.
  */
-export function setAccessToken(token = ""): void {
+export function setAccessToken(token = "", expiresAt?: number): void {
+  if (!token) {
+    accessToken = "";
+    accessTokenExpiresAt = undefined;
+    return;
+  }
+  if (expiresAt !== undefined) {
+    accessTokenExpiresAt = expiresAt;
+  } else if (token !== accessToken) {
+    accessTokenExpiresAt = undefined;
+  }
   accessToken = token;
 }
 
@@ -227,10 +245,17 @@ export function setAccessToken(token = ""): void {
 export async function getAccessToken(): Promise<string> {
   const valid = auth.haveValidTokens(refreshToken, []);
   const usingADC = !auth.loggedIn();
-  if (accessToken && (valid || usingADC)) {
+  const adcTokenValid =
+    usingADC &&
+    (accessTokenExpiresAt === undefined ||
+      Date.now() < accessTokenExpiresAt - ADC_REFRESH_BUFFER_MS);
+  if (accessToken && (valid || adcTokenValid)) {
     return accessToken;
   }
 
+  // Clear stale cached accessToken before refreshing so subsequent calls
+  // don't reuse an outdated token if auth.haveValidTokens becomes true again.
+  setAccessToken();
   const data = await auth.getAccessToken(refreshToken, []);
   return data.access_token;
 }
@@ -815,8 +840,30 @@ export class Client {
             logger.debug(
               "Got a 401 Unauthenticated error for a call that required authentication. Refreshing tokens.",
             );
-            setAccessToken();
-            setAccessToken(await getAccessToken());
+            try {
+              setAccessToken();
+              const newToken = await getAccessToken();
+              setAccessToken(newToken);
+              if (!options.retriedAuth && bodyReplayable) {
+                const retryHeaders = new Headers(options.headers);
+                retryHeaders.set("Authorization", `Bearer ${newToken}`);
+                return resolve(
+                  this.doRequest<ReqT, ResT>({
+                    ...options,
+                    headers: retryHeaders,
+                    retriedAuth: true,
+                  }),
+                );
+              }
+            } catch (err: unknown) {
+              return reject(
+                err instanceof FirebaseError
+                  ? err
+                  : new FirebaseError(`Failed to refresh authentication token: ${err}`, {
+                      original: err instanceof Error ? err : undefined,
+                    }),
+              );
+            }
           }
           if (options.retryCodes?.includes(res.status)) {
             const err = responseToError({ statusCode: res.status }, body, loggedURL) || undefined;
