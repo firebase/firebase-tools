@@ -72,9 +72,11 @@ describe("CF3 and Extensions emulator", () => {
 
   before(async function (this) {
     this.timeout(TEST_SETUP_TIMEOUT);
+    expect(
+      FIREBASE_PROJECT,
+      "FBTOOLS_TARGET_PROJECT env var must be set (e.g., FBTOOLS_TARGET_PROJECT=demo-test).",
+    ).to.not.be.empty;
     setUpExtensionsCache();
-
-    expect(FIREBASE_PROJECT).to.exist.and.not.be.empty;
 
     const config = readConfig();
     const storagePort = config.emulators!.storage.port;
