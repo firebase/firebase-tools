@@ -2,9 +2,11 @@ import { expect } from "chai";
 import type { Express } from "express";
 import * as sinon from "sinon";
 import * as supertest from "supertest";
+import { FunctionsEmulator } from "./functionsEmulator";
 import { EmulatorHub, EmulatorHubArgs } from "./hub";
 import { HubExport } from "./hubExport";
 import { EmulatorRegistry } from "./registry";
+import { Emulators } from "./types";
 
 describe("EmulatorHub", () => {
   let app: Express;
@@ -52,6 +54,35 @@ describe("EmulatorHub", () => {
         message: "Clear SQL Connect cannot be triggered by external callers.",
       });
       expect(registryGet).to.not.have.been.called;
+    });
+  });
+
+  describe("PATH_DISABLE_FUNCTIONS and PATH_ENABLE_FUNCTIONS", () => {
+    it("returns 400 when the Functions emulator is not running", async () => {
+      const disableRes = await supertest(app).put(EmulatorHub.PATH_DISABLE_FUNCTIONS);
+      expect(disableRes.status).to.equal(400);
+
+      const enableRes = await supertest(app).put(EmulatorHub.PATH_ENABLE_FUNCTIONS);
+      expect(enableRes.status).to.equal(400);
+    });
+
+    it("calls disableBackgroundTriggers and enableBackgroundTriggers without reloadTriggers", async () => {
+      const functionsEmu = sinon.createStubInstance(FunctionsEmulator);
+      functionsEmu.disableBackgroundTriggers.resolves();
+      functionsEmu.enableBackgroundTriggers.resolves();
+      functionsEmu.reloadTriggers.resolves();
+      registryGet.withArgs(Emulators.FUNCTIONS).returns(functionsEmu);
+
+      const disableRes = await supertest(app).put(EmulatorHub.PATH_DISABLE_FUNCTIONS);
+      expect(disableRes.status).to.equal(200);
+      expect(disableRes.body).to.deep.equal({ enabled: false });
+      expect(functionsEmu.disableBackgroundTriggers).to.have.been.calledOnce;
+
+      const enableRes = await supertest(app).put(EmulatorHub.PATH_ENABLE_FUNCTIONS);
+      expect(enableRes.status).to.equal(200);
+      expect(enableRes.body).to.deep.equal({ enabled: true });
+      expect(functionsEmu.enableBackgroundTriggers).to.have.been.calledOnce;
+      expect(functionsEmu.reloadTriggers).to.not.have.been.called;
     });
   });
 });
