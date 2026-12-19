@@ -146,6 +146,110 @@ hello there!
         "Failed to parse multipart request body part",
       );
     });
+
+    it("parses an upload object multipart request with multiple headers per part", () => {
+      const boundary = "__END_OF_PART__123456__";
+      const header = `multipart/related; boundary=${boundary}`;
+      const body = Buffer.from(`--${boundary}\r
+Content-Length: 42\r
+Content-Transfer-Encoding: binary\r
+Content-Type: application/json; charset=UTF-8\r
+\r
+{"contentType":"text/plain","name":"test"}\r
+--${boundary}\r
+Content-Type: text/plain\r
+Content-Transfer-Encoding: binary\r
+\r
+test\r
+--${boundary}--\r
+`);
+
+      const { metadataRaw, dataRaw } = parseObjectUploadMultipartRequest(header, body);
+
+      expect(metadataRaw).to.equal('{"contentType":"text/plain","name":"test"}');
+      expect(dataRaw.toString()).to.equal("test");
+    });
+
+    it("parses an upload object multipart request with empty data and multiple headers", () => {
+      const body = Buffer.from(`--b1d5b2e3-1845-4338-9400-6ac07ce53c1e\r
+Content-Length: 28\r
+Content-Type: application/json\r
+\r
+{"contentType":"text/plain"}\r
+--b1d5b2e3-1845-4338-9400-6ac07ce53c1e\r
+Content-Type: application/octet-stream\r
+Content-Transfer-Encoding: binary\r
+\r
+\r
+--b1d5b2e3-1845-4338-9400-6ac07ce53c1e--\r
+`);
+
+      const { metadataRaw, dataRaw } = parseObjectUploadMultipartRequest(CONTENT_TYPE_HEADER, body);
+
+      expect(metadataRaw).to.equal('{"contentType":"text/plain"}');
+      expect(dataRaw.byteLength).to.equal(0);
+    });
+
+    it("preserves CRLF sequences inside payload when parsing multiple part headers", () => {
+      const payload = Buffer.concat([
+        Buffer.from("before"),
+        Buffer.from("\r\n\r\n"),
+        randomBytes(32),
+        Buffer.from("\r\nafter"),
+      ]);
+      const part1 = Buffer.from(`--b1d5b2e3-1845-4338-9400-6ac07ce53c1e\r
+Content-Length: 28\r
+Content-Type: application/json\r
+\r
+{"contentType":"text/plain"}\r
+--b1d5b2e3-1845-4338-9400-6ac07ce53c1e\r
+Content-Transfer-Encoding: binary\r
+Content-Type: application/octet-stream\r
+\r
+`);
+      const part2 = Buffer.from(`\r\n--b1d5b2e3-1845-4338-9400-6ac07ce53c1e--\r\n`);
+      const body = Buffer.concat([part1, payload, part2]);
+
+      const { metadataRaw, dataRaw } = parseObjectUploadMultipartRequest(CONTENT_TYPE_HEADER, body);
+
+      expect(metadataRaw).to.equal('{"contentType":"text/plain"}');
+      expect(dataRaw.equals(payload)).to.be.true;
+    });
+
+    it("fails to parse when body part has multiple headers but no content type", () => {
+      const invalidBody = Buffer.from(`--b1d5b2e3-1845-4338-9400-6ac07ce53c1e\r
+Content-Length: 28\r
+Content-Transfer-Encoding: binary\r
+\r
+{"contentType":"text/plain"}\r
+--b1d5b2e3-1845-4338-9400-6ac07ce53c1e\r
+Content-Type: text/plain\r
+\r
+hello there!\r
+--b1d5b2e3-1845-4338-9400-6ac07ce53c1e--\r
+`);
+
+      expect(() => parseObjectUploadMultipartRequest(CONTENT_TYPE_HEADER, invalidBody)).to.throw(
+        "Missing content type.",
+      );
+    });
+
+    it("fails to parse when body part has empty content type value", () => {
+      const invalidBody = Buffer.from(`--b1d5b2e3-1845-4338-9400-6ac07ce53c1e\r
+Content-Type:   \r
+\r
+{"contentType":"text/plain"}\r
+--b1d5b2e3-1845-4338-9400-6ac07ce53c1e\r
+Content-Type: text/plain\r
+\r
+hello there!\r
+--b1d5b2e3-1845-4338-9400-6ac07ce53c1e--\r
+`);
+
+      expect(() => parseObjectUploadMultipartRequest(CONTENT_TYPE_HEADER, invalidBody)).to.throw(
+        "Missing content type.",
+      );
+    });
   });
 
   describe("#parseFormDataMultipartRequest()", () => {

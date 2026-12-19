@@ -18,6 +18,8 @@ type MultipartRequestBody = MultipartRequestBodyPart[];
 
 const LINE_SEPARATOR = `\r\n`;
 const LINE_SEPARATOR_BUFFER = Buffer.from(LINE_SEPARATOR);
+const DOUBLE_CRLF = `${LINE_SEPARATOR}${LINE_SEPARATOR}`;
+const CONTENT_TYPE_HEADER_REGEX = /^content-type:\s*\S/i;
 
 /**
  * Returns an array of Buffers constructed by splitting a Buffer on a delimiter.
@@ -97,27 +99,52 @@ type MultipartRequestBodyPart = {
 };
 
 /**
- * Parses a string into a {@link MultipartRequestBodyPart}. We expect 3 sections
- * delineated by '\r\n':
- * 1: content type
- * 2: white space
- * 3: free form data
+ * Splits a raw multipart part into its header lines and body buffer, verifying
+ * the header-body separator and stripping the trailing boundary CRLF.
+ */
+function splitMultipartPart(
+  part: Buffer,
+  errorPrefix: string,
+): { headers: string[]; dataRaw: Buffer } {
+  const sections = splitBufferByDelimiter(part, DOUBLE_CRLF, /* maxResults = */ 2);
+  if (sections.length < 2) {
+    throw new Error(`${errorPrefix} Missing header-body separator.`);
+  }
+
+  const headerBuffer = sections[0];
+  const bodyBuffer = sections[1];
+
+  if (
+    bodyBuffer.byteLength < LINE_SEPARATOR_BUFFER.byteLength ||
+    !bodyBuffer
+      .subarray(bodyBuffer.byteLength - LINE_SEPARATOR_BUFFER.byteLength)
+      .equals(LINE_SEPARATOR_BUFFER)
+  ) {
+    throw new Error(`${errorPrefix} Missing trailing line separator.`);
+  }
+
+  const dataRaw = Buffer.from(
+    bodyBuffer.subarray(0, bodyBuffer.byteLength - LINE_SEPARATOR_BUFFER.byteLength),
+  );
+  return { headers: headerBuffer.toString().split(LINE_SEPARATOR), dataRaw };
+}
+
+/**
+ * Parses a buffer into a {@link MultipartRequestBodyPart}.
  * @param bodyPart a multipart request body part as a Buffer
  */
 function parseMultipartRequestBodyPart(bodyPart: Buffer): MultipartRequestBodyPart {
-  // The free form data section may have \r\n data in it so glob it together rather than
-  // splitting the entire body part buffer.
-  const sections = splitBufferByDelimiter(bodyPart, LINE_SEPARATOR, /* maxResults = */ 3);
+  const { headers, dataRaw } = splitMultipartPart(
+    bodyPart,
+    "Failed to parse multipart request body part.",
+  );
 
-  const contentTypeRaw = sections[0].toString().toLowerCase();
-  if (!contentTypeRaw.startsWith("content-type: ")) {
+  const contentTypeLine = headers.find((h) => CONTENT_TYPE_HEADER_REGEX.test(h.trim()));
+  if (!contentTypeLine) {
     throw new Error(`Failed to parse multipart request body part. Missing content type.`);
   }
 
-  // Remove trailing '\r\n' from the last line since splitBufferByDelimiter will not with
-  // maxResults set.
-  const dataRaw = Buffer.from(sections[2]).slice(0, sections[2].byteLength - LINE_SEPARATOR.length);
-  return { contentTypeRaw, dataRaw };
+  return { contentTypeRaw: contentTypeLine.trim().toLowerCase(), dataRaw };
 }
 
 /**
@@ -194,27 +221,7 @@ export type MultipartFormDataPart = MultipartField | MultipartFile;
 export type MultipartFormData = MultipartFormDataPart[];
 
 function parseMultipartFormDataBodyPart(part: Buffer): MultipartFormDataPart {
-  const doubleCRLF = `${LINE_SEPARATOR}${LINE_SEPARATOR}`;
-  const sections = splitBufferByDelimiter(part, doubleCRLF, 2);
-  if (sections.length < 2) {
-    throw new Error("Failed to parse multipart part: Missing header-body separator.");
-  }
-
-  const headerBuffer = sections[0];
-  const bodyBuffer = sections[1];
-
-  if (
-    bodyBuffer.byteLength < LINE_SEPARATOR_BUFFER.byteLength ||
-    !bodyBuffer
-      .slice(bodyBuffer.byteLength - LINE_SEPARATOR_BUFFER.byteLength)
-      .equals(LINE_SEPARATOR_BUFFER)
-  ) {
-    throw new Error("Failed to parse multipart part: Missing trailing line separator.");
-  }
-
-  const dataRaw = bodyBuffer.slice(0, bodyBuffer.byteLength - LINE_SEPARATOR_BUFFER.byteLength);
-
-  const headers = headerBuffer.toString().split(LINE_SEPARATOR);
+  const { headers, dataRaw } = splitMultipartPart(part, "Failed to parse multipart part:");
   let name = "";
   let filename: string | undefined;
   let contentType: string | undefined;
