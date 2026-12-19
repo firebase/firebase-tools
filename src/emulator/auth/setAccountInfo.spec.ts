@@ -53,6 +53,42 @@ describeAuthEmulator("accounts:update", ({ authApi, getClock }) => {
       });
   });
 
+  it("should accept null displayName and photoUrl without error", async () => {
+    const { idToken } = await registerAnonUser(authApi());
+
+    const attrs = { displayName: "Alice", photoUrl: "http://localhost/alice.png" };
+    await authApi()
+      .post("/identitytoolkit.googleapis.com/v1/accounts:update")
+      .query({ key: "fake-api-key" })
+      .send({ idToken, ...attrs })
+      .then((res) => {
+        expectStatusCode(200, res);
+        expect(res.body.displayName).equals(attrs.displayName);
+        expect(res.body.photoUrl).equals(attrs.photoUrl);
+      });
+
+    // Firebase JS SDK updateProfile sends null values directly; Protobuf JSON treats them as unset.
+    await authApi()
+      .post("/identitytoolkit.googleapis.com/v1/accounts:update")
+      .query({ key: "fake-api-key" })
+      .send({ idToken, displayName: null, photoUrl: null, returnSecureToken: true })
+      .then((res) => {
+        expectStatusCode(200, res);
+        expect(res.body.displayName).equals(attrs.displayName);
+        expect(res.body.photoUrl).equals(attrs.photoUrl);
+      });
+
+    await authApi()
+      .post("/identitytoolkit.googleapis.com/v1/accounts:update")
+      .query({ key: "fake-api-key" })
+      .send({ idToken, displayName: "Bob", photoUrl: null, returnSecureToken: true })
+      .then((res) => {
+        expectStatusCode(200, res);
+        expect(res.body.displayName).equals("Bob");
+        expect(res.body.photoUrl).equals(attrs.photoUrl);
+      });
+  });
+
   it("should set password and issue new tokens", async () => {
     const user = { email: "alice@example.com", password: "notasecret" };
     const { localId, idToken } = await registerUser(authApi(), user);
