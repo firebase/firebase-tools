@@ -860,11 +860,13 @@ export async function getAccessToken(refreshToken: string, authScopes: string[])
     return refreshTokens(refreshToken, authScopes);
   } else {
     try {
-      return refreshAuth();
+      return await refreshAuth();
     } catch (err: unknown) {
       logger.debug(`Unable to refresh token: ${getErrMsg(err)}`);
+      throw new FirebaseError("Unable to getAccessToken", {
+        original: err instanceof Error ? err : undefined,
+      });
     }
-    throw new FirebaseError("Unable to getAccessToken");
   }
 }
 

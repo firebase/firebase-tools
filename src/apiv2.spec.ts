@@ -12,10 +12,12 @@ import {
   bypassesProxy,
   Client,
   CLI_OAUTH_PROJECT_NUMBER,
+  getAccessToken,
   getDefaultQuotaProject,
   isQuotaProjectDenied,
   markQuotaProjectDenied,
   noKeepAliveAgent,
+  setAccessToken,
   setDefaultQuotaProject,
 } from "./apiv2";
 import { FirebaseError } from "./error";
@@ -1261,6 +1263,70 @@ describe("apiv2", () => {
       const r = await c.delete("/path/to/foo");
       expect(r.body).to.deep.equal({ foo: "bar" });
       expect(nock.isDone()).to.be.true;
+    });
+  });
+
+  describe("401 auth refresh and retry", () => {
+    let sandbox: sinon.SinonSandbox;
+    let prevGetAccessToken: typeof auth.getAccessToken;
+    let localAuthStub: sinon.SinonStub;
+
+    beforeEach(() => {
+      sandbox = sinon.createSandbox();
+      setAccessToken();
+      prevGetAccessToken = auth.getAccessToken;
+      localAuthStub = sandbox.stub();
+      (auth as { getAccessToken: typeof auth.getAccessToken }).getAccessToken =
+        localAuthStub as unknown as typeof auth.getAccessToken;
+    });
+
+    afterEach(() => {
+      (auth as { getAccessToken: typeof auth.getAccessToken }).getAccessToken = prevGetAccessToken;
+      sandbox.restore();
+      setAccessToken();
+    });
+
+    it("should refresh token and retry once when a request receives 401", async () => {
+      localAuthStub.onFirstCall().resolves({ access_token: "stale-token" });
+      localAuthStub.onSecondCall().resolves({ access_token: "fresh-token" });
+      nock("https://example.com")
+        .post("/path/to/foo", { page: 1 })
+        .matchHeader("Authorization", "Bearer stale-token")
+        .reply(401, { error: { message: "Request had invalid authentication credentials." } });
+      nock("https://example.com")
+        .post("/path/to/foo", { page: 1 })
+        .matchHeader("Authorization", "Bearer fresh-token")
+        .reply(200, { ok: true });
+
+      const c = new Client({ urlPrefix: "https://example.com", auth: true });
+      const r = await c.post<{ page: number }, { ok: boolean }>("/path/to/foo", { page: 1 });
+      expect(r.body).to.deep.equal({ ok: true });
+      expect(nock.isDone()).to.be.true;
+    });
+
+    it("should reject with 401 if the retry after refreshing also returns 401", async () => {
+      localAuthStub.resolves({ access_token: "bad-token" });
+      nock("https://example.com")
+        .get("/path/to/foo")
+        .twice()
+        .reply(401, { error: { message: "Unauthorized" } });
+
+      const c = new Client({ urlPrefix: "https://example.com", auth: true });
+      await expect(c.get("/path/to/foo")).to.be.rejectedWith(FirebaseError, /401/);
+      expect(nock.isDone()).to.be.true;
+    });
+
+    it("should respect ADC token expiry and refresh before expiry", async () => {
+      const clock = sandbox.useFakeTimers({ now: 1_000_000_000_000 });
+      sandbox.stub(auth, "loggedIn").returns(false);
+      sandbox.stub(auth, "haveValidTokens").returns(false);
+      localAuthStub.resolves({ access_token: "fresh-adc-token" });
+
+      setAccessToken("cached-adc-token", clock.now + 60 * 60 * 1000);
+      expect(await getAccessToken()).to.equal("cached-adc-token");
+
+      clock.tick(57 * 60 * 1000);
+      expect(await getAccessToken()).to.equal("fresh-adc-token");
     });
   });
 });
