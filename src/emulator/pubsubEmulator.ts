@@ -108,11 +108,7 @@ export class PubsubEmulator implements EmulatorInstance {
           await withTimeout(
             sub.close(),
             SUBSCRIPTION_CLOSE_TIMEOUT_MS,
-            "Timed out waiting " +
-              SUBSCRIPTION_CLOSE_TIMEOUT_MS +
-              "ms for subscription " +
-              sub.name +
-              " to close",
+            `Timed out waiting ${SUBSCRIPTION_CLOSE_TIMEOUT_MS}ms for subscription ${sub.name} to close`,
           );
         } catch (err: unknown) {
           this.logger.logLabeled(
@@ -134,7 +130,7 @@ export class PubsubEmulator implements EmulatorInstance {
           await withTimeout(
             this._pubsub.close(),
             SUBSCRIPTION_CLOSE_TIMEOUT_MS,
-            "Timed out waiting " + SUBSCRIPTION_CLOSE_TIMEOUT_MS + "ms for pubsub client to close",
+            `Timed out waiting ${SUBSCRIPTION_CLOSE_TIMEOUT_MS}ms for pubsub client to close`,
           );
         } catch (err: unknown) {
           this.logger.logLabeled(
