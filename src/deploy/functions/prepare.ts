@@ -718,15 +718,20 @@ function maybeCopyTriggerRegion(wantE: backend.Endpoint, haveE: backend.Endpoint
 }
 
 /**
- * Determines whether endpoints are targeted by an --only flag.
+ * Determines whether endpoints are explicitly targeted by an --only function filter.
+ * Codebase-only filters (without function idChunks) do not mark endpoints as targetedByOnly,
+ * allowing unchanged functions in that codebase to be skipped.
  */
 export function updateEndpointTargetedStatus(
   wantBackends: Record<string, Backend>,
   endpointFilters: EndpointFilter[],
 ): void {
+  const functionFilters = endpointFilters.filter(
+    (filter) => filter.idChunks && filter.idChunks.length > 0,
+  );
   for (const wantBackend of Object.values(wantBackends)) {
     for (const endpoint of allEndpoints(wantBackend)) {
-      endpoint.targetedByOnly = endpointMatchesAnyFilter(endpoint, endpointFilters);
+      endpoint.targetedByOnly = endpointMatchesAnyFilter(endpoint, functionFilters);
     }
   }
 }

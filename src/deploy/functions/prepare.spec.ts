@@ -1197,15 +1197,28 @@ describe("prepare", () => {
       backends = { backend1, backend2 };
     });
 
-    it("should mark targeted codebases", () => {
+    it("should not mark endpoints targeted by codebase-only filters", () => {
       const filters = [{ codebase: "backend1" }];
       // Execute
       prepare.updateEndpointTargetedStatus(backends, filters);
 
       // Expect
-      expect(endpoint1InBackend1.targetedByOnly).to.be.true;
-      expect(endpoint2InBackend1.targetedByOnly).to.be.true;
+      expect(endpoint1InBackend1.targetedByOnly).to.be.false;
+      expect(endpoint2InBackend1.targetedByOnly).to.be.false;
       expect(endpoint1InBackend2.targetedByOnly).to.be.false;
+      expect(endpoint2InBackend2.targetedByOnly).to.be.false;
+    });
+
+    it("should mark targeted ids only when combined with a codebase-only filter", () => {
+      const filters = [{ codebase: "backend1" }, { codebase: "backend2", idChunks: ["endpoint1"] }];
+
+      // Execute
+      prepare.updateEndpointTargetedStatus(backends, filters);
+
+      // Expect
+      expect(endpoint1InBackend1.targetedByOnly).to.be.false;
+      expect(endpoint2InBackend1.targetedByOnly).to.be.false;
+      expect(endpoint1InBackend2.targetedByOnly).to.be.true;
       expect(endpoint2InBackend2.targetedByOnly).to.be.false;
     });
 
