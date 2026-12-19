@@ -4,7 +4,7 @@ import * as fs from "fs-extra";
 
 import * as gcp from "./gcp";
 import { logger } from "./logger";
-import { FirebaseError, getErrStatus } from "./error";
+import { FirebaseError, getErrMsg, getErrStatus } from "./error";
 import * as utils from "./utils";
 
 import { confirm } from "./prompt";
@@ -118,43 +118,53 @@ export class RulesDeploy {
 
   async checkStorageRulesIamPermissions(rulesContent?: string): Promise<void> {
     // Skip if no cross-service rules
-    if (rulesContent?.match(CROSS_SERVICE_FUNCTIONS) === null) {
-      return;
-    }
-
-    // Skip if non-interactive
-    if (this.options.nonInteractive) {
+    if (!rulesContent || rulesContent.match(CROSS_SERVICE_FUNCTIONS) === null) {
       return;
     }
 
     // We have cross-service rules. Now check the P4SA permission
     const projectNumber = await getProjectNumber(this.options);
     const saEmail = `service-${projectNumber}@gcp-sa-firebasestorage.iam.gserviceaccount.com`;
+    let needsRoleGrant = false;
     try {
       if (await serviceAccountHasRoles(projectNumber, saEmail, [CROSS_SERVICE_RULES_ROLE], true)) {
         return;
       }
 
-      // Prompt user to ask if they want to add the service account
-      const addRole = await confirm({
-        message: `Cloud Storage for Firebase needs an IAM Role to use cross-service rules. Grant the new role?`,
-        default: true,
-        force: this.options.force,
-      });
+      if (!this.options.nonInteractive || this.options.force) {
+        // Prompt user to ask if they want to add the service account
+        const addRole = await confirm({
+          message: `Cloud Storage for Firebase needs an IAM Role to use cross-service rules. Grant the new role?`,
+          default: true,
+          force: this.options.force,
+          nonInteractive: this.options.nonInteractive,
+        });
 
-      // Try to add the role to the service account
-      if (addRole) {
-        await addServiceAccountToRoles(projectNumber, saEmail, [CROSS_SERVICE_RULES_ROLE], true);
-        utils.logLabeledBullet(
-          RulesetType[this.type],
-          "updated service account for cross-service rules...",
-        );
+        // Try to add the role to the service account
+        if (addRole) {
+          await addServiceAccountToRoles(projectNumber, saEmail, [CROSS_SERVICE_RULES_ROLE], true);
+          utils.logLabeledBullet(
+            RulesetType[this.type],
+            "updated service account for cross-service rules...",
+          );
+        }
+        return;
       }
-    } catch (e: any) {
+
+      needsRoleGrant = true;
+    } catch (e: unknown) {
       logger.warn(
         "[rules] Error checking or updating Cloud Storage for Firebase service account permissions.",
       );
-      logger.warn("[rules] Cross-service Storage rules may not function properly", e.message);
+      logger.warn("[rules] Cross-service Storage rules may not function properly", getErrMsg(e));
+    }
+
+    if (needsRoleGrant) {
+      throw new FirebaseError(
+        `Cloud Storage for Firebase needs the IAM role ${CROSS_SERVICE_RULES_ROLE} on ${saEmail} to use cross-service rules, and cannot prompt for confirmation in non-interactive mode. ` +
+          `Pass --force to grant the role automatically, or grant ${CROSS_SERVICE_RULES_ROLE} to ${saEmail} manually.`,
+        { exit: 1 },
+      );
     }
   }
 
