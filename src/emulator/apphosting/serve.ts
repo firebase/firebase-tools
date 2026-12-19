@@ -121,7 +121,8 @@ export async function start(options?: StartOptions): Promise<{ hostname: string;
   }
 
   // NOTE: Development server should not block main emulator process.
-  spawnWithCommandString(startCommand, backendRoot, environmentVariablesToInject)
+  // The chain cannot reject: spawn errors are caught and both handlers only log.
+  void spawnWithCommandString(startCommand, backendRoot, environmentVariablesToInject)
     .catch((err) => {
       logger.logLabeled("ERROR", Emulators.APPHOSTING, `failed to start Dev Server: ${err}`);
     })

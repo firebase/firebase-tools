@@ -151,4 +151,42 @@ describe("deploy/hosting/uploader", () => {
       /Upload Failed Body/,
     );
   });
+
+  it("should reject start() when hashcache.dump throws", async () => {
+    const uploader = new Uploader({
+      version: "v1",
+      projectRoot: "root",
+      files: ["file1.txt"],
+      public: "public",
+    });
+    (uploader as any).hashQueue = new MockQueue({
+      handler: (uploader as any).hashHandler.bind(uploader),
+    });
+    (uploader as any).populateQueue = new MockQueue({
+      handler: (uploader as any).populateHandler.bind(uploader),
+    });
+    (uploader as any).uploadQueue = new MockQueue({
+      handler: (uploader as any).uploadHandler.bind(uploader),
+    });
+
+    (fs.statSync as sinon.SinonStub).returns({ mtime: new Date(), size: 100 });
+    (zlib.createGzip as sinon.SinonStub).callsFake(() => new PassThrough());
+    (fs.createReadStream as sinon.SinonStub).returns(
+      new Readable({
+        read() {
+          this.push(Buffer.from("hash1"));
+          this.push(null);
+        },
+      }),
+    );
+    clientPostStub.resolves({
+      body: {
+        uploadUrl: "https://upload.url",
+        uploadRequiredHashes: [],
+      },
+    });
+    (hashcache.dump as sinon.SinonStub).throws(new Error("dump failed"));
+
+    await expect(uploader.start()).to.be.rejectedWith("dump failed");
+  });
 });

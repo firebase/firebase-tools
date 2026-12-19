@@ -57,8 +57,8 @@ describe("Storage Rules Runtime", function () {
     await runtime.start();
   });
 
-  after(() => {
-    runtime.stop();
+  after(async () => {
+    await runtime.stop();
   });
 
   it("should have a living child process", () => {

@@ -104,7 +104,7 @@ export class Uploader {
     }
     this.hashQueue.close();
     this.hashQueue.process();
-    this.hashQueue
+    const pipeline = this.hashQueue
       .wait()
       .then(this.queuePopulate.bind(this))
       .then(() => {
@@ -135,7 +135,9 @@ export class Uploader {
       }
     };
 
-    return this.wait().then(fin).catch(fin);
+    return Promise.all([pipeline, this.wait()])
+      .then(() => fin(undefined))
+      .catch(fin);
   }
 
   async wait(): Promise<void> {
