@@ -40,7 +40,13 @@ export function getRulesConfig(projectId: string, options: Options): RulesInstan
     } else {
       for (const value of split) {
         if (value.startsWith("database:")) {
-          const target = value.split(":")[1];
+          const target = value.slice("database:".length);
+          if (!target) {
+            throw new FirebaseError(
+              `Invalid database deploy target: "${value}". Expected "database" or "database:<instance|target>".`,
+              { exit: 1 },
+            );
+          }
           onlyDatabases.add(target);
         }
       }
@@ -51,6 +57,22 @@ export function getRulesConfig(projectId: string, options: Options): RulesInstan
     if (dbConfig && dbConfig.rules) {
       utils.assertIsStringOrUndefined(options.instance);
       const instance = options.instance || `${options.project}-default-rtdb`;
+      if (!allDatabases) {
+        if (onlyDatabases.size === 0) {
+          return [];
+        }
+        onlyDatabases.delete(instance);
+        if (onlyDatabases.size !== 0) {
+          throw new FirebaseError(
+            `Could not find configurations in firebase.json for the following database targets: ${[
+              ...onlyDatabases,
+            ].join(
+              ", ",
+            )}. To target a specific Realtime Database instance, configure "database" as an array with "instance" or "target" entries in firebase.json.`,
+            { exit: 1 },
+          );
+        }
+      }
       return [{ rules: dbConfig.rules, instance }];
     } else {
       logger.debug("Possibly invalid database config: ", JSON.stringify(dbConfig));
@@ -73,11 +95,14 @@ export function getRulesConfig(projectId: string, options: Options): RulesInstan
         onlyDatabases.delete(target);
       }
     } else if (instance) {
-      if (allDatabases) {
-        results.push(c as RulesInstanceConfig);
+      if (allDatabases || onlyDatabases.has(instance)) {
+        results.push({ instance, rules: c.rules });
+        onlyDatabases.delete(instance);
       }
     } else {
-      throw new FirebaseError('Must supply either "target" or "instance" in database config');
+      throw new FirebaseError('Must supply either "target" or "instance" in database config', {
+        exit: 1,
+      });
     }
   }
 
@@ -86,6 +111,7 @@ export function getRulesConfig(projectId: string, options: Options): RulesInstan
       `Could not find configurations in firebase.json for the following database targets: ${[
         ...onlyDatabases,
       ].join(", ")}`,
+      { exit: 1 },
     );
   }
 
