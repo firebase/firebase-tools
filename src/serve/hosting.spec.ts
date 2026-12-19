@@ -20,6 +20,7 @@ describe("hosting", () => {
 
   let checkListenableStub: sinon.SinonStub;
   let hostingConfigStub: sinon.SinonStub;
+  let implicitInitStub: sinon.SinonStub;
   let requireHostingSiteStub: sinon.SinonStub;
   let superstaticStub: sinon.SinonStub;
   let createDestroyerStub: sinon.SinonStub;
@@ -34,7 +35,7 @@ describe("hosting", () => {
         public: "public",
       },
     ]);
-    sandbox.stub(implicitInit, "implicitInit").resolves({
+    implicitInitStub = sandbox.stub(implicitInit, "implicitInit").resolves({
       json: JSON.stringify({ hosting: {} }),
       js: "",
       emulatorsJs: "",
@@ -114,6 +115,38 @@ describe("hosting", () => {
       const port2 = superstaticStub.getCall(1).args[0].port;
       expect(port1).to.equal(8080);
       expect(port2).to.equal(8085);
+      expect(implicitInitStub).to.have.been.calledTwice;
+      expect(implicitInitStub.getCall(0).args[0]).to.include({ site: "site-one" });
+      expect(implicitInitStub.getCall(1).args[0]).to.include({ site: "site-two" });
+    });
+
+    it("should resolve init.js per site using the resolved hosting config site", async () => {
+      const options = { port: 8080, host: "localhost" };
+      hostingConfigStub.returns([{ site: "custom-site", public: "public" }]);
+
+      await hosting.start(options);
+
+      expect(implicitInitStub).to.have.been.calledOnce;
+      expect(implicitInitStub.getCall(0).args[0]).to.include({ site: "custom-site" });
+    });
+
+    it("should fall back to implicitInit projectId when requireHostingSite fails", async () => {
+      const options: { port: number; host: string; site?: string } = {
+        port: 8080,
+        host: "localhost",
+      };
+      requireHostingSiteStub.rejects(new Error("no default site"));
+      implicitInitStub.resolves({
+        json: JSON.stringify({ projectId: "fallback-proj" }),
+        js: "",
+        emulatorsJs: "",
+      });
+      hostingConfigStub.returns([{ site: "fallback-proj", public: "public" }]);
+
+      await hosting.start(options);
+
+      expect(options.site).to.equal("fallback-proj");
+      expect(implicitInitStub).to.have.been.calledOnce;
     });
   });
 
