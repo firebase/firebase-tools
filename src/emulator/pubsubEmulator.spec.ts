@@ -175,4 +175,24 @@ describe("PubsubEmulator", () => {
       expect(emulator.triggersForTopic.get("topic-1")?.length).to.equal(1);
     });
   });
+
+  describe("start", () => {
+    it("should omit projectId when starting downloadable emulator", async () => {
+      const startStub = sandbox.stub(downloadableEmulators, "start").resolves();
+      const emulator = new PubsubEmulator({
+        port: 8085,
+        host: "127.0.0.1",
+        projectId: "test-project",
+        auto_download: true,
+      });
+
+      await emulator.start();
+
+      expect(startStub).to.have.been.calledOnceWithExactly(Emulators.PUBSUB, {
+        port: 8085,
+        host: "127.0.0.1",
+        auto_download: true,
+      });
+    });
+  });
 });

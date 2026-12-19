@@ -669,6 +669,22 @@ export async function downloadIfNecessary(
 }
 
 /**
+ * Returns a shallow copy containing only the specified keys whose values are defined.
+ */
+export function pickDefinedArgs<T extends object, K extends keyof T>(
+  args: T,
+  keys: readonly K[],
+): Partial<Pick<T, K>> {
+  const result: Partial<Pick<T, K>> = {};
+  for (const key of keys) {
+    if (args[key] !== undefined) {
+      result[key] = args[key];
+    }
+  }
+  return result;
+}
+
+/**
  * @param targetName
  * @param args
  * @param extraEnv
@@ -683,12 +699,13 @@ export async function start(
   },
   extraEnv: Partial<NodeJS.ProcessEnv> = {},
 ): Promise<void> {
+  const { auto_download: autoDownload, ...commandArgs } = args;
   const downloadDetails = getDownloadDetails(targetName);
   const emulator = get(targetName);
   const hasEmulator = fs.existsSync(getExecPath(targetName));
   const logger = EmulatorLogger.forEmulator(targetName);
   if (!hasEmulator || downloadDetails.opts.skipCache) {
-    if (args.auto_download) {
+    if (autoDownload) {
       if (process.env.CI) {
         utils.logWarning(
           `It appears you are running in a CI environment. You can avoid downloading the ${Constants.description(
@@ -718,7 +735,7 @@ export async function start(
     });
   }
 
-  const command = _getCommand(targetName, args);
+  const command = _getCommand(targetName, commandArgs);
 
   logger.log(
     "DEBUG",

@@ -78,7 +78,17 @@ export class DatabaseEmulator implements EmulatorInstance {
       }
     }
 
-    return downloadableEmulators.start(Emulators.DATABASE, this.args);
+    return downloadableEmulators.start(
+      Emulators.DATABASE,
+      downloadableEmulators.pickDefinedArgs(this.args, [
+        "port",
+        "host",
+        "functions_emulator_port",
+        "functions_emulator_host",
+        "single_project_mode",
+        "auto_download",
+      ]),
+    );
   }
 
   async connect(): Promise<void> {

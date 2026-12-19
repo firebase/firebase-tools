@@ -94,7 +94,10 @@ export class PubsubEmulator implements EmulatorInstance {
   }
 
   async start(): Promise<void> {
-    return downloadableEmulators.start(Emulators.PUBSUB, this.args);
+    return downloadableEmulators.start(
+      Emulators.PUBSUB,
+      downloadableEmulators.pickDefinedArgs(this.args, ["port", "host", "auto_download"]),
+    );
   }
 
   connect(): Promise<void> {
