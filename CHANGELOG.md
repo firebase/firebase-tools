@@ -1,6 +1,3 @@
-- Updated `firebase-functions-test` to `^4.0.0` in `firebase init functions` JavaScript and TypeScript templates.
-- Updated Emulator UI to v1.15.1.
-- Updated the Firebase SQL Connect local toolkit to v3.4.32, which includes the following changes:
-  - Updated `github.com/lib/pq` to v1.12.3. The emulator now rejects PostgreSQL service files (`PGSERVICE` or `service=`) with a clear error.
-  - Removed the deprecated `/setupSchema` endpoint from the emulator.
+- Fixed `.env` values written by the CLI for function params and extensions being truncated at `#`, trimmed, split across lines, or joined to the previous line when read back.
+- Fixed `firebase deploy --only` running `predeploy` and `postdeploy` hooks for all functions codebases when deploying multiple functions from the same codebase. (#11475)
 - Fixed the Functions emulator running Python HTTP functions twice on their first request: the readiness check no longer sends an HTTP request to the runtime. (#8774)

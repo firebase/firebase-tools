@@ -29,20 +29,16 @@ export class FunctionsServer {
 
     const backends: EmulatableBackend[] = [];
     for (const cfg of config) {
-      const localCfg = projectConfig.requireLocal(
-        cfg,
-        "Remote sources are not supported in the Functions emulator.",
-      );
-      const functionsDir = path.join(options.config.projectDir, localCfg.source);
+      const functionsDir = path.join(options.config.projectDir, cfg.source);
 
-      if (projectConfig.isKitConfig(localCfg)) {
-        for (const [instanceId, configDir] of Object.entries(localCfg.instances)) {
+      if (projectConfig.isKitConfig(cfg)) {
+        for (const [instanceId, configDir] of Object.entries(cfg.instances)) {
           backends.push({
             functionsDir,
             codebase: instanceId,
             prefix: projectConfig.addKitPrefix(instanceId),
             configDir: path.join(options.config.projectDir, configDir),
-            runtime: localCfg.runtime,
+            runtime: cfg.runtime,
             env: { FIREBASE_KIT_INSTANCE_ID: instanceId },
             secretEnv: [],
           });
@@ -50,11 +46,8 @@ export class FunctionsServer {
       } else {
         backends.push({
           functionsDir,
-          codebase: localCfg.codebase,
-          ...(localCfg.configDir
-            ? { configDir: path.join(options.config.projectDir, localCfg.configDir) }
-            : {}),
-          runtime: localCfg.runtime,
+          codebase: cfg.codebase,
+          runtime: cfg.runtime,
           env: {},
           secretEnv: [],
         });

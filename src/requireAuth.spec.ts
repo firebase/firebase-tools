@@ -1,11 +1,18 @@
 import { expect } from "chai";
 import * as http from "http";
 import { AddressInfo } from "net";
-import { DefaultTransporter } from "google-auth-library";
+import { Gaxios, GaxiosOptions } from "gaxios";
+import { GoogleAuthOptions } from "google-auth-library";
 import * as nock from "nock";
 
 import { noKeepAliveAgent } from "./apiv2";
 import { authClientOptions } from "./requireAuth";
+
+function getTransporterOptions(options: GoogleAuthOptions): GaxiosOptions | undefined {
+  return options.clientOptions && "transporterOptions" in options.clientOptions
+    ? options.clientOptions.transporterOptions
+    : undefined;
+}
 
 describe("requireAuth", () => {
   describe("authClientOptions", () => {
@@ -39,7 +46,7 @@ describe("requireAuth", () => {
     it("should use the no-keep-alive agent when no proxy is set", () => {
       const options = authClientOptions({ scopes: ["scope"] });
 
-      expect(options.clientOptions?.transporterOptions?.agent).to.equal(noKeepAliveAgent);
+      expect(getTransporterOptions(options)?.agent).to.equal(noKeepAliveAgent);
     });
 
     it("should leave the agent out when a proxy is set", () => {
@@ -47,7 +54,7 @@ describe("requireAuth", () => {
 
       const options = authClientOptions({ scopes: ["scope"] });
 
-      expect(options.clientOptions?.transporterOptions).to.not.have.property("agent");
+      expect(getTransporterOptions(options)).to.not.have.property("agent");
     });
 
     it("should keep the caller's options", () => {
@@ -59,7 +66,7 @@ describe("requireAuth", () => {
 
       expect(options.scopes).to.deep.equal(["scope"]);
       expect(options.projectId).to.equal("project");
-      expect(options.clientOptions?.transporterOptions?.timeout).to.equal(1234);
+      expect(getTransporterOptions(options)?.timeout).to.equal(1234);
     });
 
     describe("with a proxy server", () => {
@@ -86,8 +93,7 @@ describe("requireAuth", () => {
 
       it("should send token requests through the proxy", async () => {
         // The auth client's transporter applies `transporterOptions` as gaxios defaults.
-        const transporter = new DefaultTransporter();
-        transporter.defaults = authClientOptions({}).clientOptions?.transporterOptions ?? {};
+        const transporter = new Gaxios(getTransporterOptions(authClientOptions({})) ?? {});
 
         await expect(
           transporter.request({
