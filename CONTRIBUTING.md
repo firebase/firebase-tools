@@ -43,15 +43,15 @@ member, they will merge your PR. Thank you for your contribution!
 
 ### Setting up your development environment
 
-When working on the Firebase CLI, you want to work using a clone of the project.
+Use Node.js 24 to match the [lint job](.github/workflows/node-test.yml). The CLI checks the
+`engines.node` range in [package.json](package.json).
 
 #### Link your local repository to your environment
 
-After cloning the project, use `npm link` to globally link your local
-repository:
+Clone your fork and use `npm link` to globally link your local repository:
 
 ```bash
-git clone git@github.com:firebase/firebase-tools.git
+git clone https://github.com/YOUR-USERNAME/firebase-tools.git
 cd firebase-tools
 npm install # must be run the first time you clone
 npm link  # installs dependencies, runs a build, links it into the environment
