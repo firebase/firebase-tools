@@ -4,6 +4,16 @@ import { firebaseApiOrigin, hostingApiOrigin } from "./api";
 import { needProjectId } from "./projectUtils";
 import { logger } from "./logger";
 import { Constants } from "./emulator/constants";
+import { AppPlatform, listFirebaseApps } from "./management/apps";
+import { RC } from "./rc";
+import { last } from "./utils";
+
+export interface WebConfigOptions {
+  project?: string;
+  projectId?: string;
+  rc?: RC;
+  site?: string;
+}
 
 export interface WebConfig {
   projectId: string;
@@ -29,8 +39,8 @@ interface Site {
 }
 
 interface ListSitesResponse {
-  sites: Site[];
-  nextPageToken: string;
+  sites?: Site[];
+  nextPageToken?: string;
 }
 
 const apiClient = new Client({ urlPrefix: firebaseApiOrigin(), auth: true, apiVersion: "v1beta1" });
@@ -53,7 +63,7 @@ function setCachedWebSetup(projectId: string, config: WebConfig): void {
  * @param options CLI options.
  * @return web app configuration, or undefined.
  */
-export function getCachedWebSetup(options: any): WebConfig | undefined {
+export function getCachedWebSetup(options: WebConfigOptions): WebConfig | undefined {
   const projectId = needProjectId(options);
   const allConfigs = configstore.get(CONFIGSTORE_KEY) || {};
   return allConfigs[projectId];
@@ -68,13 +78,48 @@ async function listAllSites(projectId: string, nextPageToken?: string): Promise<
     queryParams,
   });
 
-  const sites = res.body.sites;
+  const sites = res.body.sites ?? [];
   if (res.body.nextPageToken) {
     const remainder = await listAllSites(projectId, res.body.nextPageToken);
     return [...sites, ...remainder];
   }
 
   return sites;
+}
+
+/**
+ * Resolve the Web App ID from the target Hosting site (or default site), falling
+ * back to the project's sole Web App when the Hosting site is not linked to an app.
+ */
+async function resolveAppId(projectId: string, siteId?: string): Promise<string | undefined> {
+  try {
+    const sites = await listAllSites(projectId);
+    const targetSite = siteId
+      ? sites.find((s) => last(s.name.split("/")) === siteId)
+      : sites.find((s) => s.type === "DEFAULT_SITE");
+    if (targetSite?.appId) {
+      return targetSite.appId;
+    }
+  } catch (e: unknown) {
+    logger.debug("Failed to list hosting sites", e);
+  }
+
+  try {
+    const webApps = await listFirebaseApps(projectId, AppPlatform.WEB);
+    if (webApps.length === 1 && webApps[0].appId) {
+      return webApps[0].appId;
+    }
+    if (webApps.length > 1) {
+      logger.debug(
+        `Project ${projectId} has ${webApps.length} web apps and no app is linked to the hosting site; ` +
+          "falling back to project-level web config without appId.",
+      );
+    }
+  } catch (e: unknown) {
+    logger.debug("Failed to list Firebase web apps", e);
+  }
+
+  return undefined;
 }
 
 /**
@@ -95,7 +140,7 @@ export function constructDefaultWebSetup(projectId: string): WebConfig {
  * @param options CLI options.
  * @return web app configuration.
  */
-export async function fetchWebSetup(options: any): Promise<WebConfig> {
+export async function fetchWebSetup(options: WebConfigOptions): Promise<WebConfig> {
   const projectId = needProjectId(options);
 
   // When using the emulators with a fake project ID, use a fake web config
@@ -103,26 +148,15 @@ export async function fetchWebSetup(options: any): Promise<WebConfig> {
     return constructDefaultWebSetup(projectId);
   }
 
-  // Try to determine the appId from the default Hosting site, if it is linked.
-  let hostingAppId: string | undefined = undefined;
-  try {
-    const sites = await listAllSites(projectId);
-    const defaultSite = sites.find((s) => s.type === "DEFAULT_SITE");
-    if (defaultSite && defaultSite.appId) {
-      hostingAppId = defaultSite.appId;
-    }
-  } catch (e: any) {
-    logger.debug("Failed to list hosting sites");
-    logger.debug(e);
-  }
+  const resolvedAppId = await resolveAppId(projectId, options.site);
 
   // Get the web app config for the appId, or use the '-' special value if the appId is not known
-  const appId = hostingAppId || "-";
+  const appId = resolvedAppId || "-";
   const res = await apiClient.get<WebConfig>(`/projects/${projectId}/webApps/${appId}/config`);
   const config = res.body;
 
-  if (!config.appId && hostingAppId) {
-    config.appId = hostingAppId;
+  if (!config.appId && resolvedAppId) {
+    config.appId = resolvedAppId;
   }
 
   setCachedWebSetup(config.projectId, config);

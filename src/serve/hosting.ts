@@ -106,7 +106,7 @@ export function stop(): Promise<void> {
  */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export async function start(options: any): Promise<{ ports: number[] }> {
-  const init = await implicitInit(options);
+  let fallbackInit: TemplateServerResponse | undefined;
   // N.B. Originally we didn't call this method because it could try to resolve
   // targets and cause us to fail. But we might be calling prepareFrameworks,
   // which modifies the cached result of config.hostingConfig. So if we don't
@@ -118,14 +118,20 @@ export async function start(options: any): Promise<{ ports: number[] }> {
     try {
       await requireHostingSite(options);
     } catch {
-      if (init.json) {
-        options.site = JSON.parse(init.json).projectId;
+      fallbackInit = await implicitInit(options);
+      if (fallbackInit.json) {
+        options.site = JSON.parse(fallbackInit.json).projectId;
       } else {
         options.site = getProjectId(options) || "site";
       }
     }
   }
   const configs = config.hostingConfig(options);
+
+  const initBySite = new Map<string, TemplateServerResponse>();
+  if (fallbackInit && options.site) {
+    initBySite.set(options.site, fallbackInit);
+  }
 
   // We never want to try and take port 5001 because Functions likes that port
   // quite a bit, and we don't want to make Functions mad.
@@ -137,6 +143,16 @@ export async function start(options: any): Promise<{ ports: number[] }> {
       port += 1;
     }
     assignedPorts.add(port);
+    const site = configs[i].site;
+    let init = site ? initBySite.get(site) : fallbackInit;
+    if (!init) {
+      init = await implicitInit(site ? { ...options, site } : options);
+      if (site) {
+        initBySite.set(site, init);
+      } else {
+        fallbackInit = init;
+      }
+    }
     startServer(options, configs[i], port, init);
   }
 
