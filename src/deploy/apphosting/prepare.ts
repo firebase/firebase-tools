@@ -35,6 +35,7 @@ import * as managementApps from "../../management/apps";
 import { getAutoinitEnvVars } from "../../apphosting/utils";
 import * as experiments from "../../experiments";
 import { logger } from "../../logger";
+import { checkBillingForTargets } from "../checkBilling";
 
 /**
  * Prepare backend targets to deploy from source. Checks that all required APIs are enabled,
@@ -42,6 +43,7 @@ import { logger } from "../../logger";
  */
 export default async function (context: Context, options: Options): Promise<void> {
   const projectId = needProjectId(options);
+  await checkBillingForTargets(projectId, ["apphosting"], options);
   await ensureApiEnabled(options);
   await ensureRequiredApisEnabled(projectId);
   await ensureAppHostingComputeServiceAccount(projectId, /* serviceAccount= */ "");

@@ -1,7 +1,14 @@
 import { expect } from "chai";
 import * as sinon from "sinon";
 
-import { isDeployingWebFramework } from "./index";
+import { FirebaseError } from "../error";
+import * as cloudbilling from "../gcp/cloudbilling";
+import { deploy, isDeployingWebFramework } from "./index";
+import * as functionsPrepare from "./functions/prepare";
+import * as functionsDeploy from "./functions/deploy";
+import * as functionsRelease from "./functions/release";
+import * as lifecycleHooks from "./lifecycleHooks";
+import * as track from "../track";
 
 describe("Deploy", () => {
   describe("isDeployingWebFramework", () => {
@@ -140,5 +147,62 @@ describe("Deploy", () => {
         });
       });
     }
+  });
+
+  describe("deploy pre-flight billing check", () => {
+    let sandbox: sinon.SinonSandbox;
+    let checkBillingStub: sinon.SinonStub;
+    let predeployHookStub: sinon.SinonStub;
+    let functionsPrepareStub: sinon.SinonStub;
+
+    beforeEach(() => {
+      sandbox = sinon.createSandbox();
+      checkBillingStub = sandbox.stub(cloudbilling, "checkBillingEnabled");
+      predeployHookStub = sandbox.stub().resolves();
+      const postdeployHookStub = sandbox.stub().resolves();
+      const lifecycleStub = sandbox.stub(lifecycleHooks, "lifecycleHooks");
+      lifecycleStub.withArgs("functions", "predeploy").returns(predeployHookStub);
+      lifecycleStub.withArgs("functions", "postdeploy").returns(postdeployHookStub);
+      functionsPrepareStub = sandbox.stub(functionsPrepare, "prepare").resolves();
+      sandbox.stub(functionsDeploy, "deploy").resolves();
+      sandbox.stub(functionsRelease, "release").resolves();
+      sandbox.stub(track, "trackGA4").resolves();
+    });
+
+    afterEach(() => {
+      sandbox.restore();
+    });
+
+    it("fails fast before predeploy hooks and prepare when targeting functions on a Spark project", async () => {
+      checkBillingStub.resolves(false);
+      const options = {
+        project: "test-project",
+        config: {
+          get: sandbox.stub().returns(undefined),
+        },
+      } as any;
+
+      await expect(deploy(["functions"], options)).to.be.rejectedWith(
+        FirebaseError,
+        /Cloud Functions deployment requires the pay-as-you-go \(Blaze\) billing plan/,
+      );
+      expect(predeployHookStub).to.not.have.been.called;
+      expect(functionsPrepareStub).to.not.have.been.called;
+    });
+
+    it("proceeds to predeploy hooks and prepare when billing is enabled", async () => {
+      checkBillingStub.resolves(true);
+      const options = {
+        project: "test-project",
+        config: {
+          get: sandbox.stub().returns(undefined),
+        },
+      } as any;
+
+      await deploy(["functions"], options);
+
+      expect(predeployHookStub).to.have.been.calledOnce;
+      expect(functionsPrepareStub).to.have.been.calledOnce;
+    });
   });
 });

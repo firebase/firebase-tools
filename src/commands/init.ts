@@ -43,12 +43,12 @@ let choices: {
   },
   {
     value: "functions",
-    name: "Functions: Configure a Cloud Functions directory and its files",
+    name: "Functions: Configure a Cloud Functions directory and its files (requires the Blaze billing plan)",
     checked: false,
   },
   {
     value: "apphosting",
-    name: "App Hosting: Set up deployments for full-stack web apps (supports server-side rendering)",
+    name: "App Hosting: Set up deployments for full-stack web apps (supports server-side rendering) (requires the Blaze billing plan)",
     checked: false,
     hidden: false,
   },
@@ -99,7 +99,7 @@ let choices: {
 if (isEnabled("directcloudrun")) {
   choices.push({
     value: "run",
-    name: "Cloud Run: Create or update a Cloud Run service and deploy your web app to it",
+    name: "Cloud Run: Create or update a Cloud Run service and deploy your web app to it (requires the Blaze billing plan)",
     checked: false,
   });
 }

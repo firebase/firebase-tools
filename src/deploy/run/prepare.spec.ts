@@ -2,6 +2,7 @@ import { expect } from "chai";
 import * as sinon from "sinon";
 import { webApps } from "../../apphosting/app";
 import { FirebaseError } from "../../error";
+import * as cloudbilling from "../../gcp/cloudbilling";
 import * as computeEngine from "../../gcp/computeEngine";
 import * as resourceManager from "../../gcp/resourceManager";
 import * as runv2 from "../../gcp/runv2";
@@ -30,6 +31,7 @@ describe("run prepare", () => {
   });
   let prereqsStub: sinon.SinonStub;
   let getServiceStub: sinon.SinonStub;
+  let checkBillingStub: sinon.SinonStub;
 
   /** Runs prepare on a firebase.json "run" config and returns the services it will deploy. */
   async function prepareRun(
@@ -46,6 +48,7 @@ describe("run prepare", () => {
   }
 
   beforeEach(() => {
+    checkBillingStub = sinon.stub(cloudbilling, "checkBillingEnabled").resolves(true);
     prereqsStub = sinon.stub(prereqs, "prereqs").resolves();
     getServiceStub = sinon.stub(runv2, "getService").rejects({ status: 404 });
   });
@@ -290,5 +293,15 @@ describe("run prepare", () => {
     const services = await prepareRun([web, webEurope], { only: "run:web:europe-west1" });
     expect(services.map((svc) => svc.config)).to.deep.equal([webEurope]);
     expect(getServiceStub).to.have.been.calledOnceWith("my-project", "europe-west1", "web");
+  });
+
+  it("fails fast before prereqs when project is on Spark plan", async () => {
+    checkBillingStub.resolves(false);
+
+    await expect(prepareRun(web)).to.be.rejectedWith(
+      FirebaseError,
+      /Cloud Run deployment requires the pay-as-you-go \(Blaze\) billing plan/,
+    );
+    expect(prereqsStub).to.not.have.been.called;
   });
 });

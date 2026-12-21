@@ -9,6 +9,7 @@ import * as runv2 from "../../gcp/runv2";
 import { getProjectNumber } from "../../getProjectNumber";
 import * as managementApps from "../../management/apps";
 import { Options } from "../../options";
+import { checkBillingForTargets } from "../checkBilling";
 import { logLabeledBullet, logLabeledWarning } from "../../utils";
 import { Context, Payload, ServiceDeploy } from "./args";
 import { BUILD_ENV_ANNOTATION, getBuildEnv, secretNames } from "./buildEnv";
@@ -31,6 +32,7 @@ export async function prepare(context: Context, options: Options, payload: Paylo
   if (!configs.length) {
     return;
   }
+  await checkBillingForTargets(context.projectId, ["run"], options);
   await prereqs(context.projectId);
   payload.run = { services: [] };
   for (const config of configs) {
