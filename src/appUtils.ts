@@ -76,8 +76,18 @@ export async function detectApps(dirPath: string): Promise<App[]> {
       packageJsonFiles.map((p) => packageJsonToAdminOrWebApp(dirPath, p, unityDirs)),
     ).then((r) => r.flat()),
     Promise.all(pubSpecYamlFiles.map((f) => processFlutterDir(dirPath, f))).then((r) => r.flat()),
-    Promise.all(srcMainFolders.map((f) => processAndroidDir(dirPath, f))).then((r) => r.flat()),
-    Promise.all(xCodeProjects.map((f) => processIosDir(dirPath, f))).then((r) => r.flat()),
+    // Android and iOS app IDs are searched for across all of dirPath, so every folder gets the same
+    // ones. Search once per scan, not once per folder: each search walks the whole tree (#11843).
+    srcMainFolders.length
+      ? detectAppIdsForPlatform(dirPath, Platform.ANDROID).then((ids) =>
+          srcMainFolders.flatMap((f) => processAndroidDir(f, ids)),
+        )
+      : [],
+    xCodeProjects.length
+      ? detectAppIdsForPlatform(dirPath, Platform.IOS).then((ids) =>
+          xCodeProjects.flatMap((f) => processIosDir(f, ids)),
+        )
+      : [],
     Promise.all(unityVersionFiles.map((f) => processUnityDir(dirPath, f))).then((r) => r.flat()),
   ]);
 
@@ -96,10 +106,9 @@ export async function detectApps(dirPath: string): Promise<App[]> {
   return [...flutterApps, ...unityApps, ...androidApps, ...iosApps, ...adminAndWebApps];
 }
 
-async function processIosDir(dirPath: string, filePath: string): Promise<App[]> {
+function processIosDir(filePath: string, iosAppIds: AppIdentifier[]): App[] {
   // Search for apps in the parent directory
   const iosDir = path.dirname(filePath);
-  const iosAppIds = await detectAppIdsForPlatform(dirPath, Platform.IOS);
   if (iosAppIds.length === 0) {
     return [
       {
@@ -108,21 +117,17 @@ async function processIosDir(dirPath: string, filePath: string): Promise<App[]> 
       },
     ];
   }
-  const iosApps = await Promise.all(
-    iosAppIds.map((app) => ({
-      platform: Platform.IOS,
-      directory: iosDir,
-      appId: app.appId,
-      bundleId: app.bundleId,
-    })),
-  );
-  return iosApps.flat();
+  return iosAppIds.map((app) => ({
+    platform: Platform.IOS,
+    directory: iosDir,
+    appId: app.appId,
+    bundleId: app.bundleId,
+  }));
 }
 
-async function processAndroidDir(dirPath: string, filePath: string): Promise<App[]> {
+function processAndroidDir(filePath: string, androidAppIds: AppIdentifier[]): App[] {
   // Search for apps in the parent directory, not in the src/main directory
   const androidDir = path.dirname(path.dirname(filePath));
-  const androidAppIds = await detectAppIdsForPlatform(dirPath, Platform.ANDROID);
 
   if (androidAppIds.length === 0) {
     return [
@@ -133,15 +138,12 @@ async function processAndroidDir(dirPath: string, filePath: string): Promise<App
     ];
   }
 
-  const androidApps = await Promise.all(
-    androidAppIds.map((app) => ({
-      platform: Platform.ANDROID,
-      directory: androidDir,
-      appId: app.appId,
-      bundleId: app.bundleId,
-    })),
-  );
-  return androidApps.flat();
+  return androidAppIds.map((app) => ({
+    platform: Platform.ANDROID,
+    directory: androidDir,
+    appId: app.appId,
+    bundleId: app.bundleId,
+  }));
 }
 
 async function processFlutterDir(dirPath: string, filePath: string): Promise<App[]> {
