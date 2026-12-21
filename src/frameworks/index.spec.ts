@@ -14,6 +14,7 @@ import * as auth from "../auth";
 import * as hostingConfigModule from "../hosting/config";
 import { HostingResolved } from "../hosting/config";
 import { prepareFrameworks, WebFrameworks } from "./index";
+import * as frameworksUtils from "./utils";
 import { Framework, FrameworksOptions, FrameworkType, SupportLevel } from "./interfaces";
 import { convertConfig } from "../deploy/hosting/convertConfig";
 import * as backend from "../deploy/functions/backend";
@@ -38,6 +39,7 @@ describe("prepareFrameworks", () => {
 
     sandbox.stub(auth, "getProjectDefaultAccount").returns(undefined);
     sandbox.stub(childProcess, "execSync").returns(Buffer.from(""));
+    sandbox.stub(frameworksUtils, "findDependency").returns(undefined);
     warnSpy = sandbox.stub(utils, "logLabeledWarning");
 
     const stubFramework: Framework = {
@@ -143,7 +145,16 @@ describe("prepareFrameworks", () => {
     expect(warnSpy).to.have.been.calledOnce;
 
     const servingConfig = await convertConfig(
-      { projectId: "my-project" },
+      {
+        projectId: "my-project",
+        existingBackendPromise: Promise.resolve(backend.empty()),
+        existingBackend: backend.empty(),
+        unreachableRegions: {
+          gcfV1: [],
+          gcfV2: [],
+          run: [],
+        },
+      },
       {
         functions: {
           "firebase-frameworks-my-site": {

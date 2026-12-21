@@ -366,7 +366,9 @@ export async function prepareFrameworks(
         if (hasMinInstances && context.hostingChannel !== "live") {
           throw new FirebaseError(
             `Cannot deploy site ${site} with \`frameworksBackend.minInstances\` to preview channel ` +
-              `${context.hostingChannel} because preview channels require tag pinning, which is incompatible with \`minInstances\`.`,
+              `${context.hostingChannel} because preview channels require tag pinning, which is incompatible with \`minInstances\`. ` +
+              "To deploy to live, run `firebase deploy --only hosting`. " +
+              "To use preview channels, remove `frameworksBackend.minInstances` (or set it to 0) and deploy live first so the rewrite uses tag pinning.",
           );
         }
       }
