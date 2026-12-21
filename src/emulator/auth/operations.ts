@@ -1623,7 +1623,11 @@ async function signInWithIdp(
     );
   }
 
-  let { response, rawId } = fakeFetchUserInfoFromIdp(providerId, claims, samlResponse);
+  const appleUserParam = normalizedUri.searchParams.get("user") || undefined;
+  let { response, rawId } = fakeFetchUserInfoFromIdp(providerId, claims, {
+    samlResponse,
+    appleUserParam,
+  });
 
   // Always return an access token, so that clients depending on it sorta work.
   // e.g. JS SDK creates credentials from accessTokens for most providers:
@@ -2812,14 +2816,54 @@ function parseClaims(idTokenOrJsonClaims: string | undefined): IdpJwtPayload | u
   return claims;
 }
 
+function isPlainObject(val: unknown): val is Record<string, unknown> {
+  return typeof val === "object" && val !== null && !Array.isArray(val);
+}
+
+/**
+ * Extracts optional first/last name from Apple's `user` query/postBody JSON parameter:
+ * `{"name":{"firstName":"...","lastName":"..."}}`.
+ */
+function parseAppleUserName(
+  userParam: string | undefined,
+): { firstName?: string; lastName?: string } | undefined {
+  if (!userParam) {
+    return undefined;
+  }
+  try {
+    const parsed: unknown = JSON.parse(userParam);
+    if (!isPlainObject(parsed) || !isPlainObject(parsed.name)) {
+      return undefined;
+    }
+    const firstName =
+      typeof parsed.name.firstName === "string" && parsed.name.firstName.length > 0
+        ? parsed.name.firstName
+        : undefined;
+    const lastName =
+      typeof parsed.name.lastName === "string" && parsed.name.lastName.length > 0
+        ? parsed.name.lastName
+        : undefined;
+    if (!firstName && !lastName) {
+      return undefined;
+    }
+    return { firstName, lastName };
+  } catch {
+    return undefined;
+  }
+}
+
 function fakeFetchUserInfoFromIdp(
   providerId: string,
   claims: IdpJwtPayload,
-  samlResponse?: SamlResponse,
+  options: {
+    samlResponse?: SamlResponse;
+    appleUserParam?: string;
+  } = {},
 ): {
   response: SignInWithIdpResponse;
   rawId: string;
 } {
+  const { samlResponse, appleUserParam } = options;
   const rawId = claims.sub;
 
   // Some common fields found in many IDPs.
@@ -2862,6 +2906,26 @@ function fakeFetchUserInfoFromIdp(
         email,
         picture: photoUrl,
       });
+      break;
+    }
+    case "apple.com": {
+      const appleName = parseAppleUserName(appleUserParam);
+      const firstName = claims.given_name || appleName?.firstName;
+      const lastName = claims.family_name || appleName?.lastName;
+      if (firstName) {
+        response.firstName = firstName;
+      }
+      if (lastName) {
+        response.lastName = lastName;
+      }
+      if (!response.displayName) {
+        if (firstName && lastName) {
+          response.displayName = `${firstName} ${lastName}`;
+        } else if (firstName || lastName) {
+          response.displayName = firstName || lastName;
+        }
+      }
+      response.rawUserInfo = JSON.stringify(claims);
       break;
     }
     case /^saml\./.exec(providerId)?.input: {
