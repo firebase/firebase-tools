@@ -43,8 +43,8 @@ member, they will merge your PR. Thank you for your contribution!
 
 ### Setting up your development environment
 
-Use Node.js 24 to match the [lint job](.github/workflows/node-test.yml). The CLI checks the
-`engines.node` range in [package.json](package.json).
+We recommend Node.js 24 to match the [lint job](.github/workflows/node-test.yml). The CLI's startup
+check accepts Node.js versions that meet its [`engines.node` range](package.json), including Node.js 22.
 
 #### Link your local repository to your environment
 
