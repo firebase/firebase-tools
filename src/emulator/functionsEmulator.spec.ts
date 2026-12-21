@@ -1,6 +1,9 @@
 import { expect } from "chai";
+import * as sinon from "sinon";
 import * as supertest from "supertest";
+import nock from "../test/helpers/nock";
 
+import { EmulatorLogger } from "./emulatorLogger";
 import {
   BackendInfo,
   EmulatableBackend,
@@ -165,5 +168,129 @@ describe("FunctionsEmulator /backends CORS and origin enforcement", () => {
       expect(blockedRes.get("access-control-allow-origin")).to.be.undefined;
       expect(blockedBody.backends).to.be.undefined;
     });
+  });
+});
+
+describe("FunctionsEmulator v2 Realtime Database trigger registration", () => {
+  let emu: FunctionsEmulator | undefined;
+
+  afterEach(async () => {
+    sinon.restore();
+    nock.cleanAll();
+    if (emu) {
+      await emu.stop();
+      emu = undefined;
+    }
+    await EmulatorRegistry.stopAll();
+  });
+
+  it("registers non-us-central1 v2 database triggers under us-central1 without warning", async () => {
+    const fakeDb = await FakeEmulator.create(Emulators.DATABASE, "127.0.0.1");
+    await EmulatorRegistry.start(fakeDb);
+    const dbUrl = EmulatorRegistry.url(Emulators.DATABASE).toString();
+
+    const backendFixture: EmulatableBackend = {
+      functionsDir: "/workspace/demo-project/functions-src",
+      env: {},
+      secretEnv: [],
+      codebase: "primary-codebase",
+      predefinedTriggers: [
+        {
+          entryPoint: "newInQueueV2",
+          name: "newInQueueV2",
+          platform: "gcfv2",
+          regions: ["europe-west1"],
+          eventTrigger: {
+            eventType: "google.firebase.database.ref.v1.created",
+            eventFilters: { instance: "*" },
+            eventFilterPathPatterns: { ref: "mailing/queue/{pushID}/" },
+          },
+        },
+      ],
+    };
+
+    emu = new FunctionsEmulator({
+      projectId: "demo-rtdb-project",
+      projectDir: "/workspace/demo-project",
+      emulatableBackends: [backendFixture],
+      debugPort: false,
+      host: "127.0.0.1",
+      port: 5001,
+    });
+
+    const logLabeledSpy = sinon.spy(EmulatorLogger.prototype, "logLabeled");
+    const scope = nock(dbUrl)
+      .post("/.settings/functionTriggers.json", {
+        name: "projects/demo-rtdb-project/locations/us-central1/triggers/europe-west1-newInQueueV2-0",
+        path: "mailing/queue/{pushID}/",
+        event: "google.firebase.database.ref.v1.created",
+        topic: "projects/demo-rtdb-project/topics/europe-west1-newInQueueV2-0",
+        namespacePattern: "*",
+      })
+      .reply(200, {});
+
+    await emu.loadTriggers(backendFixture);
+
+    expect(scope.isDone()).to.be.true;
+    expect(logLabeledSpy.calledWith("WARN")).to.be.false;
+  });
+
+  it("registers multi-region v2 database triggers with unique trigger names and topics", async () => {
+    const fakeDb = await FakeEmulator.create(Emulators.DATABASE, "127.0.0.1");
+    await EmulatorRegistry.start(fakeDb);
+    const dbUrl = EmulatorRegistry.url(Emulators.DATABASE).toString();
+
+    const backendFixture: EmulatableBackend = {
+      functionsDir: "/workspace/demo-project/functions-src",
+      env: {},
+      secretEnv: [],
+      codebase: "primary-codebase",
+      predefinedTriggers: [
+        {
+          entryPoint: "multiRegionRtdb",
+          name: "multiRegionRtdb",
+          platform: "gcfv2",
+          regions: ["us-central1", "europe-west1"],
+          eventTrigger: {
+            eventType: "google.firebase.database.ref.v1.written",
+            eventFilterPathPatterns: {
+              instance: "my-db-{suffix}",
+              ref: "items/{id}",
+            },
+          },
+        },
+      ],
+    };
+
+    emu = new FunctionsEmulator({
+      projectId: "demo-rtdb-project",
+      projectDir: "/workspace/demo-project",
+      emulatableBackends: [backendFixture],
+      debugPort: false,
+      host: "127.0.0.1",
+      port: 5001,
+    });
+
+    const scope = nock(dbUrl)
+      .post("/.settings/functionTriggers.json", {
+        name: "projects/demo-rtdb-project/locations/us-central1/triggers/us-central1-multiRegionRtdb-0",
+        path: "items/{id}",
+        event: "google.firebase.database.ref.v1.written",
+        topic: "projects/demo-rtdb-project/topics/us-central1-multiRegionRtdb-0",
+        namespacePattern: "my-db-{suffix}",
+      })
+      .reply(200, {})
+      .post("/.settings/functionTriggers.json", {
+        name: "projects/demo-rtdb-project/locations/us-central1/triggers/europe-west1-multiRegionRtdb-0",
+        path: "items/{id}",
+        event: "google.firebase.database.ref.v1.written",
+        topic: "projects/demo-rtdb-project/topics/europe-west1-multiRegionRtdb-0",
+        namespacePattern: "my-db-{suffix}",
+      })
+      .reply(200, {});
+
+    await emu.loadTriggers(backendFixture);
+
+    expect(scope.isDone()).to.be.true;
   });
 });
