@@ -62,6 +62,8 @@ export interface ParsedTriggerDefinition {
   platform: backend.FunctionsPlatform;
   name: string;
   timeoutSeconds?: number;
+  concurrency?: number;
+  maxInstances?: number;
   regions?: string[];
   availableMemoryMb?: backend.MemoryOptions;
   httpsTrigger?: any;
@@ -176,6 +178,16 @@ export function emulatedFunctionsFromEndpoints(
         }`;
     }
     def.timeoutSeconds = endpoint.timeoutSeconds || 60;
+    if (
+      endpoint.platform !== "gcfv1" &&
+      typeof endpoint.concurrency === "number" &&
+      endpoint.concurrency > 0
+    ) {
+      def.concurrency = endpoint.concurrency;
+    }
+    if (typeof endpoint.maxInstances === "number" && endpoint.maxInstances > 0) {
+      def.maxInstances = endpoint.maxInstances;
+    }
     def.secretEnvironmentVariables = endpoint.secretEnvironmentVariables || [];
     def.platform = endpoint.platform;
     // TODO: This transformation is confusing but must be kept since the Firestore/RTDB trigger registration

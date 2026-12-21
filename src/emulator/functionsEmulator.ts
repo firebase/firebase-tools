@@ -31,6 +31,7 @@ import {
   EventSchedule,
   EventTrigger,
   formatHost,
+  FunctionsRuntimeBundle,
   FunctionsRuntimeFeatures,
   getFunctionService,
   getSignatureType,
@@ -349,10 +350,15 @@ export class FunctionsEmulator implements EmulatorInstance {
     const mode = this.debugMode ? FunctionsExecutionMode.SEQUENTIAL : FunctionsExecutionMode.AUTO;
     this.workerPools = {};
     for (const backend of this.staticBackends) {
-      const pool = new RuntimeWorkerPool(mode);
-      this.workerPools[backend.codebase] = pool;
+      this.workerPools[backend.codebase] = this.createWorkerPool(mode);
     }
     this.workQueue = new WorkQueue(mode);
+  }
+
+  private createWorkerPool(mode: FunctionsExecutionMode): RuntimeWorkerPool {
+    return new RuntimeWorkerPool(mode, () => {
+      this.workQueue.notify();
+    });
   }
 
   private async loadDynamicExtensionBackends(): Promise<void> {
@@ -377,8 +383,7 @@ export class FunctionsEmulator implements EmulatorInstance {
             this.workerPools[backend.codebase].refresh();
           }
         } else {
-          const pool = new RuntimeWorkerPool(mode);
-          this.workerPools[backend.codebase] = pool;
+          this.workerPools[backend.codebase] = this.createWorkerPool(mode);
         }
         // They need to be force loaded because otherwise
         // changes in parameters that don't otherwise affect the
@@ -424,10 +429,22 @@ export class FunctionsEmulator implements EmulatorInstance {
     const listBackendsRoute = `/backends`;
 
     const httpsHandler: express.RequestHandler = (req, res) => {
+      let triggerId: string = req.params.trigger_name;
+      if (req.params.region) {
+        triggerId = `${req.params.region}-${triggerId}`;
+      }
       const work: Work = () => {
         return this.handleHttpsTrigger(req, res);
       };
       work.type = `${req.path}-${new Date().toISOString()}`;
+      work.canRun = () => {
+        const record = this.triggers[triggerId];
+        if (!record || !record.enabled) {
+          return true;
+        }
+        const pool = this.workerPools[record.backend.codebase];
+        return pool ? pool.canAcceptWork(record.def, record.backend.runtime) : true;
+      };
       this.workQueue.submit(work);
     };
 
@@ -520,23 +537,30 @@ export class FunctionsEmulator implements EmulatorInstance {
     return hub;
   }
 
-  async sendRequest(trigger: EmulatedTriggerDefinition, body?: any) {
+  async sendRequest(trigger: EmulatedTriggerDefinition, body?: unknown) {
     const record = this.getTriggerRecordByKey(this.getTriggerKey(trigger));
     const pool = this.workerPools[record.backend.codebase];
-    if (!pool.readyForWork(trigger.id, record.backend.runtime)) {
-      try {
-        await this.startRuntime(record.backend, trigger);
-      } catch (e: any) {
-        this.logger.logLabeled("ERROR", `Failed to start runtime for ${trigger.id}: ${e}`);
-        return;
-      }
-    }
-    const worker = pool.getIdleWorker(trigger.id, record.backend.runtime)!;
-    if (this.debugMode) {
-      await worker.sendDebugMsg({
-        functionTarget: trigger.entryPoint,
-        functionSignature: getSignatureType(trigger),
+    let worker: RuntimeWorker;
+    try {
+      worker = await pool.acquireWorker({
+        trigger,
+        runtime: record.backend.runtime,
+        startWorker: () => this.startRuntime(record.backend, trigger),
       });
+    } catch (e: unknown) {
+      this.logger.logLabeled("ERROR", `Failed to start runtime for ${trigger.id}: ${e}`);
+      return;
+    }
+    if (this.debugMode) {
+      try {
+        await worker.sendDebugMsg({
+          functionTarget: trigger.entryPoint,
+          functionSignature: getSignatureType(trigger),
+        });
+      } catch (err: unknown) {
+        worker.releaseSlot();
+        throw err;
+      }
     }
     const reqBody = JSON.stringify(body);
     const headers = {
@@ -550,6 +574,13 @@ export class FunctionsEmulator implements EmulatorInstance {
     const path = isDart ? `/${trigger.entryPoint}` : `/`;
 
     return new Promise((resolve, reject) => {
+      let released = false;
+      const release = (): void => {
+        if (!released) {
+          released = true;
+          worker.releaseSlot();
+        }
+      };
       const req = http.request(
         {
           ...worker.runtime.conn.httpReqOpts(),
@@ -557,9 +588,17 @@ export class FunctionsEmulator implements EmulatorInstance {
           path: path,
           headers: headers,
         },
-        resolve,
+        (res) => {
+          res.on("end", release);
+          res.on("close", release);
+          res.resume();
+          resolve(res);
+        },
       );
-      req.on("error", reject);
+      req.on("error", (err) => {
+        release();
+        reject(err);
+      });
       req.write(reqBody);
       req.end();
     });
@@ -2085,37 +2124,39 @@ export class FunctionsEmulator implements EmulatorInstance {
     this.logger.log("DEBUG", `[functions] Got req.url=${req.url}, mapping to path=${path}`);
 
     const pool = this.workerPools[record.backend.codebase];
-    if (!pool.readyForWork(trigger.id, record.backend.runtime)) {
-      try {
-        await this.startRuntime(record.backend, trigger);
-      } catch (e: unknown) {
-        const message = e instanceof Error ? e.message : String(e);
-        this.logger.logLabeled("ERROR", `Failed to handle request for function ${trigger.id}`);
-        this.logger.logLabeled(
-          "ERROR",
-          `Failed to start functions in ${record.backend.functionsDir}: ${message}`,
-        );
-        return;
-      }
+    let worker: RuntimeWorker;
+    try {
+      worker = await pool.acquireWorker({
+        trigger,
+        runtime: record.backend.runtime,
+        startWorker: () => this.startRuntime(record.backend, trigger),
+      });
+    } catch (e: unknown) {
+      const message = e instanceof Error ? e.message : String(e);
+      this.logger.logLabeled("ERROR", `Failed to handle request for function ${trigger.id}`);
+      this.logger.logLabeled(
+        "ERROR",
+        `Failed to start functions in ${record.backend.functionsDir}: ${message}`,
+      );
+      return;
     }
-    let debugBundle;
+    let debugBundle: FunctionsRuntimeBundle["debug"];
     if (this.debugMode) {
       debugBundle = {
         functionTarget: trigger.entryPoint,
         functionSignature: getSignatureType(trigger),
       };
     }
-    await pool.submitRequest(
-      trigger.id,
-      {
+    await pool.submitWorkerRequest({
+      worker,
+      req: {
         method,
         path,
         headers: req.headers,
       },
-      res as http.ServerResponse,
-      reqBody,
-      debugBundle,
-      record.backend.runtime,
-    );
+      resp: res as http.ServerResponse,
+      body: reqBody,
+      debug: debugBundle,
+    });
   }
 }

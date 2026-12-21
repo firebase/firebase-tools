@@ -1,12 +1,18 @@
 import { expect } from "chai";
+import { ChildProcess } from "child_process";
+import { EventEmitter } from "events";
+import * as sinon from "sinon";
 import * as supertest from "supertest";
 
 import {
   BackendInfo,
   EmulatableBackend,
   FunctionsEmulator,
+  FunctionsRuntimeInstance,
+  IPCConn,
   getAllowedEmulatorUIOrigins,
 } from "./functionsEmulator";
+import { RuntimeWorkerPool } from "./functionsRuntimeWorker";
 import { EmulatorRegistry } from "./registry";
 import { Emulators } from "./types";
 import { FakeEmulator } from "./testing/fakeEmulator";
@@ -165,5 +171,158 @@ describe("FunctionsEmulator /backends CORS and origin enforcement", () => {
       expect(blockedRes.get("access-control-allow-origin")).to.be.undefined;
       expect(blockedBody.backends).to.be.undefined;
     });
+  });
+});
+
+describe("FunctionsEmulator concurrency and maxInstances", () => {
+  let emu: FunctionsEmulator | undefined;
+  let sandbox: sinon.SinonSandbox;
+
+  beforeEach(() => {
+    sandbox = sinon.createSandbox();
+  });
+
+  afterEach(async () => {
+    sandbox.restore();
+    if (emu) {
+      await emu.stop();
+      emu = undefined;
+    }
+  });
+
+  function createFakeRuntime(): FunctionsRuntimeInstance {
+    const events = new EventEmitter();
+    const proc = new EventEmitter() as ChildProcess;
+    proc.kill = () => {
+      proc.emit("exit");
+      return true;
+    };
+    return {
+      process: proc,
+      events,
+      cwd: "/workspace/demo-project/functions-src",
+      conn: new IPCConn("/tmp/fake.sock"),
+    };
+  }
+
+  it("reuses a single worker up to concurrency and does not starve other triggers when maxInstances is saturated", async () => {
+    const testBackend: EmulatableBackend = {
+      functionsDir: "/workspace/demo-project/functions-src",
+      env: {},
+      secretEnv: [],
+      codebase: "default",
+    };
+    emu = new FunctionsEmulator({
+      projectId: "demo-project",
+      projectDir: "/workspace/demo-project",
+      emulatableBackends: [testBackend],
+      verbosity: "QUIET",
+      debugPort: false,
+    });
+    emu.setTriggersForTesting(
+      [
+        {
+          id: "us-central1-limited",
+          name: "limited",
+          entryPoint: "limited",
+          region: "us-central1",
+          platform: "gcfv2",
+          codebase: "default",
+          httpsTrigger: {},
+          concurrency: 2,
+          maxInstances: 1,
+        },
+        {
+          id: "us-central1-other",
+          name: "other",
+          entryPoint: "other",
+          region: "us-central1",
+          platform: "gcfv2",
+          codebase: "default",
+          httpsTrigger: {},
+        },
+      ],
+      testBackend,
+    );
+
+    const startCounts: Record<string, number> = {};
+    const pendingRequests: Record<string, Array<() => void>> = {
+      "us-central1-limited": [],
+      "us-central1-other": [],
+    };
+    const pool = (emu as unknown as { workerPools: Record<string, RuntimeWorkerPool> }).workerPools
+      .default;
+
+    sandbox.stub(emu, "startRuntime").callsFake((b, trigger) => {
+      const id = trigger?.id || "unknown";
+      startCounts[id] = (startCounts[id] || 0) + 1;
+      const worker = pool.addWorker(trigger, createFakeRuntime(), {});
+      sandbox.stub(worker, "request").callsFake((_req, resp, _body, _debug, slotReserved) => {
+        if (!slotReserved) {
+          worker.reserveSlot();
+        }
+        return new Promise<void>((resolve) => {
+          pendingRequests[id].push(() => {
+            resp.statusCode = 200;
+            resp.end(`${id}-ok`);
+            worker.releaseSlot();
+            resolve();
+          });
+        });
+      });
+      worker.readyForWork();
+      return Promise.resolve(worker);
+    });
+
+    const app = emu.createHubServer();
+
+    try {
+      // Fire 3 concurrent requests to "limited" (concurrency=2, maxInstances=1)
+      const limitedReq1 = supertest(app)
+        .get("/demo-project/us-central1/limited")
+        .expect(200, "us-central1-limited-ok")
+        .then((r) => r);
+      const limitedReq2 = supertest(app)
+        .get("/demo-project/us-central1/limited")
+        .expect(200, "us-central1-limited-ok")
+        .then((r) => r);
+      const limitedReq3 = supertest(app)
+        .get("/demo-project/us-central1/limited")
+        .expect(200, "us-central1-limited-ok")
+        .then((r) => r);
+
+      // Wait for the first 2 to start on the single worker
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      expect(startCounts["us-central1-limited"]).to.equal(1);
+      expect(pendingRequests["us-central1-limited"]).to.have.lengthOf(2);
+
+      // While the 3rd "limited" request is queued, "other" should still execute immediately
+      const otherReq = supertest(app)
+        .get("/demo-project/us-central1/other")
+        .expect(200, "us-central1-other-ok")
+        .then((r) => r);
+      await new Promise((resolve) => setTimeout(resolve, 30));
+      expect(startCounts["us-central1-other"]).to.equal(1);
+      expect(pendingRequests["us-central1-other"]).to.have.lengthOf(1);
+      pendingRequests["us-central1-other"].shift()?.();
+      await otherReq;
+
+      // Complete first "limited" request -> 3rd "limited" request runs on the same single worker
+      pendingRequests["us-central1-limited"].shift()?.();
+      await limitedReq1;
+      await new Promise((resolve) => setTimeout(resolve, 30));
+      expect(startCounts["us-central1-limited"]).to.equal(1);
+      expect(pendingRequests["us-central1-limited"]).to.have.lengthOf(2);
+
+      pendingRequests["us-central1-limited"].shift()?.();
+      pendingRequests["us-central1-limited"].shift()?.();
+      await Promise.all([limitedReq2, limitedReq3]);
+    } finally {
+      for (const queue of Object.values(pendingRequests)) {
+        while (queue.length > 0) {
+          queue.shift()?.();
+        }
+      }
+    }
   });
 });
