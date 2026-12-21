@@ -134,6 +134,20 @@ describe("RC", () => {
         const result = subject.applyTarget("myproject", "storage", "baz", ["bar", "qux"]);
         expect(result).to.deep.eq([{ resource: "bar", target: "foo" }]);
       });
+
+      it("should support applying firestore targets to databases", () => {
+        subject.applyTarget("myproject", "firestore", "regional", ["us-db", "eu-db"]);
+        expect(subject.target("myproject", "firestore", "regional")).to.deep.eq(["eu-db", "us-db"]);
+        expect(subject.requireTarget("myproject", "firestore", "regional")).to.deep.eq([
+          "eu-db",
+          "us-db",
+        ]);
+
+        const changed = subject.applyTarget("myproject", "firestore", "primary", ["us-db"]);
+        expect(changed).to.deep.eq([{ resource: "us-db", target: "regional" }]);
+        expect(subject.target("myproject", "firestore", "regional")).to.deep.eq(["eu-db"]);
+        expect(subject.target("myproject", "firestore", "primary")).to.deep.eq(["us-db"]);
+      });
     });
 
     describe("#removeTarget", () => {
