@@ -300,7 +300,8 @@ export class FunctionsEmulator implements EmulatorInstance {
   // and reload them with a new name.
   private triggerGeneration = 0;
   private workerPools: Record<string, RuntimeWorkerPool>;
-  private workQueue: WorkQueue;
+  private workQueues: Record<string, WorkQueue>;
+  private workQueuesStarted = false;
   private logger = EmulatorLogger.forEmulator(Emulators.FUNCTIONS);
   private multicastTriggers: { [s: string]: string[] } = {};
 
@@ -348,11 +349,50 @@ export class FunctionsEmulator implements EmulatorInstance {
 
     const mode = this.debugMode ? FunctionsExecutionMode.SEQUENTIAL : FunctionsExecutionMode.AUTO;
     this.workerPools = {};
+    this.workQueues = {};
     for (const backend of this.staticBackends) {
       const pool = new RuntimeWorkerPool(mode);
       this.workerPools[backend.codebase] = pool;
+      this.workQueues[backend.codebase] = new WorkQueue(mode);
     }
-    this.workQueue = new WorkQueue(mode);
+  }
+
+  private getWorkQueue(codebase: string): WorkQueue {
+    if (!this.workQueues[codebase]) {
+      const mode = this.debugMode ? FunctionsExecutionMode.SEQUENTIAL : FunctionsExecutionMode.AUTO;
+      const queue = new WorkQueue(mode);
+      this.workQueues[codebase] = queue;
+      if (this.workQueuesStarted) {
+        void queue.start();
+      }
+    }
+    return this.workQueues[codebase];
+  }
+
+  private startWorkQueues(): void {
+    this.workQueuesStarted = true;
+    for (const queue of Object.values(this.workQueues)) {
+      void queue.start();
+    }
+  }
+
+  private getTriggerIdFromRequest(req: express.Request): string {
+    const triggerName: string = req.params.trigger_name;
+    if (req.params.region) {
+      return `${req.params.region}-${triggerName}`;
+    }
+    return triggerName;
+  }
+
+  private sendTriggerNotFound(res: express.Response, triggerId: string): void {
+    res
+      .status(404)
+      .type("text/plain")
+      .send(
+        `Function ${encodeURIComponent(triggerId)} does not exist, valid functions are: ${Object.keys(
+          this.triggers,
+        ).join(", ")}`,
+      );
   }
 
   private async loadDynamicExtensionBackends(): Promise<void> {
@@ -380,6 +420,7 @@ export class FunctionsEmulator implements EmulatorInstance {
           const pool = new RuntimeWorkerPool(mode);
           this.workerPools[backend.codebase] = pool;
         }
+        this.getWorkQueue(backend.codebase);
         // They need to be force loaded because otherwise
         // changes in parameters that don't otherwise affect the
         // trigger might be missed.
@@ -392,7 +433,7 @@ export class FunctionsEmulator implements EmulatorInstance {
     // TODO(samstern): Should not need this here but some tests are directly calling this method
     // because FunctionsEmulator.start() used to not be test safe.
     // start() loops until stop() is called and catches errors from each job.
-    void this.workQueue.start();
+    this.startWorkQueues();
 
     const hub = express();
 
@@ -424,11 +465,17 @@ export class FunctionsEmulator implements EmulatorInstance {
     const listBackendsRoute = `/backends`;
 
     const httpsHandler: express.RequestHandler = (req, res) => {
+      const triggerId = this.getTriggerIdFromRequest(req);
+      const record = this.triggers[triggerId];
+      if (!record) {
+        this.sendTriggerNotFound(res, triggerId);
+        return;
+      }
       const work: Work = () => {
         return this.handleHttpsTrigger(req, res);
       };
       work.type = `${req.path}-${new Date().toISOString()}`;
-      this.workQueue.submit(work);
+      this.getWorkQueue(record.backend.codebase).submit(work);
     };
 
     const multicastHandler: express.RequestHandler = (req: express.Request, res) => {
@@ -473,7 +520,7 @@ export class FunctionsEmulator implements EmulatorInstance {
           });
         };
         work.type = `${triggerId}-${new Date().toISOString()}`;
-        this.workQueue.submit(work);
+        this.getWorkQueue(record.backend.codebase).submit(work);
       }
       res.json({ status: "multicast_acknowledged" });
     };
@@ -591,7 +638,7 @@ export class FunctionsEmulator implements EmulatorInstance {
 
     const { host, port } = this.getInfo();
     // start() loops until stop() is called and catches errors from each job.
-    void this.workQueue.start();
+    this.startWorkQueues();
     const server = this.createHubServer().listen(port, host);
     this.destroyServer = createDestroyer(server);
     return Promise.resolve();
@@ -671,7 +718,7 @@ export class FunctionsEmulator implements EmulatorInstance {
 
   async stop(): Promise<void> {
     try {
-      await this.workQueue.flush();
+      await Promise.all(Object.values(this.workQueues).map((q) => q.flush()));
     } catch (e: any) {
       this.logger.logLabeled(
         "WARN",
@@ -680,7 +727,10 @@ export class FunctionsEmulator implements EmulatorInstance {
       );
     }
 
-    this.workQueue.stop();
+    this.workQueuesStarted = false;
+    for (const queue of Object.values(this.workQueues)) {
+      queue.stop();
+    }
     for (const pool of Object.values(this.workerPools)) {
       pool.exit();
     }
@@ -1983,7 +2033,7 @@ export class FunctionsEmulator implements EmulatorInstance {
       }
     });
 
-    await this.workQueue.flush();
+    await Promise.all(Object.values(this.workQueues).map((q) => q.flush()));
   }
 
   async reloadTriggers() {
@@ -2011,19 +2061,10 @@ export class FunctionsEmulator implements EmulatorInstance {
 
   private async handleHttpsTrigger(req: express.Request, res: express.Response) {
     const method = req.method;
-    let triggerId: string = req.params.trigger_name;
-    if (req.params.region) {
-      triggerId = `${req.params.region}-${triggerId}`;
-    }
+    const triggerId = this.getTriggerIdFromRequest(req);
 
     if (!this.triggers[triggerId]) {
-      res
-        .status(404)
-        .send(
-          `Function ${triggerId} does not exist, valid functions are: ${Object.keys(
-            this.triggers,
-          ).join(", ")}`,
-        );
+      this.sendTriggerNotFound(res, triggerId);
       return;
     }
 
