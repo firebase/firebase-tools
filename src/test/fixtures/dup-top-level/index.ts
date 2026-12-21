@@ -1,5 +1,5 @@
 /**
- * A directory containing a rules.json that has a top-level `rules: {...}` key
- * that is duplicate with the `rules:` key in `firebase.json`.
+ * A directory containing a database.json that has a top-level `database: {...}` key
+ * that is duplicate with the `database:` key in `firebase.json`.
  */
 export const FIXTURE_DIR = __dirname;

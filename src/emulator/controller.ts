@@ -42,12 +42,7 @@ import { getProjectDefaultAccount } from "../auth";
 import { Options } from "../options";
 import { ParsedTriggerDefinition } from "./functionsEmulatorShared";
 import { ExtensionsEmulator } from "./extensionsEmulator";
-import {
-  isKitConfig,
-  addKitPrefix,
-  normalizeAndValidate,
-  requireLocal,
-} from "../functions/projectConfig";
+import { isKitConfig, addKitPrefix, normalizeAndValidate } from "../functions/projectConfig";
 import { requiresJava } from "./downloadableEmulators";
 import { prepareFrameworks } from "../frameworks";
 import * as experiments from "../experiments";
@@ -303,7 +298,8 @@ export async function startAll(
   }
   const deprecationNotices: string[] = [];
   if (targets.some(requiresJava)) {
-    if ((await commandUtils.checkJavaMajorVersion()) < MIN_SUPPORTED_JAVA_MAJOR_VERSION) {
+    const javaMajorVersion = await commandUtils.checkJavaMajorVersion();
+    if (javaMajorVersion < MIN_SUPPORTED_JAVA_MAJOR_VERSION) {
       throw new FirebaseError(JAVA_DEPRECATION_WARNING);
     }
   }
@@ -355,6 +351,13 @@ export async function startAll(
 
   const emulatableBackends: EmulatableBackend[] = [];
 
+  if (targets.includes(Emulators.FUNCTIONS) && options.config.src.functions) {
+    // Validate functions config before initializing ExtensionsEmulator so invalid
+    // firebase.json functions fields fail immediately with the functions error
+    // instead of starting ExtensionsEmulator without FunctionsEmulator.
+    normalizeAndValidate(options.config.src.functions);
+  }
+
   // Process extensions config early so that we have a better guess at whether
   // the Functions emulator needs to start.
   let extensionEmulator: ExtensionsEmulator | undefined = undefined;
@@ -387,7 +390,8 @@ export async function startAll(
     const filteredExtensionsBackends =
       extensionEmulator.filterUnemulatedTriggers(extensionsBackends);
     emulatableBackends.push(...filteredExtensionsBackends);
-    trackGA4("extensions_emulated", {
+    // Fire-and-forget telemetry.
+    void trackGA4("extensions_emulated", {
       number_of_extensions_emulated: filteredExtensionsBackends.length,
       number_of_extensions_ignored: extensionsBackends.length - filteredExtensionsBackends.length,
     });
@@ -532,11 +536,7 @@ export async function startAll(
     utils.assertIsStringOrUndefined(options.extDevDir);
 
     for (const cfg of functionsCfg) {
-      const localCfg = requireLocal(
-        cfg,
-        "Remote sources are not supported in the Functions emulator.",
-      );
-      const functionsDir = path.join(projectDir, localCfg.source);
+      const functionsDir = path.join(projectDir, cfg.source);
       const runtime = (options.extDevRuntime ?? cfg.runtime) as Runtime | undefined;
       // N.B. (Issue #6965) it's OK for runtime to be undefined because the functions discovery process
       // will dynamically detect it later.
@@ -548,8 +548,8 @@ export async function startAll(
         );
       }
 
-      if (isKitConfig(localCfg)) {
-        for (const [instanceId, configDir] of Object.entries(localCfg.instances)) {
+      if (isKitConfig(cfg)) {
+        for (const [instanceId, configDir] of Object.entries(cfg.instances)) {
           const backend: EmulatableBackend = {
             functionsDir,
             runtime,
@@ -562,7 +562,7 @@ export async function startAll(
             },
             secretEnv: [],
             predefinedTriggers: options.extDevTriggers as ParsedTriggerDefinition[] | undefined,
-            ignore: localCfg.ignore,
+            ignore: cfg.ignore,
           };
           emulatableBackends.push(backend);
         }
@@ -570,22 +570,20 @@ export async function startAll(
         const backend: EmulatableBackend = {
           functionsDir,
           runtime,
-          codebase: localCfg.codebase,
-          ...(localCfg.prefix ? { prefix: localCfg.prefix } : {}),
-          ...(localCfg.configDir ? { configDir: path.join(projectDir, localCfg.configDir) } : {}),
+          codebase: cfg.codebase,
           env: {
             ...options.extDevEnv,
           },
           secretEnv: [],
           predefinedTriggers: options.extDevTriggers as ParsedTriggerDefinition[] | undefined,
-          ignore: localCfg.ignore,
+          ignore: cfg.ignore,
         };
         emulatableBackends.push(backend);
       }
     }
   }
 
-  if (extensionEmulator) {
+  if (extensionEmulator && emulatableBackends.length) {
     await startEmulator(extensionEmulator);
   }
 
@@ -1019,21 +1017,12 @@ export async function startAll(
     }
 
     const apphostingAddr = legacyGetFirstAddr(Emulators.APPHOSTING);
-    if (apphostingEmulatorConfig?.startCommandOverride) {
-      const apphostingLogger = EmulatorLogger.forEmulator(Emulators.APPHOSTING);
-      apphostingLogger.logLabeled(
-        "WARN",
-        Emulators.APPHOSTING,
-        "The `firebase.json#emulators.apphosting.startCommandOverride` config is deprecated, please use `firebase.json#emulators.apphosting.startCommand` to set a custom start command instead",
-      );
-    }
     const apphostingEmulator = new AppHostingEmulator({
       projectId: options.project,
       backendId: apphostingConfig?.backendId,
       host: apphostingAddr.host,
       port: apphostingAddr.port,
-      startCommand:
-        apphostingEmulatorConfig?.startCommand || apphostingEmulatorConfig?.startCommandOverride,
+      startCommand: apphostingEmulatorConfig?.startCommand,
       rootDirectory,
       options,
     });
@@ -1111,7 +1100,7 @@ export function getListenConfig(
   if (emulator === Emulators.APPHOSTING) {
     // A port set in the start command counts as the configured port.
     const apphosting = options.config.src.emulators?.apphosting;
-    const startCommand = apphosting?.startCommand || apphosting?.startCommandOverride || "";
+    const startCommand = apphosting?.startCommand || "";
     const startCommandPort = getStartCommandPort(startCommand);
     if (portVal && startCommandPort && portVal !== startCommandPort) {
       throw new FirebaseError(

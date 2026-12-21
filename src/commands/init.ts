@@ -73,11 +73,6 @@ let choices: {
     checked: false,
   },
   {
-    value: "extensions",
-    name: "Extensions: Set up an empty Extensions manifest",
-    checked: false,
-  },
-  {
     value: "database",
     name: "Realtime Database: Configure a security rules file for Realtime Database and (optionally) provision default instance",
     checked: false,

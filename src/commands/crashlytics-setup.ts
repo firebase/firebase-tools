@@ -14,11 +14,16 @@ import { Options } from "../options";
 
 export interface CrashlyticsSetupOptions extends Options {
   app?: string;
+  location?: string;
 }
 
 export const command = new Command("crashlytics:setup [appId]")
   .description("set up a Firebase web app for Crashlytics")
   .option("--app <appID>", "the app id of your Firebase app")
+  .option(
+    "--location <locationId>",
+    "region for configuring Crashlytics telemetry, for example 'us-east5' (default: 'global')",
+  )
   .before(requireAuth)
   .action(
     async (
