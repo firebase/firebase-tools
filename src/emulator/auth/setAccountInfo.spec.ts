@@ -21,6 +21,7 @@ import {
   TEST_PHONE_NUMBER_3,
   TEST_INVALID_PHONE_NUMBER,
   registerTenant,
+  fakeClaims,
 } from "./testing/helpers";
 
 describeAuthEmulator("accounts:update", ({ authApi, getClock }) => {
@@ -1096,6 +1097,78 @@ describeAuthEmulator("accounts:update", ({ authApi, getClock }) => {
       }),
     "google.com",
   );
+
+  it("should preserve email and emailVerified when unlinking password provider", async () => {
+    const email = "alice@example.com";
+    const password = "notasecret";
+    const user = await registerUser(authApi(), { email, password });
+
+    const googleIdToken = JSON.stringify(
+      fakeClaims({
+        sub: "12345",
+        email,
+        email_verified: true,
+      }),
+    );
+    await authApi()
+      .post("/identitytoolkit.googleapis.com/v1/accounts:signInWithIdp")
+      .query({ key: "fake-api-key" })
+      .send({
+        idToken: user.idToken,
+        postBody: `providerId=google.com&id_token=${encodeURIComponent(googleIdToken)}`,
+        requestUri: "http://localhost",
+        returnIdpCredential: true,
+      })
+      .then((res) => {
+        expectStatusCode(200, res);
+      });
+
+    await authApi()
+      .post("/identitytoolkit.googleapis.com/v1/accounts:update")
+      .query({ key: "fake-api-key" })
+      .send({ idToken: user.idToken, deleteProvider: [PROVIDER_PASSWORD] })
+      .then((res) => {
+        expectStatusCode(200, res);
+        expect(res.body.email).to.equal(email);
+        expect(res.body.emailVerified).to.be.true;
+        const providers = (res.body.providerUserInfo || []).map(
+          (info: ProviderUserInfo) => info.providerId,
+        );
+        expect(providers).to.eql(["google.com"]);
+      });
+
+    const accountInfo = await getAccountInfoByIdToken(authApi(), user.idToken);
+    expect(accountInfo.email).to.equal(email);
+    expect(accountInfo.emailVerified).to.be.true;
+    expect(await getSigninMethods(authApi(), email)).to.eql(["google.com"]);
+
+    await authApi()
+      .post("/identitytoolkit.googleapis.com/v1/accounts:signInWithPassword")
+      .query({ key: "fake-api-key" })
+      .send({ email, password })
+      .then((res) => {
+        expectStatusCode(400, res);
+        expect(res.body.error.message).to.equal("INVALID_PASSWORD");
+      });
+  });
+
+  it("should clear email and emailLinkSignin when deleting EMAIL attribute", async () => {
+    const email = "alice@example.com";
+    const { idToken } = await signInWithEmailLink(authApi(), email);
+
+    await authApi()
+      .post("/identitytoolkit.googleapis.com/v1/accounts:update")
+      .query({ key: "fake-api-key" })
+      .send({ idToken, deleteAttribute: ["EMAIL"] })
+      .then((res) => {
+        expectStatusCode(200, res);
+        expect(res.body).not.to.have.property("email");
+        expect(res.body).not.to.have.property("emailVerified");
+        expect(res.body.providerUserInfo || []).to.be.empty;
+      });
+
+    expect(await getSigninMethods(authApi(), email)).to.be.empty;
+  });
 
   it("should update user by localId when authenticated", async () => {
     const { localId } = await registerUser(authApi(), {
