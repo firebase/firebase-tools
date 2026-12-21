@@ -83,25 +83,34 @@ export class HubExport {
     if (!fileExistsSync(metadataPath)) {
       return undefined;
     }
-    const mdString = fs.readFileSync(metadataPath, "utf8");
-    if (!mdString.trim()) {
+    const recoveryHint =
+      "Back up the export directory and restore valid metadata, or omit both --import and --export-on-exit to start fresh.";
+    let mdString: string;
+    try {
+      mdString = fs.readFileSync(metadataPath, "utf8");
+    } catch (err: unknown) {
       throw new FirebaseError(
-        `Export metadata file ${metadataPath} is empty. Fix or remove it (or omit --import) to continue.`,
-        { exit: 1 },
+        `Unable to read export metadata file ${metadataPath}: ${getErrMsg(err)}. Check file permissions, or ${recoveryHint.charAt(0).toLowerCase()}${recoveryHint.slice(1)}`,
+        { exit: 1, original: getError(err) },
       );
+    }
+    if (!mdString.trim()) {
+      throw new FirebaseError(`Export metadata file ${metadataPath} is empty. ${recoveryHint}`, {
+        exit: 1,
+      });
     }
     let parsed: unknown;
     try {
       parsed = JSON.parse(mdString);
     } catch (err: unknown) {
       throw new FirebaseError(
-        `Unable to parse export metadata file ${metadataPath}: ${getErrMsg(err)}. Fix or remove it (or omit --import) to continue.`,
+        `Unable to parse export metadata file ${metadataPath}: ${getErrMsg(err)}. ${recoveryHint}`,
         { exit: 1, original: getError(err) },
       );
     }
     if (!isObject(parsed) || Array.isArray(parsed)) {
       throw new FirebaseError(
-        `Invalid export metadata file ${metadataPath}: expected a JSON object. Fix or remove it (or omit --import) to continue.`,
+        `Invalid export metadata file ${metadataPath}: expected a JSON object. ${recoveryHint}`,
         { exit: 1 },
       );
     }

@@ -2,18 +2,22 @@ import { expect } from "chai";
 import * as fs from "fs";
 import * as os from "os";
 import * as path from "path";
+import * as sinon from "sinon";
 
 import { FirebaseError } from "../error";
 import { HubExport } from "./hubExport";
 
 describe("HubExport", () => {
   let tmpDir: string;
+  let sandbox: sinon.SinonSandbox;
 
   beforeEach(() => {
+    sandbox = sinon.createSandbox();
     tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "hub-export-test-"));
   });
 
   afterEach(() => {
+    sandbox.restore();
     fs.rmSync(tmpDir, { recursive: true, force: true });
   });
 
@@ -70,8 +74,30 @@ describe("HubExport", () => {
       expect(caught).to.be.instanceOf(FirebaseError);
       const fbErr = caught as FirebaseError;
       expect(fbErr.message).to.include(`Unable to parse export metadata file ${metadataPath}`);
+      expect(fbErr.message).to.include("Back up the export directory");
       expect(fbErr.exit).to.equal(1);
       expect(fbErr.original).to.be.instanceOf(SyntaxError);
+    });
+
+    it("throws a FirebaseError with original error when firebase-export-metadata.json cannot be read", () => {
+      const metadataPath = path.join(tmpDir, HubExport.METADATA_FILE_NAME);
+      fs.writeFileSync(metadataPath, "{}");
+      const readErr = Object.assign(new Error("EACCES: permission denied"), { code: "EACCES" });
+      sandbox.stub(fs, "readFileSync").withArgs(metadataPath, "utf8").throws(readErr);
+
+      let caught: unknown;
+      try {
+        HubExport.readMetadata(tmpDir);
+      } catch (err: unknown) {
+        caught = err;
+      }
+
+      expect(caught).to.be.instanceOf(FirebaseError);
+      const fbErr = caught as FirebaseError;
+      expect(fbErr.message).to.include(`Unable to read export metadata file ${metadataPath}`);
+      expect(fbErr.message).to.include("EACCES: permission denied");
+      expect(fbErr.exit).to.equal(1);
+      expect(fbErr.original).to.equal(readErr);
     });
 
     for (const raw of ["null", "[]", '"string"', "123", "true"]) {
