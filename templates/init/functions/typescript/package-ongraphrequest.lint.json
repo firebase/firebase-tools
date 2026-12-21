@@ -26,7 +26,7 @@
     "eslint": "^8.57.0",
     "eslint-config-google": "^0.14.0",
     "eslint-plugin-import": "^2.25.4",
-    "firebase-functions-test": "^3.4.1",
+    "firebase-functions-test": "^4.0.0",
     "typescript": "^6.0.0"
   },
   "private": true

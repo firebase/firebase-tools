@@ -2,7 +2,7 @@ import { existsSync, readdirSync, statSync, readFileSync } from "fs-extra";
 import ignorePkg from "ignore";
 import * as _ from "lodash";
 import * as minimatch from "minimatch";
-import { join, relative, sep } from "path";
+import { join, relative, resolve, sep } from "path";
 import { FirebaseError, getErrMsg, getError } from "./error";
 
 export interface ReaddirRecursiveOpts {
@@ -126,6 +126,26 @@ async function readdirRecursiveHelper(options: {
 }
 
 /**
+ * Builds a matcher for `functions.ignore` style globs. A path is ignored if a glob
+ * matches it relative to `baseDir` or as given, so globs naming folders above
+ * `baseDir` keep matching.
+ */
+export function createIgnoreMatcher(baseDir: string, globs: string[]): (p: string) => boolean {
+  const mmopts = { matchBase: true, dot: true };
+  const rules = globs.map((glob) => new minimatch.Minimatch(glob, mmopts));
+  return (p: string) => {
+    const relPath = relative(resolve(baseDir), resolve(p));
+    // chokidar also tests the watched directory itself, which must never be ignored.
+    if (!relPath) {
+      return false;
+    }
+    return rules.some((rule) =>
+      rule.negate ? rule.match(relPath) && rule.match(p) : rule.match(relPath) || rule.match(p),
+    );
+  };
+}
+
+/**
  * Recursively read a directory.
  * @param options options object.
  * @return array of files that match.
@@ -133,10 +153,7 @@ async function readdirRecursiveHelper(options: {
 export async function readdirRecursive(
   options: ReaddirRecursiveOpts,
 ): Promise<ReaddirRecursiveFile[]> {
-  const mmopts = { matchBase: true, dot: true };
-  const ignoreRules = (options.ignoreStrings || []).map((glob) => {
-    return (p: string) => minimatch(p, glob, mmopts);
-  });
+  const isIgnored = createIgnoreMatcher(options.path, options.ignoreStrings || []);
   const filter = (targetPath: string, gitIgnoreStack: GitIgnoreState[] = []): boolean => {
     if (options.supportGitIgnore) {
       let ignored = false;
@@ -157,9 +174,7 @@ export async function readdirRecursive(
       }
       return ignored;
     }
-    return ignoreRules.some((rule) => {
-      return rule(targetPath);
-    });
+    return isIgnored(targetPath);
   };
 
   const initialGitIgnoreStack: GitIgnoreState[] = [];
