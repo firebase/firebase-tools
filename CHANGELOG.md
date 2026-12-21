@@ -1,2 +1,3 @@
 - Fixed `.env` values written by the CLI for function params and extensions being truncated at `#`, trimmed, split across lines, or joined to the previous line when read back.
 - Fixed `firebase deploy --only` running `predeploy` and `postdeploy` hooks for all functions codebases when deploying multiple functions from the same codebase. (#11475)
+- Fixed app detection searching the whole project for Android and iOS app IDs once per app folder, which made the MCP server run out of memory in folders holding many copies of an app, such as git worktrees. (#11843)

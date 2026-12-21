@@ -1,4 +1,6 @@
 import * as mockfs from "mock-fs";
+import * as fs from "fs-extra";
+import * as sinon from "sinon";
 import { expect } from "chai";
 import {
   extractAppIdentifiersFlutter,
@@ -1075,6 +1077,49 @@ describe("appUtils", () => {
         },
       ];
       expect(apps).to.have.deep.members(expected);
+    });
+
+    it("should search for Android and iOS app IDs once, however many app folders there are", async () => {
+      // A folder holding several copies of one app, as git worktrees do.
+      const copies = ["copy1", "copy2", "copy3"];
+      mockfs({
+        [testDir]: {
+          ...Object.fromEntries(
+            copies.map((c) => [
+              c,
+              { android: { src: { main: {} } }, ios: { "App.xcodeproj": {} } },
+            ]),
+          ),
+          "google-services.json": ANDROID_CONFIG_1,
+          "GoogleService-Info.plist": IOS_CONFIG_1,
+        },
+      });
+      const readFile = sinon.spy(fs, "readFile");
+      const readsOf = (name: string): number =>
+        readFile.getCalls().filter((c) => String(c.args[0]).endsWith(name)).length;
+
+      const apps = cleanUndefinedFields(
+        await detectApps(testDir).finally(() => readFile.restore()),
+      );
+
+      expect(apps).to.have.deep.members(
+        copies.flatMap((c) => [
+          {
+            platform: Platform.ANDROID,
+            directory: `${c}/android`,
+            appId: "1:123456789012:android:fakeapp1id",
+            bundleId: "com.fake.app1",
+          },
+          {
+            platform: Platform.IOS,
+            directory: `${c}/ios`,
+            appId: "1:123456789012:ios:abcdef1234567890abcdef",
+            bundleId: "com.fake.ios.app",
+          },
+        ]),
+      );
+      expect(readsOf("google-services.json")).to.equal(1);
+      expect(readsOf("GoogleService-Info.plist")).to.equal(1);
     });
   });
 
