@@ -1,2 +1,3 @@
 - Fixed `.env` values written by the CLI for function params and extensions being truncated at `#`, trimmed, split across lines, or joined to the previous line when read back.
 - Fixed `firebase deploy --only` running `predeploy` and `postdeploy` hooks for all functions codebases when deploying multiple functions from the same codebase. (#11475)
+- Fixed CPU not being recalculated when an existing 2nd gen function's memory changes without an explicit `cpu`, which caused deploys above 4GiB to fail. (#11492)
