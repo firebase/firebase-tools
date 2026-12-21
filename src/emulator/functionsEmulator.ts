@@ -299,6 +299,7 @@ export class FunctionsEmulator implements EmulatorInstance {
   // Keep a "generation number" for triggers so that we can disable functions
   // and reload them with a new name.
   private triggerGeneration = 0;
+  private disabledBackgroundTriggers: EmulatedTriggerRecord[] = [];
   private workerPools: Record<string, RuntimeWorkerPool>;
   private workQueue: WorkQueue;
   private logger = EmulatorLogger.forEmulator(Emulators.FUNCTIONS);
@@ -809,6 +810,10 @@ export class FunctionsEmulator implements EmulatorInstance {
       );
       return;
     }
+    this.disabledBackgroundTriggers = this.disabledBackgroundTriggers.filter(
+      (record) => record.backend.codebase !== emulatableBackend.codebase,
+    );
+
     // Before loading any triggers we need to make sure there are no 'stale' workers
     // in the pool that would cause us to run old code.
     if (this.debugMode) {
@@ -896,62 +901,7 @@ export class FunctionsEmulator implements EmulatorInstance {
           );
         }
       } else if (definition.eventTrigger) {
-        const service: string = getFunctionService(definition);
-        const key = this.getTriggerKey(definition);
-        const signature = getSignatureType(definition);
-
-        switch (service) {
-          case Constants.SERVICE_FIRESTORE:
-            added = await this.addFirestoreTrigger(
-              this.args.projectId,
-              key,
-              definition.eventTrigger,
-              signature,
-            );
-            break;
-          case Constants.SERVICE_REALTIME_DATABASE:
-            added = await this.addRealtimeDatabaseTrigger(
-              this.args.projectId,
-              definition.id,
-              key,
-              definition.eventTrigger,
-              signature,
-              definition.region,
-            );
-            break;
-          case Constants.SERVICE_PUBSUB:
-            added = await this.addPubsubTrigger(
-              definition.name,
-              key,
-              definition.eventTrigger,
-              signature,
-              definition.schedule,
-            );
-            break;
-          case Constants.SERVICE_EVENTARC:
-            added = await this.addEventarcTrigger(
-              this.args.projectId,
-              key,
-              definition.eventTrigger,
-            );
-            break;
-          case Constants.SERVICE_AUTH:
-            added = this.addAuthTrigger(this.args.projectId, key, definition.eventTrigger);
-            break;
-          case Constants.SERVICE_STORAGE:
-            added = this.addStorageTrigger(this.args.projectId, key, definition.eventTrigger);
-            break;
-          case Constants.SERVICE_FIREALERTS:
-            added = await this.addFirealertsTrigger(
-              this.args.projectId,
-              key,
-              definition.eventTrigger,
-            );
-            break;
-          default:
-            this.logger.log("DEBUG", `Unsupported trigger: ${JSON.stringify(definition)}`);
-            break;
-        }
+        added = await this.registerEventTrigger(definition);
       } else if (definition.blockingTrigger) {
         url = FunctionsEmulator.getHttpFunctionUrl(
           this.args.projectId,
@@ -966,22 +916,7 @@ export class FunctionsEmulator implements EmulatorInstance {
         );
       }
 
-      const ignored = !added;
-      this.addTriggerRecord(definition, { backend: emulatableBackend, ignored, url });
-
-      const triggerType = definition.httpsTrigger
-        ? "http"
-        : Constants.getServiceName(getFunctionService(definition));
-
-      if (ignored) {
-        const msg = `function ignored because the ${triggerType} emulator does not exist or is not running.`;
-        this.logger.logLabeled("BULLET", `functions[${definition.id}]`, msg);
-      } else {
-        const msg = url
-          ? `${clc.bold(triggerType)} function initialized (${url}).`
-          : `${clc.bold(triggerType)} function initialized.`;
-        this.logger.logLabeled("SUCCESS", `functions[${definition.id}]`, msg);
-      }
+      this.recordAndLogTrigger(definition, { backend: emulatableBackend, added, url });
     }
     // In debug mode, we eagerly start the runtime processes to allow debuggers to attach
     // before invoking a function.
@@ -1593,6 +1528,7 @@ export class FunctionsEmulator implements EmulatorInstance {
 
   setTriggersForTesting(triggers: EmulatedTriggerDefinition[], backend: EmulatableBackend) {
     this.triggers = {};
+    this.disabledBackgroundTriggers = [];
     triggers.forEach((def) => this.addTriggerRecord(def, { backend, ignored: false }));
   }
 
@@ -1971,6 +1907,76 @@ export class FunctionsEmulator implements EmulatorInstance {
     return worker;
   }
 
+  private async registerEventTrigger(definition: EmulatedTriggerDefinition): Promise<boolean> {
+    if (!definition.eventTrigger) {
+      return false;
+    }
+
+    const service: string = getFunctionService(definition);
+    const key = this.getTriggerKey(definition);
+    const signature = getSignatureType(definition);
+
+    switch (service) {
+      case Constants.SERVICE_FIRESTORE:
+        return this.addFirestoreTrigger(
+          this.args.projectId,
+          key,
+          definition.eventTrigger,
+          signature,
+        );
+      case Constants.SERVICE_REALTIME_DATABASE:
+        return this.addRealtimeDatabaseTrigger(
+          this.args.projectId,
+          definition.id,
+          key,
+          definition.eventTrigger,
+          signature,
+          definition.region,
+        );
+      case Constants.SERVICE_PUBSUB:
+        return this.addPubsubTrigger(
+          definition.name,
+          key,
+          definition.eventTrigger,
+          signature,
+          definition.schedule,
+        );
+      case Constants.SERVICE_EVENTARC:
+        return this.addEventarcTrigger(this.args.projectId, key, definition.eventTrigger);
+      case Constants.SERVICE_AUTH:
+        return this.addAuthTrigger(this.args.projectId, key, definition.eventTrigger);
+      case Constants.SERVICE_STORAGE:
+        return this.addStorageTrigger(this.args.projectId, key, definition.eventTrigger);
+      case Constants.SERVICE_FIREALERTS:
+        return this.addFirealertsTrigger(this.args.projectId, key, definition.eventTrigger);
+      default:
+        this.logger.log("DEBUG", `Unsupported trigger: ${JSON.stringify(definition)}`);
+        return false;
+    }
+  }
+
+  private recordAndLogTrigger(
+    definition: EmulatedTriggerDefinition,
+    opts: { backend: EmulatableBackend; added: boolean; url?: string },
+  ): void {
+    const ignored = !opts.added;
+    this.addTriggerRecord(definition, { backend: opts.backend, ignored, url: opts.url });
+
+    const triggerType = definition.httpsTrigger
+      ? "http"
+      : Constants.getServiceName(getFunctionService(definition));
+
+    if (ignored) {
+      const msg = `function ignored because the ${triggerType} emulator does not exist or is not running.`;
+      this.logger.logLabeled("BULLET", `functions[${definition.id}]`, msg);
+    } else {
+      const msg = opts.url
+        ? `${clc.bold(triggerType)} function initialized (${opts.url}).`
+        : `${clc.bold(triggerType)} function initialized.`;
+      this.logger.logLabeled("SUCCESS", `functions[${definition.id}]`, msg);
+    }
+  }
+
   async disableBackgroundTriggers() {
     Object.values(this.triggers).forEach((record) => {
       if (record.def.eventTrigger && record.enabled) {
@@ -1980,10 +1986,38 @@ export class FunctionsEmulator implements EmulatorInstance {
           "function temporarily disabled.",
         );
         record.enabled = false;
+        this.disabledBackgroundTriggers.push(record);
       }
     });
 
     await this.workQueue.flush();
+  }
+
+  /**
+   * Re-enables temporarily disabled background triggers under a new generation
+   * key without re-running source discovery or refreshing worker pools.
+   */
+  async enableBackgroundTriggers(): Promise<void> {
+    if (this.disabledBackgroundTriggers.length === 0) {
+      return;
+    }
+
+    const toEnable = this.disabledBackgroundTriggers.splice(0);
+    this.triggerGeneration++;
+
+    for (let i = 0; i < toEnable.length; i++) {
+      const record = toEnable[i];
+      try {
+        const added = await this.registerEventTrigger(record.def);
+        this.recordAndLogTrigger(record.def, {
+          backend: record.backend,
+          added,
+        });
+      } catch (err: unknown) {
+        this.disabledBackgroundTriggers.unshift(...toEnable.slice(i));
+        throw err;
+      }
+    }
   }
 
   async reloadTriggers() {
