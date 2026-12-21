@@ -351,6 +351,9 @@ async function getTokensFromAuthorizationCode(
     } else {
       logger.debug("Token Fetch Error");
     }
+    if (err instanceof FirebaseError && !err.context && err.original) {
+      throw err;
+    }
     throw invalidCredentialError();
   }
   if (!res.body.access_token && !res.body.refresh_token) {
@@ -533,7 +536,10 @@ export async function loginRemotelyComplete(
       tokens: tokens,
       scopes: SCOPES,
     };
-  } catch (e) {
+  } catch (e: unknown) {
+    if (e instanceof FirebaseError && !e.context && e.original) {
+      throw e;
+    }
     throw new FirebaseError("Unable to authenticate using the provided code. Please try again.");
   }
 }
@@ -776,6 +782,21 @@ function logoutCurrentSession(refreshToken: string) {
   deleteAccount(account);
 }
 
+function isInvalidScopeError(err: unknown): boolean {
+  if (!err || typeof err !== "object") {
+    return false;
+  }
+  const ctx = (err as { context?: unknown }).context;
+  if (!ctx || typeof ctx !== "object") {
+    return false;
+  }
+  const body = (ctx as { body?: unknown }).body;
+  if (!body || typeof body !== "object") {
+    return false;
+  }
+  return (body as { error?: unknown }).error === "invalid_scope";
+}
+
 async function refreshTokens(
   refreshToken: string,
   authScopes: string[],
@@ -836,8 +857,8 @@ async function refreshTokens(
     }
 
     return lastAccessToken;
-  } catch (err: any) {
-    if (err?.context?.body?.error === "invalid_scope") {
+  } catch (err: unknown) {
+    if (isInvalidScopeError(err)) {
       throw new FirebaseError(
         "This command requires new authorization scopes not granted to your current session. Please run " +
           clc.bold("firebase login --reauth") +
@@ -846,6 +867,9 @@ async function refreshTokens(
           clc.bold("firebase login:ci"),
         { exit: 1 },
       );
+    }
+    if (err instanceof FirebaseError) {
+      throw err;
     }
 
     throw invalidCredentialError();

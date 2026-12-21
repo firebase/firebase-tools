@@ -2,11 +2,13 @@ import { expect } from "chai";
 import * as http from "http";
 import { AddressInfo } from "net";
 import { Gaxios, GaxiosOptions } from "gaxios";
-import { GoogleAuthOptions } from "google-auth-library";
+import { GoogleAuth, GoogleAuthOptions } from "google-auth-library";
 import * as nock from "nock";
+import * as sinon from "sinon";
 
 import { noKeepAliveAgent } from "./apiv2";
-import { authClientOptions } from "./requireAuth";
+import { FirebaseError } from "./error";
+import { authClientOptions, requireAuth } from "./requireAuth";
 
 function getTransporterOptions(options: GoogleAuthOptions): GaxiosOptions | undefined {
   return options.clientOptions && "transporterOptions" in options.clientOptions
@@ -105,6 +107,57 @@ describe("requireAuth", () => {
 
         expect(tunnels).to.deep.equal(["oauth2.example.test:443"]);
       });
+    });
+  });
+
+  describe("autoAuth error handling", () => {
+    const sandbox = sinon.createSandbox();
+    let savedFirebaseToken: string | undefined;
+
+    beforeEach(() => {
+      savedFirebaseToken = process.env.FIREBASE_TOKEN;
+      delete process.env.FIREBASE_TOKEN;
+    });
+
+    afterEach(() => {
+      if (savedFirebaseToken === undefined) {
+        delete process.env.FIREBASE_TOKEN;
+      } else {
+        process.env.FIREBASE_TOKEN = savedFirebaseToken;
+      }
+      sandbox.restore();
+    });
+
+    it("surfaces SSL/TLS certificate errors with NODE_EXTRA_CA_CERTS guidance", async () => {
+      const tlsErr = Object.assign(new Error("self-signed certificate in certificate chain"), {
+        code: "SELF_SIGNED_CERT_IN_CHAIN",
+      });
+      sandbox.stub(GoogleAuth.prototype, "getAccessToken").rejects(tlsErr);
+
+      const err = await requireAuth({}).then(
+        () => expect.fail("requireAuth should have failed"),
+        (e: FirebaseError) => e,
+      );
+
+      expect(err).to.be.instanceOf(FirebaseError);
+      expect(err.message).to.include("Failed to authenticate: SSL/TLS certificate error");
+      expect(err.message).to.include("NODE_EXTRA_CA_CERTS");
+      expect(err.message).to.not.include("have you run");
+      expect(err.original).to.equal(tlsErr);
+    });
+
+    it("falls back to login prompt message for non-TLS autoAuth failures", async () => {
+      const credErr = new Error("Could not load the default credentials");
+      sandbox.stub(GoogleAuth.prototype, "getAccessToken").rejects(credErr);
+
+      const err = await requireAuth({}).then(
+        () => expect.fail("requireAuth should have failed"),
+        (e: FirebaseError) => e,
+      );
+
+      expect(err).to.be.instanceOf(FirebaseError);
+      expect(err.message).to.include("Failed to authenticate, have you run");
+      expect(err.original).to.equal(credErr);
     });
   });
 });

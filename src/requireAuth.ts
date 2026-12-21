@@ -146,10 +146,17 @@ export async function requireAuth(options: any, skipAutoAuth = false): Promise<s
   } else {
     try {
       return await autoAuth(options, options.authScopes);
-    } catch (e: any) {
+    } catch (e: unknown) {
+      const original = e instanceof Error ? e : undefined;
+      if (apiv2.isTlsCertificateError(e)) {
+        throw new FirebaseError(
+          apiv2.tlsCertificateErrorMessage("Failed to authenticate", original),
+          { original },
+        );
+      }
       throw new FirebaseError(
         `Failed to authenticate, have you run ${clc.bold("firebase login")}?`,
-        { original: e },
+        { original },
       );
     }
   }
