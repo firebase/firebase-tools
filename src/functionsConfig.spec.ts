@@ -72,15 +72,24 @@ describe("config.getFirebaseConfig", () => {
       .get(`/v1beta1/projects/${FAKE_PROJECT_ID}/adminSdkConfig`)
       .reply(404, { error: { message: "Requested entity was not found." } });
 
-    const err = await expect(functionsConfig.getFirebaseConfig({ project: FAKE_PROJECT_ID })).to.be
-      .rejected;
+    let caught: unknown;
+    try {
+      await functionsConfig.getFirebaseConfig({ project: FAKE_PROJECT_ID });
+    } catch (err: unknown) {
+      caught = err;
+    }
 
-    expect(err).to.be.instanceOf(FirebaseError);
-    expect(err.status).to.eq(404);
-    expect(err.message).to.contain(`firebase projects:addfirebase ${FAKE_PROJECT_ID}`);
+    expect(caught).to.be.instanceOf(FirebaseError);
+    if (!(caught instanceof FirebaseError)) {
+      throw caught;
+    }
+    expect(caught.status).to.eq(404);
+    expect(caught.exit).to.eq(1);
+    expect(caught.original).to.be.instanceOf(FirebaseError);
+    expect(caught.message).to.contain(`firebase projects:addfirebase ${FAKE_PROJECT_ID}`);
     // getFirebaseConfig also backs functions:delete, functions:export and ext:*,
     // so the message must not be phrased as a deploy failure.
-    expect(err.message).to.not.contain("deploy");
+    expect(caught.message).to.not.contain("deploy");
   });
 
   it("should rethrow non-404 errors as-is", async () => {
