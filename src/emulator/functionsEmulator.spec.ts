@@ -232,11 +232,20 @@ describe("FunctionsEmulator --inspect-functions with extensions", () => {
     });
   }
 
+  let origFirepitVersion: string | undefined;
+
   beforeEach(() => {
     sandbox = sinon.createSandbox();
+    origFirepitVersion = process.env.FIREPIT_VERSION;
+    delete process.env.FIREPIT_VERSION;
   });
 
   afterEach(async () => {
+    if (origFirepitVersion === undefined) {
+      delete process.env.FIREPIT_VERSION;
+    } else {
+      process.env.FIREPIT_VERSION = origFirepitVersion;
+    }
     sandbox.restore();
     if (emu) {
       await emu.stop();
@@ -290,7 +299,7 @@ describe("FunctionsEmulator --inspect-functions with extensions", () => {
     await emu.startNode(extBackend, {});
     await emu.startNode(fnBackend, {});
 
-    expect(portStub.callCount).to.equal(1);
+    expect(portStub.calledOnceWithExactly({ port: 9229 })).to.be.true;
     const extSpawnArgs = spawnStub.firstCall.args[1] as string[];
     const fnSpawnArgs = spawnStub.secondCall.args[1] as string[];
     expect(extSpawnArgs.some((arg) => arg.startsWith("--inspect="))).to.be.false;
@@ -300,8 +309,9 @@ describe("FunctionsEmulator --inspect-functions with extensions", () => {
   it("attaches an explicit debug port only to the functions codebase", async () => {
     const extBackend = createExtensionBackend();
     const fnBackend = createFunctionsBackend();
-    emu = createEmulator([extBackend, fnBackend], 9229);
+    emu = createEmulator([extBackend, fnBackend], 9235);
 
+    const portStub = sandbox.stub(portfinder, "getPortPromise");
     const fakeChild = new EventEmitter() as childProcess.ChildProcess;
     fakeChild.stdout = new PassThrough();
     fakeChild.stderr = new PassThrough();
@@ -310,10 +320,11 @@ describe("FunctionsEmulator --inspect-functions with extensions", () => {
     await emu.startNode(extBackend, {});
     await emu.startNode(fnBackend, {});
 
+    expect(portStub.called).to.be.false;
     const extSpawnArgs = spawnStub.firstCall.args[1] as string[];
     const fnSpawnArgs = spawnStub.secondCall.args[1] as string[];
     expect(extSpawnArgs.some((arg) => arg.startsWith("--inspect="))).to.be.false;
-    expect(fnSpawnArgs).to.include("--inspect=127.0.0.1:9229");
+    expect(fnSpawnArgs).to.include("--inspect=127.0.0.1:9235");
   });
 
   it("eagerly starts debug runtimes only for non-extension backends in loadTriggers", async () => {
@@ -371,5 +382,45 @@ describe("FunctionsEmulator --inspect-functions with extensions", () => {
       functionTarget: "helloWorld",
       functionSignature: "http",
     });
+  });
+
+  it("isolates worker pools and triggers when an extension instance ID matches a functions codebase name", async () => {
+    const extBackend = createExtensionBackend("default");
+    const fnBackend = createFunctionsBackend("default");
+    emu = createEmulator([extBackend, fnBackend], 9229);
+
+    sandbox
+      .stub(EmulatorRegistry, "getInfo")
+      .withArgs(Emulators.FUNCTIONS)
+      .returns({ name: Emulators.FUNCTIONS, host: "127.0.0.1", port: 5001 });
+    sandbox.stub(emu, "startRuntime").resolves();
+    await emu.loadTriggers(extBackend, true);
+    await emu.loadTriggers(fnBackend, true);
+
+    sandbox.stub(RuntimeWorkerPool.prototype, "readyForWork").returns(true);
+    const selectedPools: RuntimeWorkerPool[] = [];
+    const submitStub = sandbox
+      .stub(RuntimeWorkerPool.prototype, "submitRequest")
+      .callsFake(function (this: RuntimeWorkerPool, _triggerId, _req, resp: http.ServerResponse) {
+        selectedPools.push(this);
+        resp.statusCode = 200;
+        resp.end("ok");
+        return Promise.resolve();
+      });
+
+    const app = emu.createHubServer();
+    await supertest(app).post("/demo-project/us-central1/helloWorld").send({}).expect(200);
+    await supertest(app)
+      .post("/demo-project/us-central1/ext-default-generateResizedImage")
+      .send({})
+      .expect(200);
+
+    expect(submitStub.callCount).to.equal(2);
+    expect(selectedPools[0]).to.not.equal(selectedPools[1]);
+    expect(submitStub.firstCall.args[4]).to.deep.equal({
+      functionTarget: "helloWorld",
+      functionSignature: "http",
+    });
+    expect(submitStub.secondCall.args[4]).to.be.undefined;
   });
 });

@@ -349,11 +349,17 @@ export class FunctionsEmulator implements EmulatorInstance {
     this.workerPools = {};
     for (const backend of this.staticBackends) {
       const pool = new RuntimeWorkerPool(this.getExecutionMode(backend));
-      this.workerPools[backend.codebase] = pool;
+      this.workerPools[this.getWorkerPoolKey(backend)] = pool;
     }
     this.workQueue = new WorkQueue(
       this.debugMode ? FunctionsExecutionMode.SEQUENTIAL : FunctionsExecutionMode.AUTO,
     );
+  }
+
+  private getWorkerPoolKey(backend: EmulatableBackend): string {
+    return backend.extensionInstanceId
+      ? `extension:${backend.extensionInstanceId}`
+      : `codebase:${backend.codebase}`;
   }
 
   private shouldDebugBackend(backend: EmulatableBackend): boolean {
@@ -379,16 +385,17 @@ export class FunctionsEmulator implements EmulatorInstance {
       );
       for (const backend of this.dynamicBackends) {
         backend.env = { ...credentialEnv, ...backend.env };
-        if (this.workerPools[backend.codebase]) {
+        const poolKey = this.getWorkerPoolKey(backend);
+        if (this.workerPools[poolKey]) {
           // Make sure we don't have stale workers.
           if (this.shouldDebugBackend(backend)) {
-            this.workerPools[backend.codebase].exit();
+            this.workerPools[poolKey].exit();
           } else {
-            this.workerPools[backend.codebase].refresh();
+            this.workerPools[poolKey].refresh();
           }
         } else {
           const pool = new RuntimeWorkerPool(this.getExecutionMode(backend));
-          this.workerPools[backend.codebase] = pool;
+          this.workerPools[poolKey] = pool;
         }
         // They need to be force loaded because otherwise
         // changes in parameters that don't otherwise affect the
@@ -532,7 +539,7 @@ export class FunctionsEmulator implements EmulatorInstance {
 
   async sendRequest(trigger: EmulatedTriggerDefinition, body?: any) {
     const record = this.getTriggerRecordByKey(this.getTriggerKey(trigger));
-    const pool = this.workerPools[record.backend.codebase];
+    const pool = this.workerPools[this.getWorkerPoolKey(record.backend)];
     if (!pool.readyForWork(trigger.id, record.backend.runtime)) {
       try {
         await this.startRuntime(record.backend, trigger);
@@ -821,17 +828,18 @@ export class FunctionsEmulator implements EmulatorInstance {
     }
     // Before loading any triggers we need to make sure there are no 'stale' workers
     // in the pool that would cause us to run old code.
+    const poolKey = this.getWorkerPoolKey(emulatableBackend);
     if (this.shouldDebugBackend(emulatableBackend)) {
       // Kill the workerPool. This should clean up all inspectors connected to the debug port.
-      this.workerPools[emulatableBackend.codebase].exit();
+      this.workerPools[poolKey].exit();
     } else {
-      this.workerPools[emulatableBackend.codebase].refresh();
+      this.workerPools[poolKey].refresh();
     }
 
     // Remove any old trigger definitions
     const toRemove = Object.keys(this.triggers).filter((recordKey) => {
       const record = this.getTriggerRecordByKey(recordKey);
-      if (record.backend.codebase !== emulatableBackend.codebase) {
+      if (this.getWorkerPoolKey(record.backend) !== poolKey) {
         // Order is important here. This needs to go before any other checks.
         // We are only loading one codebase, don't delete triggers from another.
         return false;
@@ -1975,7 +1983,7 @@ export class FunctionsEmulator implements EmulatorInstance {
       ref: backend.extensionVersion?.ref,
     };
 
-    const pool = this.workerPools[backend.codebase];
+    const pool = this.workerPools[this.getWorkerPoolKey(backend)];
     const worker = pool.addWorker(trigger, runtime, extensionLogInfo, backend.runtime);
     await worker.waitForSocketReady();
     return worker;
@@ -2094,7 +2102,7 @@ export class FunctionsEmulator implements EmulatorInstance {
     // a socketPath (IPC socket) instead of consuming yet another port which is probably faster as well.
     this.logger.log("DEBUG", `[functions] Got req.url=${req.url}, mapping to path=${path}`);
 
-    const pool = this.workerPools[record.backend.codebase];
+    const pool = this.workerPools[this.getWorkerPoolKey(record.backend)];
     if (!pool.readyForWork(trigger.id, record.backend.runtime)) {
       try {
         await this.startRuntime(record.backend, trigger);
