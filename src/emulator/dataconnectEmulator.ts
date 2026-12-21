@@ -230,9 +230,7 @@ export class DataConnectEmulator implements EmulatorInstance {
 
   async exportData(exportPath: string): Promise<void> {
     if (this.postgresServer) {
-      await this.postgresServer.exportData(
-        path.join(this.args.config.path(exportPath), "postgres.tar.gz"),
-      );
+      await this.postgresServer.exportData(path.resolve(exportPath, "postgres.tar.gz"));
     } else {
       throw new FirebaseError(
         "The SQL Connect emulator is currently connected to a separate Postgres instance. Export is not supported.",
