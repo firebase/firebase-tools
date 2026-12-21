@@ -24,6 +24,7 @@ export const command = new Command("crashlytics:setup [appId]")
     "--location <locationId>",
     "region for configuring Crashlytics telemetry, for example 'us-east5' (default: 'global')",
   )
+  .withForce("automatically continue without prompting for confirmation")
   .before(requireAuth)
   .action(
     async (
