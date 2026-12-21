@@ -1,23 +1,18 @@
 import { McpContext, ServerFeature } from "../types";
 import { ServerPrompt } from "../prompt";
-import { corePrompts } from "./core";
-import { dataconnectPrompts } from "./dataconnect";
 import { crashlyticsPrompts } from "./crashlytics";
-import { apptestingPrompts } from "./apptesting";
-import { firestorePrompts } from "./firestore";
-import { storagePrompts } from "./storage";
 
 const prompts: Record<ServerFeature, ServerPrompt[]> = {
-  core: namespacePrompts(corePrompts, "core"),
-  firestore: namespacePrompts(firestorePrompts, "firestore"),
-  storage: namespacePrompts(storagePrompts, "storage"),
-  dataconnect: namespacePrompts(dataconnectPrompts, "dataconnect"),
+  core: [],
+  firestore: [],
+  storage: [],
+  dataconnect: [],
   auth: [],
   messaging: [],
   functions: [],
   remoteconfig: [],
   crashlytics: namespacePrompts(crashlyticsPrompts, "crashlytics"),
-  apptesting: namespacePrompts(apptestingPrompts, "apptesting"),
+  apptesting: [],
   apphosting: [],
   database: [],
   developerknowledge: [],
