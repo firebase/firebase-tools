@@ -53,8 +53,11 @@ describe("spendCaps", () => {
   let logBulletStub: sinon.SinonStub;
   let logSuccessStub: sinon.SinonStub;
   let logWarningStub: sinon.SinonStub;
+  let prevNonInteractive: boolean;
 
   beforeEach(() => {
+    prevNonInteractive = promptImport.isNonInteractive();
+    promptImport.setNonInteractive(false);
     getProjectBillingInfoStub = sinon.stub(cloudbilling, "getProjectBillingInfo");
     getBillingAccountStub = sinon.stub(cloudbilling, "getBillingAccount");
     getFirebaseProjectStub = sinon.stub(projects, "getFirebaseProject");
@@ -68,6 +71,7 @@ describe("spendCaps", () => {
   });
 
   afterEach(() => {
+    promptImport.setNonInteractive(prevNonInteractive);
     sinon.restore();
   });
 
