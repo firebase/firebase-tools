@@ -8,6 +8,7 @@ import * as fs from "fs-extra";
 
 import * as downloadableEmulators from "./downloadableEmulators";
 import * as commandUtils from "./commandUtils";
+import { EmulatorLogger } from "./emulatorLogger";
 import { Emulators } from "./types";
 import * as emulatorUpdateDetails from "./downloadableEmulatorInfo.json";
 import * as utils from "../utils";
@@ -189,11 +190,36 @@ describe("downloadDetails", () => {
     it("should not enforce the Java 21 gate on Pub/Sub via requiresJava", () => {
       expect(downloadableEmulators.requiresJava(Emulators.PUBSUB)).to.be.false;
     });
+
+    it("should forward --local_connection_string for the Data Connect emulator when provided", () => {
+      const connStr = "postgres://127.0.0.1:5432/mydb?sslmode=disable";
+      const cmd = downloadableEmulators._getCommand(Emulators.DATACONNECT, {
+        listen: "127.0.0.1:9399",
+        config_dir: "/workspace/dataconnect",
+        local_connection_string: connStr,
+      });
+
+      expect(cmd.args).to.include(`--local_connection_string=${connStr}`);
+    });
+
+    it("should omit --local_connection_string for the Data Connect emulator when undefined", () => {
+      const cmd = downloadableEmulators._getCommand(Emulators.DATACONNECT, {
+        listen: "127.0.0.1:9399",
+        config_dir: "/workspace/dataconnect",
+        local_connection_string: undefined,
+      });
+
+      expect(cmd.args.some((arg) => arg.startsWith("--local_connection_string="))).to.be.false;
+    });
   });
 
   describe("start", () => {
     afterEach(() => {
-      for (const emulator of [Emulators.PUBSUB, Emulators.FIRESTORE] as const) {
+      for (const emulator of [
+        Emulators.PUBSUB,
+        Emulators.FIRESTORE,
+        Emulators.DATACONNECT,
+      ] as const) {
         const details = downloadableEmulators.get(emulator);
         details.instance = null;
         details.stdout = null;
@@ -258,6 +284,45 @@ describe("downloadDetails", () => {
         "-XX:UseAVX=2",
       ]);
       expect(spawnOpts.env?.CLOUD_PUBSUB_EMULATOR_OPTS).to.be.undefined;
+    });
+
+    it("should redact credentials from --local_connection_string in debug startup logs", async () => {
+      const logStub = sandbox.stub(EmulatorLogger.prototype, "log");
+      stubSpawn();
+
+      await downloadableEmulators.start(Emulators.DATACONNECT, {
+        listen: "127.0.0.1:9399",
+        config_dir: "/workspace/dataconnect",
+        local_connection_string:
+          "postgres://alice:supersecret@127.0.0.1:5433/appdb?password=querysecret&sslmode=disable",
+      });
+
+      const debugMessages = logStub.getCalls().map((c) => String(c.args[1]));
+      const startMsg = debugMessages.find((m) => m.includes("Starting") && m.includes("command"));
+      expect(startMsg).to.be.a("string");
+      expect(startMsg).to.include("REDACTED");
+      for (const msg of debugMessages) {
+        expect(msg).to.not.include("supersecret");
+        expect(msg).to.not.include("querysecret");
+      }
+    });
+
+    it("should redact unparseable --local_connection_string values in debug startup logs", async () => {
+      const logStub = sandbox.stub(EmulatorLogger.prototype, "log");
+      stubSpawn();
+
+      await downloadableEmulators.start(Emulators.DATACONNECT, {
+        listen: "127.0.0.1:9399",
+        config_dir: "/workspace/dataconnect",
+        local_connection_string: "not-a-valid-url?password=supersecret",
+      });
+
+      const debugMessages = logStub.getCalls().map((c) => String(c.args[1]));
+      const startMsg = debugMessages.find((m) => m.includes("Starting") && m.includes("command"));
+      expect(startMsg).to.include("--local_connection_string=REDACTED");
+      for (const msg of debugMessages) {
+        expect(msg).to.not.include("supersecret");
+      }
     });
   });
 });
