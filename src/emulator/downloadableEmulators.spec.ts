@@ -6,6 +6,7 @@ import { PassThrough } from "stream";
 import * as sinon from "sinon";
 import * as fs from "fs-extra";
 
+import { EmulatorLogger } from "./emulatorLogger";
 import * as downloadableEmulators from "./downloadableEmulators";
 import * as commandUtils from "./commandUtils";
 import { Emulators } from "./types";
@@ -193,7 +194,7 @@ describe("downloadDetails", () => {
 
   describe("start", () => {
     afterEach(() => {
-      for (const emulator of [Emulators.PUBSUB, Emulators.FIRESTORE] as const) {
+      for (const emulator of [Emulators.DATABASE, Emulators.PUBSUB, Emulators.FIRESTORE] as const) {
         const details = downloadableEmulators.get(emulator);
         details.instance = null;
         details.stdout = null;
@@ -258,6 +259,44 @@ describe("downloadDetails", () => {
         "-XX:UseAVX=2",
       ]);
       expect(spawnOpts.env?.CLOUD_PUBSUB_EMULATOR_OPTS).to.be.undefined;
+    });
+
+    it("should not forward auto_download to _getCommand or log unsupported arg warnings", async () => {
+      const logSpy = sandbox.spy(EmulatorLogger.prototype, "log");
+      const spawnStub = stubSpawn();
+
+      await downloadableEmulators.start(Emulators.DATABASE, {
+        port: 9000,
+        host: "127.0.0.1",
+        auto_download: true,
+      });
+
+      const spawnArgs = spawnStub.firstCall.args[1] as string[];
+      expect(spawnArgs).to.not.include("--auto_download");
+      const unsupportedArgLogs = logSpy
+        .getCalls()
+        .filter((call) => String(call.args[1]).includes("Ignoring unsupported arg"));
+      expect(unsupportedArgLogs).to.be.empty;
+    });
+  });
+
+  describe("pickDefinedArgs", () => {
+    it("should pick only specified keys whose values are defined", () => {
+      const result = downloadableEmulators.pickDefinedArgs(
+        {
+          port: 9000,
+          host: undefined,
+          projectId: "demo-2",
+          auto_download: true,
+        },
+        ["port", "host", "auto_download"],
+      );
+
+      expect(result).to.deep.equal({
+        port: 9000,
+        auto_download: true,
+      });
+      expect(Object.keys(result)).to.not.include("host");
     });
   });
 });

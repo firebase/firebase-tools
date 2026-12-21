@@ -7,6 +7,7 @@ import * as sinon from "sinon";
 
 import * as downloadableEmulators from "./downloadableEmulators";
 import { FirestoreEmulator } from "./firestoreEmulator";
+import { Emulators } from "./types";
 import * as utils from "../utils";
 
 /** Returns the emulator's rules watcher, failing the test if it was not created. */
@@ -19,12 +20,13 @@ function rulesWatcherOf(emulator: FirestoreEmulator): FSWatcher {
 describe("FirestoreEmulator", () => {
   const sandbox = sinon.createSandbox();
   let logLabeledWarningStub: sinon.SinonStub;
+  let startStub: sinon.SinonStub;
   let tmpDir: string;
   let rulesPath: string;
   let emulator: FirestoreEmulator | undefined;
 
   beforeEach(() => {
-    sandbox.stub(downloadableEmulators, "start").resolves();
+    startStub = sandbox.stub(downloadableEmulators, "start").resolves();
     sandbox.stub(downloadableEmulators, "stop").resolves();
     logLabeledWarningStub = sandbox.stub(utils, "logLabeledWarning");
     tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "firestore-emulator-spec-"));
@@ -83,5 +85,26 @@ describe("FirestoreEmulator", () => {
     await emulator.stop();
 
     expect(closeSpy).to.have.been.calledOnce;
+  });
+
+  it("omits unsupported wrapper args when starting downloadable emulator", async () => {
+    emulator = new FirestoreEmulator({
+      port: 8080,
+      host: "127.0.0.1",
+      project_id: "demo-test",
+      auto_download: true,
+      single_project_mode: true,
+      single_project_mode_error: false,
+    });
+
+    await emulator.start();
+
+    expect(startStub).to.have.been.calledOnceWithExactly(Emulators.FIRESTORE, {
+      port: 8080,
+      host: "127.0.0.1",
+      project_id: "demo-test",
+      auto_download: true,
+      single_project_mode: true,
+    });
   });
 });
