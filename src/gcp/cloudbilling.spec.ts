@@ -316,4 +316,47 @@ describe("cloudbilling", () => {
       expect(checkBillingEnabledStub.callCount).to.equal(2);
     });
   });
+
+  describe("getProjectBillingInfo", () => {
+    it("should return full billing info including billingAccountName", async () => {
+      nock(cloudbillingOrigin())
+        .get(`/v1/projects/${PROJECT_ID}/billingInfo`)
+        .matchHeader("x-goog-user-project", PROJECT_ID)
+        .reply(200, {
+          billingEnabled: true,
+          billingAccountName: "billingAccounts/012345-6789AB-CDEF01",
+        });
+
+      const info = await cloudbilling.getProjectBillingInfo(PROJECT_ID);
+
+      expect(info).to.deep.equal({
+        billingEnabled: true,
+        billingAccountName: "billingAccounts/012345-6789AB-CDEF01",
+      });
+      expect(nock.isDone()).to.be.true;
+    });
+  });
+
+  describe("getBillingAccount", () => {
+    it("should fetch a billing account including currencyCode", async () => {
+      nock(cloudbillingOrigin())
+        .get("/v1/billingAccounts/012345-6789AB-CDEF01")
+        .matchHeader("x-goog-user-project", PROJECT_ID)
+        .reply(200, {
+          name: "billingAccounts/012345-6789AB-CDEF01",
+          open: "true",
+          displayName: "My Billing Account",
+          masterBillingAccount: "",
+          currencyCode: "USD",
+        });
+
+      const account = await cloudbilling.getBillingAccount(
+        "billingAccounts/012345-6789AB-CDEF01",
+        PROJECT_ID,
+      );
+
+      expect(account.currencyCode).to.equal("USD");
+      expect(nock.isDone()).to.be.true;
+    });
+  });
 });

@@ -9,7 +9,11 @@ export {
   RequiredInfo as FirestoreInfo,
   actuate as firestoreActuate,
 } from "./firestore";
-export { askQuestions as functionsAskQuestions, actuate as functionsActuate } from "./functions";
+export {
+  askQuestions as functionsAskQuestions,
+  actuate as functionsActuate,
+  postSetup as functionsPostSetup,
+} from "./functions";
 export {
   askQuestions as hostingAskQuestions,
   actuate as hostingActuate,

@@ -4,7 +4,9 @@ import { expect } from "chai";
 import * as promptImport from "../../prompt";
 import { Config } from "../../config";
 import { Setup } from "..";
-import { actuate, askQuestions } from "./functions";
+import { actuate, askQuestions, postSetup } from "./functions";
+import * as billingbudgets from "../../gcp/billingbudgets";
+import * as spendCaps from "./spendCaps";
 import { Options } from "../../options";
 import { RC } from "../../rc";
 import * as experiments from "../../experiments";
@@ -429,6 +431,30 @@ describe("functions", () => {
           `${TEST_SOURCE_DEFAULT}/index.js`,
           `${TEST_SOURCE_DEFAULT}/.gitignore`,
         ]);
+      });
+    });
+  });
+
+  describe("postSetup", () => {
+    it("prompts for a Cloud Functions spend cap", async () => {
+      const promptSpendCapStub = sandbox.stub(spendCaps, "promptSpendCap").resolves();
+      const setup: Setup = {
+        config: {},
+        rcfile: { projects: { default: "test-project" }, targets: {}, etags: {} },
+        instructions: [],
+        projectId: "test-project",
+        projectNumber: "123456",
+      };
+
+      await postSetup(setup, emptyConfig, options);
+
+      expect(promptSpendCapStub).to.have.been.calledOnceWithExactly({
+        setup,
+        options,
+        serviceId: billingbudgets.SPEND_CAP_SERVICE_IDS.CLOUD_FUNCTIONS,
+        serviceName: "Cloud Run functions (Functions)",
+        serviceLabel: "Cloud Functions",
+        logPrefix: "functions",
       });
     });
   });
