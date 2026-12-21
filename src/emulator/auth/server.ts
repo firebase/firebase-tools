@@ -642,6 +642,8 @@ function validateAndFixRestMappingRequestBody(
   return result;
 }
 
+const MAP_KEY_FIELDS = new Set(["testPhoneNumbers"]);
+
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 function convertKeysToCamelCase(body: any): any {
   if (body == null || typeof body !== "object") return body;
@@ -653,7 +655,21 @@ function convertKeysToCamelCase(body: any): any {
   for (const key of Object.keys(body)) {
     // Google REST API mappings accept both snake_case and camelCase params,
     // so let's normalize it.
-    result[camelCase(key)] = convertKeysToCamelCase(body[key]);
+    const camelKey = camelCase(key);
+    if (
+      MAP_KEY_FIELDS.has(camelKey) &&
+      body[key] != null &&
+      typeof body[key] === "object" &&
+      !Array.isArray(body[key])
+    ) {
+      const mapCopy = Object.create(null);
+      for (const mapKey of Object.keys(body[key])) {
+        mapCopy[mapKey] = body[key][mapKey];
+      }
+      result[camelKey] = mapCopy;
+    } else {
+      result[camelKey] = convertKeysToCamelCase(body[key]);
+    }
   }
   return result;
 }

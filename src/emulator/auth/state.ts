@@ -56,6 +56,8 @@ export abstract class ProjectState {
 
   abstract get enableEmailLinkSignin(): boolean;
 
+  abstract get testPhoneNumbers(): Record<string, string> | undefined;
+
   abstract shouldForwardCredentialToBlockingFunction(
     type: "accessToken" | "idToken" | "refreshToken",
   ): boolean;
@@ -487,8 +489,13 @@ export abstract class ProjectState {
 
   createVerificationCode(phoneNumber: string): PhoneVerificationRecord {
     const sessionInfo = randomBase64UrlStr(226);
+    const testNumbers = this.testPhoneNumbers;
+    const code =
+      testNumbers && Object.prototype.hasOwnProperty.call(testNumbers, phoneNumber)
+        ? testNumbers[phoneNumber]
+        : randomDigits(6);
     const verification: PhoneVerificationRecord = {
-      code: randomDigits(6),
+      code,
       phoneNumber,
       sessionInfo,
     };
@@ -674,6 +681,10 @@ export class AgentProjectState extends ProjectState {
     this._config.blockingFunctions = blockingFunctions;
   }
 
+  get testPhoneNumbers(): Record<string, string> | undefined {
+    return this._config.signIn.phoneNumber?.testPhoneNumbers;
+  }
+
   shouldForwardCredentialToBlockingFunction(
     type: "accessToken" | "idToken" | "refreshToken",
   ): boolean {
@@ -704,6 +715,11 @@ export class AgentProjectState extends ProjectState {
     // Empty masks indicate a full update.
     if (!updateMask) {
       this.oneAccountPerEmail = !update.signIn?.allowDuplicateEmails;
+      if (update.signIn?.phoneNumber) {
+        this._config.signIn.phoneNumber = { ...update.signIn.phoneNumber };
+      } else {
+        delete this._config.signIn.phoneNumber;
+      }
       this.blockingFunctionsConfig = update.blockingFunctions ?? {};
       this.enableImprovedEmailPrivacy =
         update.emailPrivacyConfig?.enableImprovedEmailPrivacy ?? false;
@@ -828,6 +844,10 @@ export class TenantProjectState extends ProjectState {
     return this._tenantConfig.enableEmailLinkSignin;
   }
 
+  get testPhoneNumbers(): Record<string, string> | undefined {
+    return this._tenantConfig.testPhoneNumbers;
+  }
+
   shouldForwardCredentialToBlockingFunction(
     type: "accessToken" | "idToken" | "refreshToken",
   ): boolean {
@@ -866,6 +886,7 @@ export class TenantProjectState extends ProjectState {
         enableAnonymousUser: update.enableAnonymousUser ?? false,
         enableEmailLinkSignin: update.enableEmailLinkSignin ?? false,
         displayName: update.displayName,
+        ...(update.testPhoneNumbers ? { testPhoneNumbers: { ...update.testPhoneNumbers } } : {}),
       };
       return this.tenantConfig;
     }
@@ -896,7 +917,7 @@ export type Tenant = Omit<
     Schemas["GoogleCloudIdentitytoolkitAdminV2Tenant"],
     "allowPasswordSignup" | "disableAuth" | "enableAnonymousUser" | "enableEmailLinkSignin"
   >,
-  "testPhoneNumbers" | "mfaConfig"
+  "mfaConfig"
 > & { tenantId: string; mfaConfig: MfaConfig };
 
 export type SignInConfig = MakeRequired<

@@ -2403,6 +2403,19 @@ function getConfig(state: ProjectState): Schemas["GoogleCloudIdentitytoolkitAdmi
   return state.config;
 }
 
+function validateTestPhoneNumbers(testPhoneNumbers: Record<string, string> | undefined): void {
+  if (!testPhoneNumbers) {
+    return;
+  }
+  for (const [phoneNumber, code] of Object.entries(testPhoneNumbers)) {
+    assert(isValidPhoneNumber(phoneNumber), "INVALID_PHONE_NUMBER : Invalid format.");
+    assert(
+      /^\d{6}$/.test(code),
+      "INVALID_ARGUMENT : ((Verification code must be a 6-digit string.))",
+    );
+  }
+}
+
 function updateConfig(
   state: ProjectState,
   reqBody: Schemas["GoogleCloudIdentitytoolkitAdminV2Config"],
@@ -2425,6 +2438,7 @@ function updateConfig(
       );
     }
   }
+  validateTestPhoneNumbers(reqBody.signIn?.phoneNumber?.testPhoneNumbers);
   return state.updateConfig(reqBody, ctx.params.query.updateMask);
 }
 
@@ -3150,6 +3164,7 @@ function createTenant(
   if (!("enabledProviders" in mfaConfig)) {
     mfaConfig.enabledProviders = [];
   }
+  validateTestPhoneNumbers(reqBody.testPhoneNumbers);
 
   // Default to production settings if unset
   const tenant = {
@@ -3160,6 +3175,7 @@ function createTenant(
     disableAuth: reqBody.disableAuth ?? false,
     mfaConfig: mfaConfig as MfaConfig,
     tenantId: "", // Placeholder until one is generated
+    ...(reqBody.testPhoneNumbers ? { testPhoneNumbers: { ...reqBody.testPhoneNumbers } } : {}),
   };
 
   return state.createTenant(tenant);
@@ -3205,6 +3221,7 @@ function updateTenant(
   ctx: ExegesisContext,
 ): Schemas["GoogleCloudIdentitytoolkitAdminV2Tenant"] {
   assert(state instanceof TenantProjectState, "((Can only update tenant on tenant projects.))");
+  validateTestPhoneNumbers(reqBody.testPhoneNumbers);
   return state.updateTenant(reqBody, ctx.params.query.updateMask);
 }
 

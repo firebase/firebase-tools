@@ -1,2 +1,3 @@
 - Fixed `.env` values written by the CLI for function params and extensions being truncated at `#`, trimmed, split across lines, or joined to the previous line when read back.
 - Fixed `firebase deploy --only` running `predeploy` and `postdeploy` hooks for all functions codebases when deploying multiple functions from the same codebase. (#11475)
+- Added support for `testPhoneNumbers` in Auth Emulator project and tenant configurations to allow static SMS verification codes. (#4290)
