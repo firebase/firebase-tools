@@ -39,6 +39,93 @@ export type ExtensionLogInfo = {
   instanceId?: string;
 };
 
+const CLOUD_LOGGING_SEVERITY_TO_LEVEL: Record<string, string> = {
+  DEFAULT: "info",
+  DEBUG: "debug",
+  INFO: "info",
+  NOTICE: "info",
+  WARNING: "warn",
+  ERROR: "error",
+  CRITICAL: "error",
+  ALERT: "error",
+  EMERGENCY: "error",
+};
+
+const CLOUD_LOGGING_METADATA_PREFIX = "logging.googleapis.com/";
+
+interface ParsedUserLog {
+  consoleText: string;
+  user?: unknown;
+  level?: string;
+  metadataMessage: string;
+}
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function parseUserLog(rawText: string): ParsedUserLog {
+  const parsed: unknown = tryParse(rawText);
+  if (!isPlainRecord(parsed) || typeof parsed.severity !== "string") {
+    return {
+      consoleText: rawText,
+      user: parsed,
+      metadataMessage: rawText,
+    };
+  }
+
+  const mappedLevel = CLOUD_LOGGING_SEVERITY_TO_LEVEL[parsed.severity.toUpperCase()];
+  if (!mappedLevel) {
+    return {
+      consoleText: rawText,
+      user: parsed,
+      metadataMessage: rawText,
+    };
+  }
+
+  const message = typeof parsed.message === "string" ? parsed.message : undefined;
+  const extra: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(parsed)) {
+    if (
+      key === "severity" ||
+      (key === "message" && message !== undefined) ||
+      key.startsWith(CLOUD_LOGGING_METADATA_PREFIX)
+    ) {
+      continue;
+    }
+    extra[key] = value;
+  }
+
+  const hasExtra = Object.keys(extra).length > 0;
+  if (message === undefined && !hasExtra) {
+    return {
+      consoleText: rawText,
+      user: parsed,
+      level: mappedLevel,
+      metadataMessage: rawText,
+    };
+  }
+
+  if (!hasExtra && message !== undefined) {
+    return {
+      consoleText: message,
+      level: mappedLevel,
+      metadataMessage: message,
+    };
+  }
+
+  const extraJson = JSON.stringify(extra);
+  const formatted = message ? `${message} ${extraJson}` : extraJson;
+  const userData = message ? { message, ...extra } : extra;
+
+  return {
+    consoleText: formatted,
+    user: userData,
+    level: mappedLevel,
+    metadataMessage: formatted,
+  };
+}
+
 export class EmulatorLogger {
   private static verbosity: Verbosity = Verbosity.DEBUG;
   static warnOnceCache = new Set<string>();
@@ -109,7 +196,7 @@ export class EmulatorLogger {
       ...data,
       metadata: {
         ...data.metadata,
-        message: text,
+        message: data.metadata?.message ?? text,
       },
     };
 
@@ -152,12 +239,22 @@ export class EmulatorLogger {
       case "SYSTEM":
         this.handleSystemLog(log);
         break;
-      case "USER":
-        this.log("USER", `${clc.blackBright("> ")} ${log.text}`, {
-          user: tryParse(log.text),
+      case "USER": {
+        const parsedUserLog = parseUserLog(log.text);
+        const logData: LogData = {
           ...this.data,
-        });
+          metadata: {
+            ...this.data.metadata,
+            message: parsedUserLog.metadataMessage,
+            ...(parsedUserLog.level ? { level: parsedUserLog.level } : {}),
+          },
+        };
+        if (parsedUserLog.user !== undefined) {
+          logData.user = parsedUserLog.user;
+        }
+        this.log("USER", `${clc.blackBright("> ")} ${parsedUserLog.consoleText}`, logData);
         break;
+      }
       case "DEBUG":
         if (log.data && Object.keys(log.data).length > 0) {
           this.log("DEBUG", `[${log.type}] ${log.text} ${JSON.stringify(log.data)}`);

@@ -140,7 +140,7 @@ class WebSocketTransport extends TransportStream {
       bundle.level = bundle.level.toLowerCase();
     }
 
-    if (bundle.data && bundle.data.metadata && bundle.data.metadata.message) {
+    if (bundle.data?.metadata?.message !== undefined) {
       bundle.message = bundle.data.metadata.message;
     }
 
