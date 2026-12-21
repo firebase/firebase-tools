@@ -2636,24 +2636,36 @@ function generateJwt(
 }
 
 function getAuthTime(user: UserInfo): Date {
+  let authTime: Date;
   if (user.lastLoginAt != null) {
     const millisSinceEpoch = parseInt(user.lastLoginAt, 10);
-    const authTime = new Date(millisSinceEpoch);
+    authTime = new Date(millisSinceEpoch);
     if (isNaN(authTime.getTime())) {
       throw new Error(`Internal assertion error: invalid user.lastLoginAt = ${user.lastLoginAt}`);
     }
-    return authTime;
   } else if (user.lastRefreshAt != null) {
-    const authTime = new Date(user.lastRefreshAt); // Parse from ISO date string.
+    authTime = new Date(user.lastRefreshAt); // Parse from ISO date string.
     if (isNaN(authTime.getTime())) {
       throw new Error(
         `Internal assertion error: invalid user.lastRefreshAt = ${user.lastRefreshAt}`,
       );
     }
-    return authTime;
   } else {
     throw new Error(`Internal assertion error: Missing user.lastLoginAt and user.lastRefreshAt`);
   }
+
+  // Operations like email/password updates advance validSince without updating lastLoginAt;
+  // auth_time must be at least validSince so newly issued tokens are not treated as revoked.
+  if (user.validSince) {
+    const validSinceSeconds = Number(user.validSince);
+    if (!Number.isFinite(validSinceSeconds)) {
+      throw new Error(`Internal assertion error: invalid user.validSince = ${user.validSince}`);
+    }
+    if (validSinceSeconds > toUnixTimestamp(authTime)) {
+      return new Date(validSinceSeconds * 1000);
+    }
+  }
+  return authTime;
 }
 
 function verifyPhoneNumber(state: ProjectState, sessionInfo: string, code: string): string {
