@@ -2,7 +2,14 @@ import * as _ from "lodash";
 import * as sinon from "sinon";
 import { expect } from "chai";
 import nock from "../test/helpers/nock";
-import { EmulatedTask, EmulatedTaskMetadata, Queue, TaskQueue, TaskStatus } from "./taskQueue";
+import {
+  EmulatedTask,
+  EmulatedTaskMetadata,
+  parseScheduleTimeMs,
+  Queue,
+  TaskQueue,
+  TaskStatus,
+} from "./taskQueue";
 import { RateLimits, RetryConfig, Task, TaskQueueConfig } from "./tasksEmulator";
 
 describe("Queue Test", () => {
@@ -402,6 +409,190 @@ describe("Task Queue", () => {
         task1,
         TEST_TASK.task,
       ]);
+    });
+  });
+
+  describe("parseScheduleTimeMs", () => {
+    it("should return undefined when scheduleTime is omitted or empty", () => {
+      expect(parseScheduleTimeMs(undefined)).to.be.undefined;
+      expect(parseScheduleTimeMs("")).to.be.undefined;
+    });
+
+    it("should parse RFC3339 timestamps including nanoseconds and offsets", () => {
+      expect(parseScheduleTimeMs("2014-10-02T15:01:23Z")).to.eq(Date.parse("2014-10-02T15:01:23Z"));
+      expect(parseScheduleTimeMs("2014-10-02T15:01:23.045123456Z")).to.eq(
+        Date.parse("2014-10-02T15:01:23.045Z"),
+      );
+      expect(parseScheduleTimeMs("2014-10-02T15:01:23+02:00")).to.eq(
+        Date.parse("2014-10-02T13:01:23Z"),
+      );
+    });
+
+    it("should throw on invalid or non-string scheduleTime values", () => {
+      expect(() => parseScheduleTimeMs("not-a-timestamp")).to.throw(
+        "Invalid scheduleTime timestamp: not-a-timestamp",
+      );
+      expect(() => parseScheduleTimeMs(12345)).to.throw(
+        "Invalid scheduleTime timestamp: expected string",
+      );
+    });
+  });
+
+  describe("Scheduled Tasks", () => {
+    it("should hold a task until its scheduleTime has arrived", () => {
+      const taskQueue = new TaskQueue(TEST_TASK_QUEUE_NAME, TEST_TASK_QUEUE_CONFIG);
+      const task = _.cloneDeep(TEST_TASK.task);
+      task.name = "scheduled-task";
+      task.scheduleTime = new Date(NOW + 10_000).toISOString();
+
+      taskQueue.enqueue(task);
+      taskQueue.setTokens(1);
+      expect(taskQueue.isActive()).to.be.false;
+      expect(taskQueue.nextScheduledTime()).to.eq(NOW + 10_000);
+      expect(taskQueue.getStatistics().numberOfTasks).to.eq(1);
+
+      taskQueue.dispatchTasks();
+      expect(taskQueue.getDispatch()[0]).to.be.null;
+
+      dateStub.returns(NOW + 9_999);
+      expect(taskQueue.isActive()).to.be.false;
+      taskQueue.dispatchTasks();
+      expect(taskQueue.getDispatch()[0]).to.be.null;
+
+      dateStub.returns(NOW + 10_000);
+      expect(taskQueue.isActive()).to.be.true;
+      taskQueue.dispatchTasks();
+      expect(taskQueue.getDispatch()[0]?.task.name).to.eq("scheduled-task");
+      expect(taskQueue.nextScheduledTime()).to.be.undefined;
+      expect(taskQueue.getStatistics().numberOfTasks).to.eq(0);
+    });
+
+    it("should dispatch tasks with past or current scheduleTime immediately", () => {
+      const taskQueue = new TaskQueue(TEST_TASK_QUEUE_NAME, TEST_TASK_QUEUE_CONFIG);
+      const pastTask = _.cloneDeep(TEST_TASK.task);
+      pastTask.name = "past-task";
+      pastTask.scheduleTime = new Date(NOW - 5_000).toISOString();
+
+      taskQueue.enqueue(pastTask);
+      taskQueue.setTokens(1);
+      expect(taskQueue.isActive()).to.be.true;
+      taskQueue.dispatchTasks();
+      expect(taskQueue.getDispatch()[0]?.task.name).to.eq("past-task");
+    });
+
+    it("should not let future scheduled tasks block immediate or earlier scheduled tasks", () => {
+      const taskQueue = new TaskQueue(TEST_TASK_QUEUE_NAME, {
+        ...TEST_TASK_QUEUE_CONFIG,
+        rateLimits: { maxConcurrentDispatches: 3, maxDispatchesPerSecond: 10 },
+      });
+
+      const laterTask = _.cloneDeep(TEST_TASK.task);
+      laterTask.name = "later";
+      laterTask.scheduleTime = new Date(NOW + 30_000).toISOString();
+
+      const soonerTask = _.cloneDeep(TEST_TASK.task);
+      soonerTask.name = "sooner";
+      soonerTask.scheduleTime = new Date(NOW + 10_000).toISOString();
+
+      const immediateTask = _.cloneDeep(TEST_TASK.task);
+      immediateTask.name = "immediate";
+
+      taskQueue.enqueue(laterTask);
+      taskQueue.enqueue(soonerTask);
+      taskQueue.enqueue(immediateTask);
+      taskQueue.setTokens(3);
+
+      taskQueue.dispatchTasks();
+      expect(
+        taskQueue
+          .getDispatch()
+          .filter((et) => et !== null)
+          .map((et) => et?.task.name),
+      ).to.deep.eq(["immediate"]);
+
+      dateStub.returns(NOW + 10_000);
+      taskQueue.dispatchTasks();
+      expect(
+        taskQueue
+          .getDispatch()
+          .filter((et) => et !== null)
+          .map((et) => et?.task.name),
+      ).to.have.members(["immediate", "sooner"]);
+
+      dateStub.returns(NOW + 30_000);
+      taskQueue.dispatchTasks();
+      expect(
+        taskQueue
+          .getDispatch()
+          .filter((et) => et !== null)
+          .map((et) => et?.task.name),
+      ).to.have.members(["immediate", "sooner", "later"]);
+    });
+
+    it("should preserve FIFO order for tasks with the same scheduleTime", () => {
+      const taskQueue = new TaskQueue(TEST_TASK_QUEUE_NAME, {
+        ...TEST_TASK_QUEUE_CONFIG,
+        rateLimits: { maxConcurrentDispatches: 2, maxDispatchesPerSecond: 10 },
+      });
+      const scheduledAt = new Date(NOW + 5_000).toISOString();
+
+      const first = _.cloneDeep(TEST_TASK.task);
+      first.name = "first";
+      first.scheduleTime = scheduledAt;
+
+      const second = _.cloneDeep(TEST_TASK.task);
+      second.name = "second";
+      second.scheduleTime = scheduledAt;
+
+      taskQueue.enqueue(first);
+      taskQueue.enqueue(second);
+
+      dateStub.returns(NOW + 5_000);
+      taskQueue.setTokens(1);
+      taskQueue.dispatchTasks();
+      expect(
+        taskQueue
+          .getDispatch()
+          .filter((et) => et !== null)
+          .map((et) => et?.task.name),
+      ).to.deep.eq(["first"]);
+
+      taskQueue.setTokens(1);
+      taskQueue.dispatchTasks();
+      expect(
+        taskQueue
+          .getDispatch()
+          .filter((et) => et !== null)
+          .map((et) => et?.task.name),
+      ).to.have.members(["first", "second"]);
+    });
+
+    it("should delete a future scheduled task before its scheduleTime", () => {
+      const taskQueue = new TaskQueue(TEST_TASK_QUEUE_NAME, TEST_TASK_QUEUE_CONFIG);
+      const task = _.cloneDeep(TEST_TASK.task);
+      task.name = "to-delete";
+      task.scheduleTime = new Date(NOW + 10_000).toISOString();
+
+      taskQueue.enqueue(task);
+      expect(taskQueue.getStatistics().numberOfTasks).to.eq(1);
+
+      taskQueue.delete("to-delete");
+      expect(taskQueue.getStatistics().numberOfTasks).to.eq(0);
+      expect(taskQueue.nextScheduledTime()).to.be.undefined;
+
+      dateStub.returns(NOW + 10_000);
+      taskQueue.setTokens(1);
+      taskQueue.dispatchTasks();
+      expect(taskQueue.getDispatch()[0]).to.be.null;
+    });
+
+    it("should throw on invalid scheduleTime during enqueue", () => {
+      const taskQueue = new TaskQueue(TEST_TASK_QUEUE_NAME, TEST_TASK_QUEUE_CONFIG);
+      const task = _.cloneDeep(TEST_TASK.task);
+      task.name = "invalid-time";
+      task.scheduleTime = "not-a-date";
+
+      expect(() => taskQueue.enqueue(task)).to.throw("Invalid scheduleTime timestamp: not-a-date");
     });
   });
 });

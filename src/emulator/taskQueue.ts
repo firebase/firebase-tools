@@ -161,10 +161,38 @@ export interface QueueStatistics {
   maxConcurrent: number;
 }
 
+interface ScheduledTask {
+  emulatedTask: EmulatedTask;
+  scheduleTimeMs: number;
+}
+
+/**
+ * Parses an RFC3339 task scheduleTime timestamp into epoch milliseconds.
+ * Returns undefined when scheduleTime is omitted or empty.
+ */
+export function parseScheduleTimeMs(scheduleTime: unknown): number | undefined {
+  if (scheduleTime === undefined || scheduleTime === "") {
+    return undefined;
+  }
+  if (typeof scheduleTime !== "string") {
+    throw new Error("Invalid scheduleTime timestamp: expected string");
+  }
+  const parsed = Date.parse(scheduleTime);
+  if (Number.isNaN(parsed)) {
+    throw new Error(`Invalid scheduleTime timestamp: ${scheduleTime}`);
+  }
+  return parsed;
+}
+
 export class TaskQueue {
-  queue: Queue<EmulatedTask> = new Queue<EmulatedTask>();
+  private static readonly MAX_QUEUE_SIZE = 10000;
+
+  queue: Queue<EmulatedTask> = new Queue<EmulatedTask>(TaskQueue.MAX_QUEUE_SIZE);
   logger = EmulatorLogger.forEmulator(Emulators.TASKS);
 
+  // Scheduled tasks waiting for their scheduleTime, sorted descending by scheduleTimeMs
+  // so the earliest due task sits at the end for O(1) pop().
+  private scheduledTasks: ScheduledTask[] = [];
   // Current number of tokens the queue has
   private tokens = 0;
   // The maximum number of tokens that can fit in the "bucket"
@@ -201,6 +229,7 @@ export class TaskQueue {
   //  - There are tokens available (used for rate limiting)
 
   dispatchTasks(): void {
+    this.promoteScheduledTasks();
     while (!this.queue.isEmpty() && this.openDispatches.length > 0 && this.tokens >= 1) {
       const dispatchLocation = this.openDispatches.pop();
       if (dispatchLocation !== undefined) {
@@ -373,7 +402,52 @@ export class TaskQueue {
   }
 
   isActive(): boolean {
-    return !this.queue.isEmpty() || this.dispatches.some((e) => e !== null);
+    return (
+      !this.queue.isEmpty() ||
+      this.hasDueScheduledTasks() ||
+      this.dispatches.some((e) => e !== null)
+    );
+  }
+
+  /**
+   * Returns the earliest pending scheduleTime in epoch milliseconds, or undefined if none.
+   */
+  nextScheduledTime(): number | undefined {
+    if (this.scheduledTasks.length === 0) {
+      return undefined;
+    }
+    return this.scheduledTasks[this.scheduledTasks.length - 1].scheduleTimeMs;
+  }
+
+  private hasDueScheduledTasks(): boolean {
+    const nextTime = this.nextScheduledTime();
+    return nextTime !== undefined && nextTime <= Date.now();
+  }
+
+  private insertScheduledTask(entry: ScheduledTask): void {
+    let low = 0;
+    let high = this.scheduledTasks.length;
+    while (low < high) {
+      const mid = (low + high) >>> 1;
+      if (this.scheduledTasks[mid].scheduleTimeMs > entry.scheduleTimeMs) {
+        low = mid + 1;
+      } else {
+        high = mid;
+      }
+    }
+    this.scheduledTasks.splice(low, 0, entry);
+  }
+
+  private promoteScheduledTasks(): void {
+    const now = Date.now();
+    while (this.scheduledTasks.length > 0) {
+      const next = this.scheduledTasks[this.scheduledTasks.length - 1];
+      if (next.scheduleTimeMs > now) {
+        break;
+      }
+      this.scheduledTasks.pop();
+      this.queue.enqueue(next.emulatedTask.task.name, next.emulatedTask);
+    }
   }
 
   refillTokens(): void {
@@ -400,6 +474,10 @@ export class TaskQueue {
     if (this.queuedIds.has(task.name)) {
       throw new Error(`A task has already been queued with id ${task.name}`);
     }
+    if (this.queue.size() + this.scheduledTasks.length >= TaskQueue.MAX_QUEUE_SIZE) {
+      throw new Error("Queue has reached capacity");
+    }
+    const scheduleTimeMs = parseScheduleTimeMs(task.scheduleTime);
     const emulatedTask: EmulatedTask = {
       task: task,
       metadata: {
@@ -418,12 +496,23 @@ export class TaskQueue {
         ? this.config.defaultUri
         : emulatedTask.task.httpRequest.url;
 
-    this.queue.enqueue(emulatedTask.task.name, emulatedTask);
+    if (scheduleTimeMs !== undefined && scheduleTimeMs > Date.now()) {
+      this.insertScheduledTask({ emulatedTask, scheduleTimeMs });
+    } else {
+      this.queue.enqueue(emulatedTask.task.name, emulatedTask);
+    }
     this.queuedIds.add(task.name);
     this.addedTimes.push(Date.now());
   }
 
   delete(taskId: string): void {
+    const scheduledIndex = this.scheduledTasks.findIndex(
+      (entry) => entry.emulatedTask.task.name === taskId,
+    );
+    if (scheduledIndex !== -1) {
+      this.scheduledTasks.splice(scheduledIndex, 1);
+      return;
+    }
     this.queue.remove(taskId);
   }
 
@@ -435,7 +524,7 @@ export class TaskQueue {
     this.completedTimes = this.completedTimes.filter((t) => t > oneMinuteAgo);
 
     return {
-      numberOfTasks: this.queue.size(),
+      numberOfTasks: this.queue.size() + this.scheduledTasks.length,
       tasksAdded: this.addedTimes.length / 5,
       completedLastMin: this.completedTimes.length,
       failedTasks: this.failedTimes.length / 5,
