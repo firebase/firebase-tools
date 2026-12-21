@@ -3,6 +3,7 @@ import { decode as decodeJwt } from "jsonwebtoken";
 import { describeAuthEmulator } from "./testing/setup";
 import {
   enrollPhoneMfa,
+  expectIdTokenExpired,
   expectStatusCode,
   getAccountInfoByIdToken,
   getAccountInfoByLocalId,
@@ -178,7 +179,7 @@ describeAuthEmulator("accounts:batchGet", ({ authApi }) => {
   });
 });
 
-describeAuthEmulator("accounts:batchCreate", ({ authApi }) => {
+describeAuthEmulator("accounts:batchCreate", ({ authApi, getClock }) => {
   it("should create specified accounts", async () => {
     const user1 = { localId: "foo", email: "foo@example.com", rawPassword: "notasecret" };
     const user2 = {
@@ -688,6 +689,88 @@ describeAuthEmulator("accounts:batchCreate", ({ authApi }) => {
 
     const userInfo = await getAccountInfoByLocalId(authApi(), user.localId, tenant.tenantId);
     expect(userInfo.tenantId).to.eql(tenant.tenantId);
+  });
+
+  it("should preserve validSince across export and re-import so existing idTokens remain valid", async () => {
+    getClock().tick(1_000_000);
+    const anonUser = await registerAnonUser(authApi());
+    const emailUser = await registerUser(authApi(), {
+      email: "persisted@example.com",
+      password: "notasecret",
+    });
+    const revokedUser = await registerUser(authApi(), {
+      email: "revoked@example.com",
+      password: "notasecret",
+    });
+
+    getClock().tick(10_000);
+    await updateAccountByLocalId(authApi(), revokedUser.localId, { validSince: "1010" });
+
+    const exportRes = await authApi()
+      .get(`/identitytoolkit.googleapis.com/v1/projects/${PROJECT_ID}/accounts:batchGet`)
+      .query({ maxResults: -1 })
+      .set("Authorization", "Bearer owner");
+    expectStatusCode(200, exportRes);
+    const exportedUsers = exportRes.body.users as UserInfo[];
+
+    await authApi().delete(`/emulator/v1/projects/${PROJECT_ID}/accounts`).expect(200);
+
+    getClock().tick(60_000);
+
+    await authApi()
+      .post(`/identitytoolkit.googleapis.com/v1/projects/${PROJECT_ID}/accounts:batchCreate`)
+      .set("Authorization", "Bearer owner")
+      .send({ users: exportedUsers })
+      .then((res) => {
+        expectStatusCode(200, res);
+        expect(res.body.error || []).to.have.length(0);
+      });
+
+    const importedAnon = await getAccountInfoByIdToken(authApi(), anonUser.idToken);
+    expect(importedAnon.localId).to.equal(anonUser.localId);
+    expect(importedAnon.validSince).to.be.undefined;
+
+    const importedEmail = await getAccountInfoByIdToken(authApi(), emailUser.idToken);
+    expect(importedEmail.localId).to.equal(emailUser.localId);
+    expect(importedEmail.validSince).to.equal("1000");
+
+    await expectIdTokenExpired(authApi(), revokedUser.idToken);
+    const importedRevoked = await getAccountInfoByLocalId(authApi(), revokedUser.localId);
+    expect(importedRevoked.validSince).to.equal("1010");
+  });
+
+  it("should preserve validSince only when a valid numeric string is provided", async () => {
+    getClock().tick(5_000_000);
+
+    await authApi()
+      .post(`/identitytoolkit.googleapis.com/v1/projects/${PROJECT_ID}/accounts:batchCreate`)
+      .set("Authorization", "Bearer owner")
+      .send({
+        users: [
+          { localId: "no-validsince" },
+          { localId: "explicit-validsince", validSince: "12345" },
+          { localId: "zero-validsince", validSince: "0" },
+          { localId: "empty-validsince", validSince: "" },
+          { localId: "whitespace-validsince", validSince: "   " },
+          { localId: "invalid-validsince", validSince: "not-a-number" },
+        ],
+      })
+      .then((res) => {
+        expectStatusCode(200, res);
+        expect(res.body.error || []).to.have.length(0);
+      });
+
+    expect((await getAccountInfoByLocalId(authApi(), "no-validsince")).validSince).to.be.undefined;
+    expect((await getAccountInfoByLocalId(authApi(), "explicit-validsince")).validSince).to.equal(
+      "12345",
+    );
+    expect((await getAccountInfoByLocalId(authApi(), "zero-validsince")).validSince).to.equal("0");
+    expect((await getAccountInfoByLocalId(authApi(), "empty-validsince")).validSince).to.be
+      .undefined;
+    expect((await getAccountInfoByLocalId(authApi(), "whitespace-validsince")).validSince).to.be
+      .undefined;
+    expect((await getAccountInfoByLocalId(authApi(), "invalid-validsince")).validSince).to.be
+      .undefined;
   });
 });
 
