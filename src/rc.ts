@@ -63,23 +63,27 @@ export interface RCData {
 export class RC {
   path: string | undefined;
   data: RCData;
+  private hasLoadError: boolean;
 
   static loadFile(rcpath: string): RC {
     let data = {};
+    let hasLoadError = false;
     if (fsutils.fileExistsSync(rcpath)) {
       try {
         data = cjson.load(rcpath);
       } catch (e: any) {
         // malformed rc file is a warning, not an error
+        hasLoadError = true;
         utils.logWarning("JSON error trying to load " + clc.bold(rcpath));
       }
     }
-    return new RC(rcpath, data);
+    return new RC(rcpath, data, hasLoadError);
   }
 
-  constructor(rcpath?: string, data?: Partial<RCData>) {
+  constructor(rcpath?: string, data?: Partial<RCData>, hasLoadError = false) {
     this.path = rcpath;
     this.data = { projects: {}, targets: {}, etags: {}, ...data };
+    this.hasLoadError = hasLoadError;
   }
 
   private set(key: string | string[], value: any): void {
@@ -256,6 +260,11 @@ export class RC {
    */
   save() {
     if (this.path) {
+      if (this.hasLoadError) {
+        throw new FirebaseError(
+          `Cannot save changes to ${clc.bold(this.path)} because it could not be parsed as valid JSON. Please fix the syntax errors and try again.`,
+        );
+      }
       fs.writeFileSync(this.path, JSON.stringify(this.data, null, 2), {
         encoding: "utf8",
       });

@@ -2,6 +2,7 @@ import { expect } from "chai";
 import * as fs from "fs";
 import * as path from "path";
 import * as tmp from "tmp";
+import { FirebaseError } from "./error";
 import { RC, loadRC, RCData } from "./rc";
 import { CONFLICT_RC_DIR, FIREBASE_JSON_PATH, INVALID_RC_DIR } from "./test/fixtures/fbrc";
 
@@ -82,17 +83,24 @@ describe("RC", () => {
 
     it("should walk up the directory tree when --config is specified", () => {
       const rootDir = createTempDir();
-      const configsDir = path.join(rootDir, "configs");
-      fs.mkdirSync(configsDir, { recursive: true });
+      const callerDir = path.join(rootDir, "caller");
+      const servicesDir = path.join(rootDir, "services");
+      const apiDir = path.join(servicesDir, "api");
+      fs.mkdirSync(callerDir, { recursive: true });
+      fs.mkdirSync(apiDir, { recursive: true });
       fs.writeFileSync(
-        path.join(rootDir, ".firebaserc"),
-        JSON.stringify({ projects: { default: "monorepo-root" } }),
+        path.join(callerDir, ".firebaserc"),
+        JSON.stringify({ projects: { default: "caller-root" } }),
       );
-      fs.writeFileSync(path.join(configsDir, "firebase.api.json"), "{}");
+      fs.writeFileSync(
+        path.join(servicesDir, ".firebaserc"),
+        JSON.stringify({ projects: { default: "services-root" } }),
+      );
+      fs.writeFileSync(path.join(apiDir, "firebase.api.json"), "{}");
 
-      const result = loadRC({ cwd: rootDir, configPath: "configs/firebase.api.json" });
-      expect(result.projects.default).to.eq("monorepo-root");
-      expect(result.path).to.eq(path.join(rootDir, ".firebaserc"));
+      const result = loadRC({ cwd: callerDir, configPath: "../services/api/firebase.api.json" });
+      expect(result.projects.default).to.eq("services-root");
+      expect(result.path).to.eq(path.join(servicesDir, ".firebaserc"));
     });
 
     it("should walk up the directory tree from cwd when no firebase.json exists", () => {
@@ -118,6 +126,25 @@ describe("RC", () => {
       const result = loadRC({ cwd: apiDir });
       expect(result.data).to.deep.eq(EMPTY_DATA);
       expect(result.path).to.eq(path.join(apiDir, ".firebaserc"));
+    });
+
+    it("should refuse to overwrite a malformed ancestor .firebaserc when saving", () => {
+      const rootDir = createTempDir();
+      const apiDir = path.join(rootDir, "api");
+      fs.mkdirSync(apiDir, { recursive: true });
+      const ancestorRcPath = path.join(rootDir, ".firebaserc");
+      const rawMalformedContent = "{ invalid json\n";
+      fs.writeFileSync(ancestorRcPath, rawMalformedContent);
+      fs.writeFileSync(path.join(apiDir, "firebase.json"), "{}");
+
+      const result = loadRC({ cwd: apiDir });
+      expect(result.data).to.deep.eq(EMPTY_DATA);
+      expect(result.path).to.eq(ancestorRcPath);
+      expect(() => result.applyTarget("demo-api", "hosting", "web", "my-site")).to.throw(
+        FirebaseError,
+        /could not be parsed as valid JSON/,
+      );
+      expect(fs.readFileSync(ancestorRcPath, "utf8")).to.eq(rawMalformedContent);
     });
   });
 
