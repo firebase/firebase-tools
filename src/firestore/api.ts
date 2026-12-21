@@ -287,11 +287,9 @@ export class FirestoreApi {
     const fieldsJson = fields.map((field) => {
       const parsedName = util.parseFieldName(field.name);
       const fieldIndexes = field.indexConfig.indexes || [];
-      return {
+      const fieldSpec: Spec.FieldOverride = {
         collectionGroup: parsedName.collectionGroupId,
         fieldPath: parsedName.fieldPath,
-        ttl: !!field.ttlConfig,
-
         indexes: fieldIndexes.map((index) => {
           const firstField = index.fields[0];
           return {
@@ -305,6 +303,10 @@ export class FirestoreApi {
           };
         }),
       };
+      if (field.ttlConfig) {
+        fieldSpec.ttl = true;
+      }
+      return fieldSpec;
     });
 
     const sortedIndexes = indexesJson.sort(sort.compareSpecIndex);
@@ -490,7 +492,10 @@ export class FirestoreApi {
       });
     }
 
-    if (typeof spec.ttl !== "undefined") {
+    // Firestore only allows TTL configuration on individual fields, not collection-level "*" overrides.
+    const shouldUpdateTtl =
+      typeof spec.ttl !== "undefined" && !(spec.fieldPath === "*" && !spec.ttl);
+    if (shouldUpdateTtl) {
       await this.apiClient.patch(url, data);
     } else {
       await this.apiClient.patch(url, data, { queryParams: { updateMask: "indexConfig" } });
