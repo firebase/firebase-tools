@@ -387,6 +387,7 @@ export class FunctionsEmulator implements EmulatorInstance {
   private sendTriggerNotFound(res: express.Response, triggerId: string): void {
     res
       .status(404)
+      .type("text/plain")
       .send(
         `Function ${triggerId} does not exist, valid functions are: ${Object.keys(
           this.triggers,
