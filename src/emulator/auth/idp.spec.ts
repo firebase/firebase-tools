@@ -231,6 +231,27 @@ describeAuthEmulator("sign-in with credential", ({ authApi, getClock }) => {
       });
   });
 
+  it("should not return oauthTokenSecret for non-twitter providers even if supplied", async () => {
+    const claims = fakeClaims({
+      sub: "123456789012345678902",
+    });
+    const fakeIdToken = JSON.stringify(claims);
+    await authApi()
+      .post("/identitytoolkit.googleapis.com/v1/accounts:signInWithIdp")
+      .query({ key: "fake-api-key" })
+      .send({
+        requestUri: `http://localhost?providerId=google.com&id_token=${encodeURIComponent(
+          fakeIdToken,
+        )}&oauth_token_secret=unexpected-secret`,
+        returnIdpCredential: true,
+      })
+      .then((res) => {
+        expectStatusCode(200, res);
+        expect(res.body.providerId).to.equal("google.com");
+        expect(res.body).not.to.have.property("oauthTokenSecret");
+      });
+  });
+
   it("should return fake oauthAccessToken and oauthTokenSecret for twitter.com with id_token", async () => {
     const claims = fakeClaims({
       sub: "123456789012345678901",

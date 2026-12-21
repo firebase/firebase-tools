@@ -1633,7 +1633,7 @@ async function signInWithIdp(
   response.oauthAccessToken =
     oauthAccessToken || `FirebaseAuthEmulatorFakeAccessToken_${providerId}`;
   response.oauthIdToken = oauthIdToken;
-  if (oauthTokenSecret || providerId === "twitter.com") {
+  if (providerId === "twitter.com") {
     response.oauthTokenSecret =
       oauthTokenSecret || `FirebaseAuthEmulatorFakeTokenSecret_${providerId}`;
   }
@@ -1691,10 +1691,10 @@ async function signInWithIdp(
   const oauthTokens = {
     oauthIdToken: response.oauthIdToken,
     oauthAccessToken: response.oauthAccessToken,
+    oauthTokenSecret: response.oauthTokenSecret,
 
     // The below are not set by our fake IdP fetch currently
     oauthRefreshToken: response.oauthRefreshToken,
-    oauthTokenSecret: response.oauthTokenSecret,
     oauthExpiresIn: coercePrimitiveToString(response.oauthExpireIn),
   };
   if (response.isNewUser) {
