@@ -434,7 +434,9 @@ export async function resolveParams(
     paramValues[param.name] = userEnvs[param.name];
   }
 
-  const needPrompt = outstanding.filter((param) => param.type !== "secret");
+  const needPrompt = outstanding.filter(
+    (param): param is Exclude<Param, SecretParam> => param.type !== "secret",
+  );
 
   // The functions emulator will handle secrets
   if (!isEmulator) {
