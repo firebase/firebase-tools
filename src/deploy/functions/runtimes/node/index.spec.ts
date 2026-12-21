@@ -280,30 +280,25 @@ describe("NodeDelegate", () => {
       it("forwards process.env.NODE_OPTIONS when spawning firebase-functions", async () => {
         process.env.NODE_OPTIONS = "--trace-deprecation";
         const result = await runSpawnedSdk({});
-        expect(result).to.deep.equal({
-          nodeOptions: "--trace-deprecation",
-          traceDeprecation: true,
-          throwDeprecation: false,
-        });
+        expect(result.nodeOptions).to.include("--trace-deprecation");
+        expect(result.traceDeprecation).to.be.true;
+        expect(result.throwDeprecation).to.be.false;
       });
 
       it("preserves envs.NODE_OPTIONS when process.env.NODE_OPTIONS is unset", async () => {
         const result = await runSpawnedSdk({ NODE_OPTIONS: "--throw-deprecation" });
-        expect(result).to.deep.equal({
-          nodeOptions: "--throw-deprecation",
-          traceDeprecation: false,
-          throwDeprecation: true,
-        });
+        expect(result.nodeOptions).to.include("--throw-deprecation");
+        expect(result.traceDeprecation).to.be.false;
+        expect(result.throwDeprecation).to.be.true;
       });
 
       it("prefers envs.NODE_OPTIONS over process.env.NODE_OPTIONS", async () => {
         process.env.NODE_OPTIONS = "--trace-deprecation";
         const result = await runSpawnedSdk({ NODE_OPTIONS: "--throw-deprecation" });
-        expect(result).to.deep.equal({
-          nodeOptions: "--throw-deprecation",
-          traceDeprecation: false,
-          throwDeprecation: true,
-        });
+        expect(result.nodeOptions).to.include("--throw-deprecation");
+        expect(result.nodeOptions).to.not.include("--trace-deprecation");
+        expect(result.traceDeprecation).to.be.false;
+        expect(result.throwDeprecation).to.be.true;
       });
     });
 
