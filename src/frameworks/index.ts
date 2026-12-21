@@ -455,7 +455,11 @@ export async function prepareFrameworks(
         );
       }
       packageJson.engines.node ||= engine.toString();
+      const gcpBuildScript: unknown = packageJson.scripts?.["gcp-build"];
       delete packageJson.scripts;
+      if (typeof gcpBuildScript === "string" && gcpBuildScript.trim()) {
+        packageJson.scripts = { "gcp-build": gcpBuildScript };
+      }
       delete packageJson.devDependencies;
 
       const bundledDependencies: Record<string, string> = packageJson.bundledDependencies || {};
