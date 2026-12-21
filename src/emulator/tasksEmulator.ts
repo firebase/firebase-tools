@@ -269,7 +269,7 @@ export class TasksEmulator implements EmulatorInstance {
       try {
         parseScheduleTimeMs(taskInput?.scheduleTime);
       } catch (e) {
-        res.status(400).send(e instanceof Error ? e.message : "Invalid scheduleTime");
+        res.status(400).json({ error: e instanceof Error ? e.message : "Invalid scheduleTime" });
         return;
       }
 
