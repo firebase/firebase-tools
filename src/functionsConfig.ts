@@ -2,9 +2,9 @@ import * as _ from "lodash";
 import * as clc from "colorette";
 
 import { firebaseApiOrigin } from "./api";
-import { Client } from "./apiv2";
+import { Client, getDefaultQuotaProject, isQuotaProjectDenied } from "./apiv2";
 import { ensure as ensureApiEnabled } from "./ensureApiEnabled";
-import { FirebaseError } from "./error";
+import { FirebaseError, isObject } from "./error";
 import { needProjectId } from "./projectUtils";
 import * as runtimeconfig from "./gcp/runtimeconfig";
 import * as args from "./deploy/functions/args";
@@ -119,13 +119,52 @@ export function getAppEngineLocation(config: any): string {
   return appEngineLocation || "us-central1";
 }
 
+function isFirebaseApiDisabledError(err: unknown): boolean {
+  if (!(err instanceof FirebaseError) || err.status !== 403) {
+    return false;
+  }
+  const body = isObject(err.context) ? err.context.body : undefined;
+  const details = isObject(body) && isObject(body.error) ? body.error.details : undefined;
+  if (!Array.isArray(details)) {
+    return false;
+  }
+  const origin = firebaseApiOrigin();
+  const apiHost = origin.startsWith("http") ? new URL(origin).hostname : origin;
+  return details.some(
+    (detail) =>
+      isObject(detail) &&
+      (detail.reason === "SERVICE_DISABLED" || detail.reason === "SERVICE_NOT_ACTIVATED") &&
+      isObject(detail.metadata) &&
+      detail.metadata.service === apiHost,
+  );
+}
+
 export async function getFirebaseConfig(options: any): Promise<args.FirebaseConfig> {
   const projectId = needProjectId(options);
-  try {
+  const fetchConfig = async (ignoreQuotaProject: boolean): Promise<args.FirebaseConfig> => {
     const response = await apiClient.get<args.FirebaseConfig>(
       `/v1beta1/projects/${projectId}/adminSdkConfig`,
+      { ignoreQuotaProject },
     );
     return response.body;
+  };
+  try {
+    try {
+      return await fetchConfig(false);
+    } catch (err: unknown) {
+      // With the default quota project, a Cloud project without Firebase answers
+      // 403 SERVICE_DISABLED instead of 404, which hides the real cause.
+      const quotaProject = getDefaultQuotaProject();
+      if (
+        !process.env.GOOGLE_CLOUD_QUOTA_PROJECT &&
+        quotaProject &&
+        !isQuotaProjectDenied(quotaProject) &&
+        isFirebaseApiDisabledError(err)
+      ) {
+        return await fetchConfig(true);
+      }
+      throw err;
+    }
   } catch (err: unknown) {
     if (err instanceof FirebaseError && err.status === 404) {
       throw new FirebaseError(projectNotFoundMessage(projectId), {
