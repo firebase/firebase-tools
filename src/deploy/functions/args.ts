@@ -13,6 +13,7 @@ export interface CodebasePayload {
   haveRolesEtag?: string;
   existingManagedSA?: string;
   managedSA?: string;
+  hasSelfActAs?: boolean;
 }
 
 // Source holds details on location of packaged and uploaded source code.

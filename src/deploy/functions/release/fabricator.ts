@@ -139,7 +139,7 @@ export class Fabricator {
         );
       }
     }
-    if (plan.rolesToAdd?.length) {
+    if (plan.rolesToAdd?.length || plan.grantSelfActAs) {
       if (!plan.managedServiceAccount) {
         throw new FirebaseError("Failed to grant IAM roles: managed service account is missing.", {
           exit: 1,
@@ -147,12 +147,22 @@ export class Fabricator {
       }
       utils.logLabeledBullet("functions", `Granting IAM roles to ${plan.managedServiceAccount}...`);
       try {
-        await resourcemanager.addServiceAccountRoles(
-          this.projectId,
-          plan.managedServiceAccount,
-          plan.rolesToAdd,
-          true, // skipAccountLookup
-        );
+        if (plan.grantSelfActAs) {
+          await iam.grantServiceAccountRole({
+            projectId: this.projectId,
+            targetServiceAccount: plan.managedServiceAccount,
+            member: `serviceAccount:${plan.managedServiceAccount}`,
+            role: iam.SERVICE_ACCOUNT_USER_ROLE,
+          });
+        }
+        if (plan.rolesToAdd?.length) {
+          await resourcemanager.addServiceAccountRoles(
+            this.projectId,
+            plan.managedServiceAccount,
+            plan.rolesToAdd,
+            true, // skipAccountLookup
+          );
+        }
       } catch (e) {
         if (createdSA && plan.serviceAccountToCreate) {
           try {
@@ -169,12 +179,17 @@ export class Fabricator {
           { original: e as Error },
         );
       }
-    } else if (plan.rolesToRemove?.length) {
+    } else if (plan.rolesToRemove?.length || plan.revokeSelfActAs) {
       // We didn't add roles so we don't actually know if we have permission to remove them.
       // We test and fail early to avoid updating functions but failing to keep roles up to date.
-      const iamResult = await iam.testIamPermissions(this.projectId, [
-        "resourcemanager.projects.setIamPolicy",
-      ]);
+      const permissionsToTest: string[] = [];
+      if (plan.rolesToRemove?.length) {
+        permissionsToTest.push("resourcemanager.projects.setIamPolicy");
+      }
+      if (plan.revokeSelfActAs) {
+        permissionsToTest.push("iam.serviceAccounts.setIamPolicy");
+      }
+      const iamResult = await iam.testIamPermissions(this.projectId, permissionsToTest);
       if (!iamResult.passed) {
         throw new FirebaseError(
           "The declarative security roles for this codebase have changed, but you do not have access to see what has changed. Please ask an IAM administrator to perform the next deploy.",
@@ -201,7 +216,7 @@ export class Fabricator {
       }
       return;
     }
-    if (!plan.rolesToRemove?.length) {
+    if (!plan.rolesToRemove?.length && !plan.revokeSelfActAs) {
       return;
     }
     if (!plan.managedServiceAccount) {
@@ -214,11 +229,21 @@ export class Fabricator {
       `Revoking unneeded IAM roles from ${plan.managedServiceAccount} for codebase ${codebase}...`,
     );
     try {
-      await resourcemanager.removeServiceAccountRoles(
-        this.projectId,
-        plan.managedServiceAccount,
-        plan.rolesToRemove,
-      );
+      if (plan.rolesToRemove?.length) {
+        await resourcemanager.removeServiceAccountRoles(
+          this.projectId,
+          plan.managedServiceAccount,
+          plan.rolesToRemove,
+        );
+      }
+      if (plan.revokeSelfActAs) {
+        await iam.revokeServiceAccountRole({
+          projectId: this.projectId,
+          targetServiceAccount: plan.managedServiceAccount,
+          member: `serviceAccount:${plan.managedServiceAccount}`,
+          role: iam.SERVICE_ACCOUNT_USER_ROLE,
+        });
+      }
     } catch (e) {
       throw new FirebaseError(
         "The declarative security roles for this codebase have changed, but you do not have access to see what has changed. Please ask an IAM administrator to perform the next deploy.",

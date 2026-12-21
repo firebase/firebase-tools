@@ -45,7 +45,7 @@ export async function release(
   const plan: planner.DeploymentPlan = {};
   for (const [
     codebase,
-    { wantBackend, haveBackend, haveRoles, existingManagedSA, managedSA },
+    { wantBackend, haveBackend, haveRoles, existingManagedSA, managedSA, hasSelfActAs },
   ] of Object.entries(payload.functions)) {
     plan[codebase] = await planner.createDeploymentPlan({
       codebase,
@@ -56,6 +56,7 @@ export async function release(
       haveRoles,
       existingManagedSA,
       managedSA,
+      hasSelfActAs,
       compareRuntime: hasConfiguredRuntime(context.config, codebase),
     });
   }

@@ -9,6 +9,13 @@ import * as crypto from "crypto";
 
 const apiClient = new Client({ urlPrefix: iamOrigin(), apiVersion: "v1" });
 
+export const SERVICE_ACCOUNT_USER_ROLE = "roles/iam.serviceAccountUser";
+const IAM_POLICY_RETRY_OPTIONS = {
+  retries: 7,
+  delay: 1000,
+  maxDelay: 5000,
+};
+
 // IAM Policy
 // https://cloud.google.com/resource-manager/reference/rest/Shared.Types/Policy
 export interface Binding {
@@ -342,6 +349,133 @@ export async function generateManagedServiceAccountName(
     await utils.sleep(200);
   }
   throw new FirebaseError("Failed to generate a unique service account name after 10 attempts.");
+}
+
+export interface ServiceAccountRoleOptions {
+  projectId: string;
+  targetServiceAccount: string;
+  member: string;
+  role: string;
+}
+
+function isRetryableServiceAccountPolicyError(err: unknown): boolean {
+  if (isRetryableIamError(err)) {
+    return true;
+  }
+  // Newly created service accounts can transiently return HTTP 404 on iam.googleapis.com
+  // before replication completes across IAM backends.
+  return getErrStatus(err) === 404;
+}
+
+/**
+ * Fetches the IAM policy attached to a service account resource.
+ */
+export async function getServiceAccountIamPolicy(
+  projectId: string,
+  accountEmail: string,
+): Promise<Policy> {
+  const response = await apiClient.post<void, Policy>(
+    `/projects/${projectId}/serviceAccounts/${accountEmail}:getIamPolicy`,
+  );
+  return response.body;
+}
+
+/**
+ * Sets the IAM policy attached to a service account resource.
+ */
+export async function setServiceAccountIamPolicy(
+  projectId: string,
+  accountEmail: string,
+  policy: Policy,
+): Promise<Policy> {
+  const response = await apiClient.post<{ policy: Policy }, Policy>(
+    `/projects/${projectId}/serviceAccounts/${accountEmail}:setIamPolicy`,
+    { policy },
+  );
+  return response.body;
+}
+
+/**
+ * Checks whether a member holds an unconditional role binding on a service account resource.
+ */
+export async function hasServiceAccountRole(options: ServiceAccountRoleOptions): Promise<boolean> {
+  const policy = await getServiceAccountIamPolicy(options.projectId, options.targetServiceAccount);
+  const bindings = policy.bindings || [];
+  return bindings.some(
+    (b) => b.role === options.role && !b.condition && b.members.includes(options.member),
+  );
+}
+
+/**
+ * Grants a role to a member on a service account resource, retrying transient IAM propagation and etag conflicts.
+ */
+export async function grantServiceAccountRole(options: ServiceAccountRoleOptions): Promise<Policy> {
+  return await utils.retryWithBackoff(
+    async () => {
+      const policy = await getServiceAccountIamPolicy(
+        options.projectId,
+        options.targetServiceAccount,
+      );
+      policy.bindings = policy.bindings || [];
+      const updated = mergeBindings(policy, [{ role: options.role, members: [options.member] }]);
+      if (!updated) {
+        return policy;
+      }
+      return await setServiceAccountIamPolicy(
+        options.projectId,
+        options.targetServiceAccount,
+        policy,
+      );
+    },
+    {
+      ...IAM_POLICY_RETRY_OPTIONS,
+      retryPredicate: isRetryableServiceAccountPolicyError,
+    },
+  );
+}
+
+/**
+ * Revokes an unconditional role from a member on a service account resource, retrying etag conflicts.
+ */
+export async function revokeServiceAccountRole(
+  options: ServiceAccountRoleOptions,
+): Promise<Policy> {
+  return await utils.retryWithBackoff(
+    async () => {
+      const policy = await getServiceAccountIamPolicy(
+        options.projectId,
+        options.targetServiceAccount,
+      );
+      const bindings = policy.bindings || [];
+      let updated = false;
+      for (let i = bindings.length - 1; i >= 0; i--) {
+        const binding = bindings[i];
+        if (binding.role === options.role && !binding.condition) {
+          const memberIndex = binding.members.indexOf(options.member);
+          if (memberIndex !== -1) {
+            binding.members.splice(memberIndex, 1);
+            updated = true;
+            if (binding.members.length === 0) {
+              bindings.splice(i, 1);
+            }
+          }
+        }
+      }
+      if (!updated) {
+        return policy;
+      }
+      policy.bindings = bindings;
+      return await setServiceAccountIamPolicy(
+        options.projectId,
+        options.targetServiceAccount,
+        policy,
+      );
+    },
+    {
+      ...IAM_POLICY_RETRY_OPTIONS,
+      retryPredicate: isRetryableIamError,
+    },
+  );
 }
 
 /** Computes a deterministic base38 label etag from required roles, starting with [a-z]. */
