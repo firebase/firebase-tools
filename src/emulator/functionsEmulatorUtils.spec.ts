@@ -267,6 +267,15 @@ describe("FunctionsEmulatorUtils", () => {
       expect(isAsyncEntryError(asyncModuleError(), entry)).to.be.true;
     });
 
+    it("should check the syntax without a Requiring line when the package type is not recognized", () => {
+      write("package.json", JSON.stringify({ type: "foo" }));
+      const esm = write("index.js", "await Promise.resolve();\n");
+      const cjs = write("cjs.js", 'module.exports = require("./dep.mjs");\n');
+
+      expect(isAsyncEntryError(asyncModuleError(), esm)).to.be.true;
+      expect(isAsyncEntryError(asyncModuleError(), cjs)).to.be.false;
+    });
+
     it("should follow the file extension over the package type without a Requiring line", () => {
       write("package.json", JSON.stringify({ type: "module" }));
       const mjs = write("cjs-pkg/index.mjs");

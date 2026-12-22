@@ -141,7 +141,8 @@ export function isLocalHost(href: string): boolean {
 
 /**
  * Whether Node loads the file at entryPath as an ES module, judged by its extension, the "type"
- * field of the nearest package.json and, when there is no "type", its syntax.
+ * field of the nearest package.json and, when "type" is neither "module" nor "commonjs", its
+ * syntax.
  */
 function isEsmEntry(entryPath: string): boolean {
   const ext = path.extname(entryPath);
@@ -152,8 +153,11 @@ function isEsmEntry(entryPath: string): boolean {
     return false;
   }
   const type = nearestPackageType(path.dirname(entryPath));
-  if (type !== undefined) {
-    return type === "module";
+  if (type === "module") {
+    return true;
+  }
+  if (type === "commonjs") {
+    return false;
   }
   return (ext === ".js" || ext === "") && hasEsmSyntax(entryPath);
 }
