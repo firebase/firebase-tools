@@ -11,10 +11,30 @@ describe("FirestoreDelete", () => {
   });
 
   // Document IDs can contain "+", which the server reads as a space if it isn't encoded (#5228).
-  it("should encode the parent document path in the runQuery URL", async () => {
+  it("should encode only the URL when recursively deleting a collection", async () => {
+    const root = "projects/my-project/databases/(default)/documents";
+    const collection = `${root}/users/test+test/locationHistory`;
+    const docName = `${collection}/doc+1`;
+    const queryBodies: any[] = [];
+    let commitBody: any;
+
+    // The first page returns a document. The second is empty, which ends the delete.
     nock(URL_PREFIX)
-      .post("/v1/projects/my-project/databases/(default)/documents/users/test%2Btest:runQuery")
-      .reply(200, [{ document: { name: "irrelevant" } }]);
+      .post(`/v1/${root}/users/test%2Btest:runQuery`)
+      .reply(200, (_uri, body) => {
+        queryBodies.push(body);
+        return [{ document: { name: docName } }];
+      })
+      .post(`/v1/${root}/users/test%2Btest:runQuery`)
+      .reply(200, (_uri, body) => {
+        queryBodies.push(body);
+        return [];
+      })
+      .post(`/v1/${root}:commit`)
+      .reply(200, (_uri, body) => {
+        commitBody = body;
+        return { writeResults: [{}] };
+      });
 
     const deleteOp = new FirestoreDelete("my-project", "/users/test+test/locationHistory", {
       recursive: true,
@@ -22,8 +42,19 @@ describe("FirestoreDelete", () => {
       urlPrefix: URL_PREFIX,
     });
 
-    expect(await deleteOp.checkHasChildren()).to.be.true;
+    await deleteOp.execute();
     expect(nock.isDone()).to.be.true;
+
+    // Resource names in the JSON bodies must stay unencoded.
+    expect(queryBodies).to.have.length(2);
+    const [lower, upper] = queryBodies[0].structuredQuery.where.compositeFilter.filters;
+    expect(lower.fieldFilter.value.referenceValue).to.match(/^[^%]*$/);
+    expect(lower.fieldFilter.value.referenceValue.startsWith(`${collection}/`)).to.be.true;
+    expect(upper.fieldFilter.value.referenceValue.startsWith(`${collection}\0/`)).to.be.true;
+    expect(queryBodies[1].structuredQuery.startAt.values).to.deep.equal([
+      { referenceValue: docName },
+    ]);
+    expect(commitBody).to.deep.equal({ writes: [{ delete: docName }] });
   });
 
   it("should encode the document name when deleting a single document", async () => {

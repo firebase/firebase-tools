@@ -265,9 +265,10 @@ export async function queryCollection(
  * For document format see:
  * https://firebase.google.com/docs/firestore/reference/rest/v1beta1/Document
  * @param {object} doc a Document object to delete.
+ * @param {string} doc.name the full resource name of the document.
  * @return {Promise} a promise for the delete operation.
  */
-export async function deleteDocument(doc: any, emulatorUrl?: string): Promise<any> {
+export async function deleteDocument(doc: { name: string }, emulatorUrl?: string): Promise<any> {
   const apiClient = getClient(emulatorUrl);
   return apiClient.delete(encodeResourcePath(doc.name));
 }
