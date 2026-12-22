@@ -159,6 +159,35 @@ describe("DatabaseImporter", () => {
     expect(nock.isDone()).to.be.true;
   });
 
+  it("percent-encodes keys in request paths but not in request bodies", async () => {
+    const data = {
+      "a%40b%2Ec": { x: 1 },
+      "50% off?": { "d%2Fe": true, "f g": [1, 2] },
+    };
+    nock("https://test-db.firebaseio.com").get("/foo.json?shallow=true").reply(200);
+    nock("https://test-db.firebaseio.com")
+      .patch("/foo/a%2540b%252Ec.json", JSON.stringify({ x: 1 }))
+      .reply(200);
+    nock("https://test-db.firebaseio.com")
+      .patch("/foo/50%25%20off%3F.json", JSON.stringify({ "d%2Fe": true }))
+      .reply(200);
+    nock("https://test-db.firebaseio.com")
+      .patch("/foo/50%25%20off%3F/f%20g.json", JSON.stringify({ "0": 1, "1": 2 }))
+      .reply(200);
+    const importer = new DatabaseImporter(
+      dbUrl,
+      utils.stringToStream(JSON.stringify(data))!,
+      /* importPath= */ "/",
+      /* payloadSize= */ 30,
+      concurrencyLimit,
+    );
+
+    const responses = await importer.execute();
+
+    expect(responses).to.have.length(3);
+    expect(nock.isDone()).to.be.true;
+  });
+
   it("throws FirebaseError when data location is nonempty", async () => {
     nock("https://test-db.firebaseio.com").get("/foo.json?shallow=true").reply(200, { a: "foo" });
     const importer = new DatabaseImporter(
