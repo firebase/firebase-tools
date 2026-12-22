@@ -1,4 +1,4 @@
-import { join, relative, basename, posix } from "path";
+import { join, relative, resolve, basename, posix } from "path";
 import { exit } from "process";
 import { execSync } from "child_process";
 import { sync as spawnSync } from "cross-spawn";
@@ -473,24 +473,24 @@ export async function prepareFrameworks(
         packageJson.dependencies as Record<string, string>,
       )) {
         if (version.startsWith("file:")) {
-          const path = version.replace(/^file:/, "");
-          if (!(await pathExists(path))) continue;
-          const stats = await stat(path);
+          const depPath = resolve(getProjectPath(), version.replace(/^file:/, ""));
+          if (!(await pathExists(depPath))) continue;
+          const stats = await stat(depPath);
           if (stats.isDirectory()) {
             const result = spawnSync(
               "npm",
-              ["pack", relative(functionsDist, path), "--json=true"],
+              ["pack", relative(functionsDist, depPath), "--json=true"],
               {
                 cwd: functionsDist,
               },
             );
             if (result.status !== 0)
-              throw new FirebaseError(`Error running \`npm pack\` at ${path}`);
+              throw new FirebaseError(`Error running \`npm pack\` at ${depPath}`);
             const { filename } = JSON.parse(result.stdout.toString())[0];
             packageJson.dependencies[name] = `file:${filename}`;
           } else {
-            const filename = basename(path);
-            await copyFile(path, join(functionsDist, filename));
+            const filename = basename(depPath);
+            await copyFile(depPath, join(functionsDist, filename));
             packageJson.dependencies[name] = `file:${filename}`;
           }
         }
