@@ -31,14 +31,33 @@
         }
       }
     },
+    "httpGraphql": {
+      "additionalProperties": false,
+      "type": "object",
+      "required": ["uri"],
+      "properties": {
+        "uri": {
+          "type": "string",
+          "description": "The URI of the HTTP GraphQL endpoint."
+        },
+        "timeout": {
+          "type": "string",
+          "description": "The timeout for requests to the HTTP GraphQL endpoint."
+        }
+      }
+    },
     "dataSource": {
       "oneOf": [
-        {  
+        {
           "additionalProperties": false,
           "type": "object",
+          "maxProperties": 1,
           "properties": {
             "postgresql": {
               "$ref": "#/definitions/postgresql"
+            },
+            "httpGraphql": {
+              "$ref": "#/definitions/httpGraphql"
             }
           }
         }
@@ -48,6 +67,10 @@
       "additionalProperties": false,
       "type": "object",
       "properties": {
+        "id": {
+          "type": "string",
+          "description": "The ID of the schema. Defaults to 'main' for the primary schema."
+        },
         "source": {
           "type": "string",
           "description": "Relative path to directory containing GQL files defining the schema. If omitted, defaults to ./schema."
@@ -80,6 +103,13 @@
     },
     "schema": {
       "$ref": "#/definitions/schema"
+    },
+    "schemas": {
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/schema"
+      },
+      "description": "A list of schema configurations."
     }
   }
 }
