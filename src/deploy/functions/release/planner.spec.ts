@@ -104,6 +104,52 @@ describe("planner", () => {
       });
     });
 
+    it("deletes and recreates a failed initial GCFv2 create whose trigger type appears as HTTPS", () => {
+      const have: backend.Endpoint = {
+        ...func("a", "b", { httpsTrigger: {} }),
+        platform: "gcfv2",
+        state: "FAILED",
+      };
+      const want: backend.Endpoint = {
+        ...func("a", "b", {
+          eventTrigger: {
+            eventType: v2events.PUBSUB_PUBLISH_EVENT,
+            eventFilters: { topic: "topic" },
+            retry: false,
+          },
+        }),
+        platform: "gcfv2",
+      };
+      delete want.state;
+      expect(planner.calculateUpdate(want, have)).to.deep.equal({
+        endpoint: want,
+        unsafe: false,
+        deleteAndRecreate: have,
+      });
+    });
+
+    it("still throws when changing trigger type of a FAILED GCFv2 function that has a service", () => {
+      const have: backend.Endpoint = {
+        ...func("a", "b", { httpsTrigger: {} }),
+        platform: "gcfv2",
+        state: "FAILED",
+        runServiceId: "a",
+      };
+      const want: backend.Endpoint = {
+        ...func("a", "b", {
+          eventTrigger: {
+            eventType: v2events.PUBSUB_PUBLISH_EVENT,
+            eventFilters: { topic: "topic" },
+            retry: false,
+          },
+        }),
+        platform: "gcfv2",
+      };
+      expect(() => planner.calculateUpdate(want, have)).to.throw(
+        /Changing from an HTTPS function to a background triggered function is not allowed/,
+      );
+    });
+
     it("knows to delete & recreate for v2 topic changes", () => {
       const original: backend.Endpoint = {
         ...func("a", "b", {
@@ -897,6 +943,67 @@ describe("planner", () => {
       expect(() => planner.checkForIllegalUpdate(want, have)).to.throw(
         /cannot be downgraded from GCFv2 to GCFv1/,
       );
+    });
+
+    it("should not throw when recreating a failed initial GCFv2 create whose trigger type differs", () => {
+      const have: backend.Endpoint = {
+        ...func("a", "b", { httpsTrigger: {} }),
+        platform: "gcfv2",
+        state: "FAILED",
+      };
+      const want: backend.Endpoint = {
+        ...func("a", "b", {
+          eventTrigger: {
+            eventType: "google.pubsub.topic.publish",
+            eventFilters: {},
+            retry: false,
+          },
+        }),
+        platform: "gcfv2",
+      };
+
+      expect(() => planner.checkForIllegalUpdate(want, have)).not.to.throw();
+    });
+
+    it("should throw when changing trigger type of a FAILED GCFv2 function that has a service", () => {
+      const have: backend.Endpoint = {
+        ...func("a", "b", { httpsTrigger: {} }),
+        platform: "gcfv2",
+        state: "FAILED",
+        runServiceId: "a",
+      };
+      const want: backend.Endpoint = {
+        ...func("a", "b", {
+          eventTrigger: {
+            eventType: "google.pubsub.topic.publish",
+            eventFilters: {},
+            retry: false,
+          },
+        }),
+        platform: "gcfv2",
+      };
+
+      expect(() => planner.checkForIllegalUpdate(want, have)).to.throw();
+    });
+
+    it("should throw when changing trigger type of a FAILED GCFv1 function", () => {
+      const have: backend.Endpoint = {
+        ...func("a", "b", { httpsTrigger: {} }),
+        platform: "gcfv1",
+        state: "FAILED",
+      };
+      const want: backend.Endpoint = {
+        ...func("a", "b", {
+          eventTrigger: {
+            eventType: "google.pubsub.topic.publish",
+            eventFilters: {},
+            retry: false,
+          },
+        }),
+        platform: "gcfv1",
+      };
+
+      expect(() => planner.checkForIllegalUpdate(want, have)).to.throw();
     });
   });
 
