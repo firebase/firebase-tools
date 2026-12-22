@@ -66,6 +66,8 @@ export class DataConnectEmulator implements EmulatorInstance {
   private emulatorClient: DataConnectEmulatorClient;
   private usingExistingEmulator = false;
   private postgresServer: PostgresServer | undefined;
+  // The Postgres database that the emulator was configured with in connectToPostgres().
+  private postgresConnection: { connectionString: URL; database?: string } | undefined;
 
   constructor(private args: DataConnectEmulatorArgs) {
     this.emulatorClient = new DataConnectEmulatorClient();
@@ -222,9 +224,29 @@ export class DataConnectEmulator implements EmulatorInstance {
     if (this.postgresServer) {
       await this.postgresServer.clearDb();
     } else {
-      const conn = new pg.Client(dataConnectLocalConnString());
-      await conn.query(TRUNCATE_TABLES_SQL);
-      await conn.end();
+      if (!this.postgresConnection) {
+        throw new FirebaseError(
+          "Cannot clear SQL Connect emulator data: the emulator is not connected to a Postgres database.",
+        );
+      }
+      // start() configures the emulator with the database from dataconnect.yaml next to
+      // the connection string, so use that database rather than the one in the URL path.
+      const url = new URL(this.postgresConnection.connectionString.toString());
+      if (this.postgresConnection.database) {
+        url.pathname = `/${this.postgresConnection.database}`;
+      }
+      const conn = new pg.Client(url.toString());
+      // Without a listener, an 'error' event (for example the server closing the
+      // connection) would be an uncaught exception that stops the CLI.
+      conn.on("error", (err) => {
+        this.logger.logLabeled("DEBUG", "SQL Connect", `Postgres client error: ${getErrMsg(err)}`);
+      });
+      await conn.connect();
+      try {
+        await conn.query(TRUNCATE_TABLES_SQL);
+      } finally {
+        await conn.end();
+      }
     }
   }
 
@@ -347,6 +369,7 @@ export class DataConnectEmulator implements EmulatorInstance {
           "SQL Connect",
           `Successfully connected to ${connectionString}}`,
         );
+        this.postgresConnection = { connectionString, database };
         return true;
       } catch (err: unknown) {
         if (i === MAX_RETRIES) {
