@@ -150,7 +150,7 @@ describe("fsAsync", () => {
     it("should match ignoreStrings case-sensitively, with or without supportGitIgnore", async () => {
       // "Foo" matches a Foo folder at any depth, but not a foo folder.
       const testDir = path.join(os.tmpdir(), crypto.randomBytes(10).toString("hex"));
-      for (const file of ["Foo/a.txt", "x/Foo/b.txt", "y/foo/c.txt"]) {
+      for (const file of ["Foo/a.txt", "x/Foo/b.txt", "y/foo/c.txt"] as const) {
         fs.mkdirsSync(path.join(testDir, path.dirname(file)));
         fs.writeFileSync(path.join(testDir, file), file);
       }
