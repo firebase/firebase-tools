@@ -227,6 +227,83 @@ describeAuthEmulator("sign-in with credential", ({ authApi, getClock }) => {
       .then((res) => {
         expectStatusCode(200, res);
         expect(res.body.providerId).to.equal("google.com");
+        expect(res.body).not.to.have.property("oauthTokenSecret");
+      });
+  });
+
+  it("should not return oauthTokenSecret for non-twitter providers even if supplied", async () => {
+    const claims = fakeClaims({
+      sub: "123456789012345678902",
+    });
+    const fakeIdToken = JSON.stringify(claims);
+    await authApi()
+      .post("/identitytoolkit.googleapis.com/v1/accounts:signInWithIdp")
+      .query({ key: "fake-api-key" })
+      .send({
+        requestUri: `http://localhost?providerId=google.com&id_token=${encodeURIComponent(
+          fakeIdToken,
+        )}&oauth_token_secret=unexpected-secret`,
+        returnIdpCredential: true,
+      })
+      .then((res) => {
+        expectStatusCode(200, res);
+        expect(res.body.providerId).to.equal("google.com");
+        expect(res.body).not.to.have.property("oauthTokenSecret");
+      });
+  });
+
+  it("should return fake oauthAccessToken and oauthTokenSecret for twitter.com with id_token", async () => {
+    const claims = fakeClaims({
+      sub: "123456789012345678901",
+      screen_name: "twittername",
+    });
+    const fakeIdToken = JSON.stringify(claims);
+    await authApi()
+      .post("/identitytoolkit.googleapis.com/v1/accounts:signInWithIdp")
+      .query({ key: "fake-api-key" })
+      .send({
+        requestUri: `http://localhost?providerId=twitter.com&id_token=${encodeURIComponent(
+          fakeIdToken,
+        )}`,
+        returnIdpCredential: true,
+        returnSecureToken: true,
+      })
+      .then((res) => {
+        expectStatusCode(200, res);
+        expect(res.body.providerId).to.equal("twitter.com");
+        expect(res.body.oauthIdToken).to.equal(fakeIdToken);
+        expect(res.body.oauthAccessToken).to.equal(
+          "FirebaseAuthEmulatorFakeAccessToken_twitter.com",
+        );
+        expect(res.body.oauthTokenSecret).to.equal(
+          "FirebaseAuthEmulatorFakeTokenSecret_twitter.com",
+        );
+      });
+  });
+
+  it("should preserve provided access_token and oauth_token_secret for twitter.com", async () => {
+    const claims = fakeClaims({
+      sub: "123456789012345678901",
+      screen_name: "twittername",
+    });
+    const fakeAccessToken = JSON.stringify(claims);
+    const tokenSecret = "fake-twitter-token-secret";
+    await authApi()
+      .post("/identitytoolkit.googleapis.com/v1/accounts:signInWithIdp")
+      .query({ key: "fake-api-key" })
+      .send({
+        postBody: `providerId=twitter.com&access_token=${encodeURIComponent(
+          fakeAccessToken,
+        )}&oauth_token_secret=${encodeURIComponent(tokenSecret)}`,
+        requestUri: "http://localhost",
+        returnIdpCredential: true,
+        returnSecureToken: true,
+      })
+      .then((res) => {
+        expectStatusCode(200, res);
+        expect(res.body.providerId).to.equal("twitter.com");
+        expect(res.body.oauthAccessToken).to.equal(fakeAccessToken);
+        expect(res.body.oauthTokenSecret).to.equal(tokenSecret);
       });
   });
 
