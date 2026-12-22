@@ -218,6 +218,9 @@ export async function getDocuments(
  * Get documents based on a simple query to a collection.
  * @param {string} project the Google Cloud project ID.
  * @param {StructuredQuery} structuredQuery The structured query of the request including filters and ordering.
+ * @param {string} databaseId the Firestore database ID.
+ * @param {string} emulatorUrl optional Firestore emulator URL.
+ * @param {string} parentDocumentPath optional document path relative to `documents/` for querying a subcollection.
  * @return {Promise<{ documents: FirestoreDocument[] }>} a promise for an array of retrieved firestore documents.
  */
 export async function queryCollection(
@@ -225,10 +228,13 @@ export async function queryCollection(
   structuredQuery: StructuredQuery,
   databaseId = "(default)",
   emulatorUrl?: string,
+  parentDocumentPath?: string,
 ): Promise<{ documents: FirestoreDocument[] }> {
   const apiClient = getClient(emulatorUrl);
   const basePath = `projects/${project}/databases/${databaseId}/documents`;
-  const url = `${basePath}:runQuery`;
+  const normalizedParent = parentDocumentPath?.replace(/^\/+|\/+$/g, "");
+  const parentPath = normalizedParent ? `${basePath}/${normalizedParent}` : basePath;
+  const url = `${parentPath}:runQuery`;
   try {
     const res = await apiClient.post<
       {
