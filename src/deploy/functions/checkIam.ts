@@ -198,7 +198,7 @@ export async function ensureGenkitMonitoringRoles(
   want: backend.Backend,
   have: backend.Backend,
   dryRun?: boolean,
-  accountsToCreate: string[] = [],
+  accountsToCreate: readonly string[] = [],
 ): Promise<void> {
   // An account created by declarative security does not exist yet, so the release phase grants
   // its roles after creating it.

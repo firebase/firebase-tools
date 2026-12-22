@@ -2166,5 +2166,36 @@ describe("prepare", () => {
       expect(ensureGenkitMonitoringRolesStub).to.have.been.calledOnce;
       expect(ensureGenkitMonitoringRolesStub.firstCall.args[5]).to.deep.equal([managedSA]);
     });
+
+    it("passes no accounts to create to ensureGenkitMonitoringRoles when the managed service account exists", async () => {
+      (backend.existingBackend as sinon.SinonStub).resolves(
+        backend.of({
+          ...ENDPOINT,
+          id: "existingFn",
+          entryPoint: "existingFn",
+          codebase: "default",
+          serviceAccount: managedSA,
+          labels: {
+            [prepare.DECLARATIVE_SECURITY_ETAG_LABEL]: iam.computeRolesEtag(["roles/viewer"]),
+          },
+        }),
+      );
+      const options = {
+        project: "test-project",
+        projectNumber: "123456789",
+        config: {
+          src: { functions: [{ source: "functions", codebase: "default" }] },
+          path: (p: string) => `/mock/project/${p}`,
+          projectDir: "/mock/project",
+        },
+      } as unknown as Options;
+      const payload = {} as args.Payload;
+
+      await prepare.prepare({} as args.Context, options, payload);
+
+      expect(payload.functions?.default.existingManagedSA).to.equal(managedSA);
+      expect(ensureGenkitMonitoringRolesStub).to.have.been.calledOnce;
+      expect(ensureGenkitMonitoringRolesStub.firstCall.args[5]).to.deep.equal([]);
+    });
   });
 });
