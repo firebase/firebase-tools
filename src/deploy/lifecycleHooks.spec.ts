@@ -47,4 +47,31 @@ describe("lifecycleHooks", () => {
       expect(select("functions:fn1")).to.deep.equal(allCodebases);
     });
   });
+
+  describe("getRelevantConfigs for storage", () => {
+    const bucketA = { target: "a", rules: "a.rules", predeploy: ["echo a"] };
+    const bucketB = { target: "b", rules: "b.rules", predeploy: ["echo b"] };
+    const allBuckets = [bucketA, bucketB];
+
+    function selectStorage(only: string | undefined, configs = allBuckets) {
+      const options = {
+        only,
+        config: { get: (key: string) => (key === "storage" ? configs : undefined) },
+      } as unknown as Options;
+      return getRelevantConfigs("storage", options);
+    }
+
+    it("returns every storage config for --only storage:rules", () => {
+      expect(selectStorage("storage:rules")).to.deep.equal(allBuckets);
+    });
+
+    it("returns only the matching storage config for --only storage:<target>:rules", () => {
+      expect(selectStorage("storage:b:rules")).to.deep.equal([bucketB]);
+    });
+
+    it("preserves matching a storage target literally named 'rules'", () => {
+      const rulesBucket = { target: "rules", rules: "rules.rules", predeploy: ["echo rules"] };
+      expect(selectStorage("storage:rules", [rulesBucket, bucketB])).to.deep.equal([rulesBucket]);
+    });
+  });
 });
