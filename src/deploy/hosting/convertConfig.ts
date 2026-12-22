@@ -110,6 +110,7 @@ function wrongRegionError(opts: {
   const generatedByFrameworks =
     !!deploy.config.source &&
     id === ssrFunctionId(deploy.config.site) &&
+    !deploy.config.frameworksBackend?.omit &&
     region === (deploy.config.frameworksBackend?.region ?? DEFAULT_REGION);
   const fix = generatedByFrameworks
     ? `Set \`frameworksBackend.region\` for site \`${deploy.config.site}\` in firebase.json to ${target}.`
