@@ -400,6 +400,33 @@ Content-Type: text/plain\r
           expect(metadata.metadata).to.deep.equal({ color: "blue" });
         },
       );
+
+      emulatorOnly.it("should handle PUT uploads via the publicUrl emulator endpoint", async () => {
+        const publicUrl = new URL(testBucket.file(TEST_FILE_NAME).publicUrl());
+
+        await supertest(publicUrl.origin)
+          .put(publicUrl.pathname)
+          .set("content-type", "text/plain")
+          .set("cache-control", "public, max-age=60")
+          .set("content-disposition", "inline")
+          .set("x-goog-meta-color", "blue")
+          .send(Buffer.from("hello world"))
+          .expect(200);
+
+        const metadata = await supertest(storageHost)
+          .get(`/storage/v1/b/${storageBucket}/o/${ENCODED_TEST_FILE_NAME}`)
+          .expect(200)
+          .then((res) => res.body);
+
+        expect(metadata.name).to.equal(TEST_FILE_NAME);
+        expect(metadata.contentType).to.equal("text/plain");
+        expect(metadata.cacheControl).to.equal("public, max-age=60");
+        expect(metadata.contentDisposition).to.equal("inline");
+        expect(metadata.metadata).to.deep.equal({ color: "blue" });
+
+        const download = await supertest(publicUrl.origin).get(publicUrl.pathname).expect(200);
+        expect(download.text).to.equal("hello world");
+      });
     });
   });
 

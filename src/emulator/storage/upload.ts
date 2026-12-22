@@ -38,6 +38,7 @@ export type MediaUploadRequest = {
   objectId: string;
   dataRaw: Buffer;
   contentType?: string;
+  metadata?: IncomingMetadata;
   authorization?: string;
 };
 
@@ -96,12 +97,19 @@ export class UploadService {
 
   /** Handles a media (data-only) file upload. */
   public mediaUpload(request: MediaUploadRequest): Upload {
+    const metadata: IncomingMetadata | undefined =
+      request.metadata || request.contentType
+        ? {
+            ...(request.contentType ? { contentType: request.contentType } : {}),
+            ...request.metadata,
+          }
+        : undefined;
     const upload = this.startOneShotUpload({
       bucketId: request.bucketId,
       objectId: request.objectId,
       uploadType: UploadType.MEDIA,
       dataRaw: request.dataRaw,
-      metadata: request.contentType ? { contentType: request.contentType } : undefined,
+      metadata,
       authorization: request.authorization,
     });
     this._persistence.deleteFile(upload.path, /* failSilently = */ true);
