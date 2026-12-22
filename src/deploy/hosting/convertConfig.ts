@@ -85,17 +85,19 @@ export function findEndpointForRewrite(
   };
 }
 
-function wrongRegionError(
-  deploy: HostingDeploy,
-  id: string,
-  region: string,
-  foundIn: backend.Backend,
-  inSource: boolean,
-): FirebaseError {
+function wrongRegionError(opts: {
+  deploy: HostingDeploy;
+  id: string;
+  region: string;
+  foundIn: backend.Backend;
+  inSource: boolean;
+}): FirebaseError {
+  const { deploy, id, region, foundIn, inSource } = opts;
   const regions = backend
     .allEndpoints(foundIn)
     .filter((e) => e.id === id)
-    .map((e) => e.region);
+    .map((e) => e.region)
+    .sort();
   const regionList = regions.map((r) => `\`${r}\``).join(", ");
 
   const problem = inSource
@@ -201,7 +203,13 @@ export async function convertConfig(
           ? haveBackend
           : undefined;
       if (!endpoint && foundIn && region) {
-        throw wrongRegionError(deploy, id, region, foundIn, foundIn === wantBackend);
+        throw wrongRegionError({
+          deploy,
+          id,
+          region,
+          foundIn,
+          inSource: foundIn === wantBackend,
+        });
       }
 
       if (!endpoint) {

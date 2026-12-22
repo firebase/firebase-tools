@@ -575,7 +575,7 @@ describe("convertConfig", () => {
           `in firebase.json to that region.`,
       );
     });
-    it("should list every region when rewrite matches none of a multi-region function", async () => {
+    it("should list every region, sorted, when rewrite matches none of a multi-region function", async () => {
       const endpointIn = (region: string): backend.Endpoint => ({
         id: FUNCTION_ID,
         project: PROJECT_ID,
@@ -591,7 +591,7 @@ describe("convertConfig", () => {
           {
             functions: {
               default: {
-                wantBackend: backend.of(endpointIn("europe-west1"), endpointIn("us-east1")),
+                wantBackend: backend.of(endpointIn("us-east1"), endpointIn("europe-west1")),
                 haveBackend: backend.empty(),
               },
             },
