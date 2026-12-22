@@ -179,11 +179,15 @@ async function sendReq(runtime: Runtime, opts: ReqOpts = {}): Promise<string> {
   return result;
 }
 
-async function sendDebugBundle(runtime: Runtime, debug: FunctionsRuntimeBundle["debug"]) {
+async function sendDebugBundle(
+  runtime: Runtime,
+  debug: FunctionsRuntimeBundle["debug"],
+): Promise<void> {
   // Like the emulator, wait until the runtime has handled the bundle.
   return new Promise<void>((resolve, reject) => {
     const onMessage = (message: unknown): void => {
-      if (EmulatorLog.fromJSON(String(message)).type === "debug-message-handled") {
+      const log = EmulatorLog.fromJSON(String(message));
+      if (log.level === "SYSTEM" && log.type === "debug-message-handled") {
         stopListening();
         resolve();
       }
@@ -198,12 +202,17 @@ async function sendDebugBundle(runtime: Runtime, debug: FunctionsRuntimeBundle["
     };
     runtime.proc.on("message", onMessage);
     runtime.proc.once("exit", onExit);
-    runtime.proc.send(JSON.stringify(debug), (err) => {
-      if (err) {
-        stopListening();
-        reject(err);
-      }
-    });
+    try {
+      runtime.proc.send(JSON.stringify(debug), (err) => {
+        if (err) {
+          stopListening();
+          reject(err);
+        }
+      });
+    } catch (err) {
+      stopListening();
+      reject(err);
+    }
   });
 }
 
