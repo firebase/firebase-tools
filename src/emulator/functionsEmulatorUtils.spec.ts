@@ -253,6 +253,18 @@ describe("FunctionsEmulatorUtils", () => {
       expect(isAsyncEntryError(asyncModuleError(), exported)).to.be.true;
     });
 
+    it("should check the syntax after a shebang line without a Requiring line", () => {
+      write("package.json", JSON.stringify({ main: "index.js" }));
+      const cjs = write(
+        "index.js",
+        '#!/usr/bin/env node\nmodule.exports = require("./dep.mjs");\n',
+      );
+      const esm = write("esm.js", "#!/usr/bin/env node\nawait Promise.resolve();\n");
+
+      expect(isAsyncEntryError(asyncModuleError(), cjs)).to.be.false;
+      expect(isAsyncEntryError(asyncModuleError(), esm)).to.be.true;
+    });
+
     it("should be false without a Requiring line when the package type is commonjs, whatever the syntax", () => {
       write("package.json", JSON.stringify({ type: "commonjs" }));
       const entry = write("index.js", "export const a = 1;\n");
