@@ -1,15 +1,28 @@
 steps:
-  # Grab the latest version, store in workspace
-  - id: "Read New Version Number from npm"
-    name: "node"
-    entrypoint: "sh"
+  # Resolve the semver version directly from staging/firebase:latest in Artifact Registry
+  # when _VERSION is unset, avoiding any Airlock npm mirroring lag during releases.
+  - id: "Resolve Version Number from staging"
+    name: "gcr.io/google.com/cloudsdktool/cloud-sdk:slim"
+    entrypoint: "bash"
     args:
       - "-c"
       - |
+        set -euo pipefail
         if [ -n "${_VERSION}" ]; then
           echo "${_VERSION}" > /workspace/version_number.txt
         else
-          npm view firebase-tools version > /workspace/version_number.txt
+          STAGING_IMAGE="us-docker.pkg.dev/${_TARGET_PROJECT_ID}/staging/firebase"
+          DIGEST="$$(gcloud artifacts docker images describe "$${STAGING_IMAGE}:latest" --format='value(image_summary.digest)')"
+          if ! echo "$${DIGEST}" | grep -Eq '^sha256:[a-f0-9]{64}$$'; then
+            echo "Error: Invalid or missing digest for $${STAGING_IMAGE}:latest: $${DIGEST}" >&2
+            exit 1
+          fi
+          VERSION_NUM="$$(gcloud artifacts docker tags list "$${STAGING_IMAGE}" --filter="version~$${DIGEST}$$" --format='value(tag)' | grep -E '^[0-9]+\.[0-9]+\.[0-9]+$$' | sort -V | tail -n 1 || true)"
+          if [ -z "$${VERSION_NUM}" ]; then
+            echo "Error: No semver tag (X.Y.Z) found on $${STAGING_IMAGE}@$${DIGEST}" >&2
+            exit 1
+          fi
+          echo "$${VERSION_NUM}" > /workspace/version_number.txt
         fi
         cat /workspace/version_number.txt
 
@@ -18,7 +31,7 @@ steps:
   # Cloud Build post-build SLSA provenance and SCILo SBOM generation have finished.
   - id: "promote-docker-image"
     name: "gcr.io/google.com/cloudsdktool/cloud-sdk:slim"
-    waitFor: ["Read New Version Number from npm"]
+    waitFor: ["Resolve Version Number from staging"]
     entrypoint: "bash"
     args:
       - "-c"
