@@ -122,6 +122,19 @@ describe("config.getFirebaseConfig", () => {
         ],
       },
     });
+    // The nock shim ignores matchHeader() and badheaders, so headers are read in the reply callback.
+    function recordQuotaHeaders(...replies: nock.ReplyFnResult[]): (string | undefined)[] {
+      const seen: (string | undefined)[] = [];
+      for (const result of replies) {
+        nock(firebaseApiOrigin())
+          .get(CONFIG_PATH)
+          .reply(function (this: nock.ReplyFnContext): nock.ReplyFnResult {
+            seen.push(this.req.headers["x-goog-user-project"]);
+            return result;
+          });
+      }
+      return seen;
+    }
     let savedEnvQuotaProject: string | undefined;
 
     beforeEach(() => {
@@ -140,31 +153,27 @@ describe("config.getFirebaseConfig", () => {
     });
 
     it("should retry without x-goog-user-project on 403 SERVICE_DISABLED and show the 404 message", async () => {
-      nock(firebaseApiOrigin())
-        .get(CONFIG_PATH)
-        .matchHeader("x-goog-user-project", FAKE_PROJECT_ID)
-        .reply(403, serviceDisabledBody("firebase.googleapis.com"));
-      nock(firebaseApiOrigin(), { badheaders: ["x-goog-user-project"] })
-        .get(CONFIG_PATH)
-        .reply(404, { error: { message: "Requested entity was not found." } });
+      const quotaHeaders = recordQuotaHeaders(
+        [403, serviceDisabledBody("firebase.googleapis.com")],
+        [404, { error: { message: "Requested entity was not found." } }],
+      );
 
       await expect(functionsConfig.getFirebaseConfig({ project: FAKE_PROJECT_ID }))
         .to.be.rejectedWith(FirebaseError, `firebase projects:addfirebase ${FAKE_PROJECT_ID}`)
         .and.eventually.have.property("status", 404);
+      expect(quotaHeaders).to.deep.equal([FAKE_PROJECT_ID, undefined]);
     });
 
     it("should accept SERVICE_NOT_ACTIVATED and return the config from the retry", async () => {
-      nock(firebaseApiOrigin())
-        .get(CONFIG_PATH)
-        .matchHeader("x-goog-user-project", FAKE_PROJECT_ID)
-        .reply(403, serviceDisabledBody("firebase.googleapis.com", "SERVICE_NOT_ACTIVATED"));
-      nock(firebaseApiOrigin(), { badheaders: ["x-goog-user-project"] })
-        .get(CONFIG_PATH)
-        .reply(200, { projectId: FAKE_PROJECT_ID });
+      const quotaHeaders = recordQuotaHeaders(
+        [403, serviceDisabledBody("firebase.googleapis.com", "SERVICE_NOT_ACTIVATED")],
+        [200, { projectId: FAKE_PROJECT_ID }],
+      );
 
       const config = await functionsConfig.getFirebaseConfig({ project: FAKE_PROJECT_ID });
 
       expect(config).to.deep.eq({ projectId: FAKE_PROJECT_ID });
+      expect(quotaHeaders).to.deep.equal([FAKE_PROJECT_ID, undefined]);
     });
 
     it("should not retry when another service is disabled", async () => {
@@ -189,14 +198,15 @@ describe("config.getFirebaseConfig", () => {
 
     it("should not retry when GOOGLE_CLOUD_QUOTA_PROJECT is set", async () => {
       process.env.GOOGLE_CLOUD_QUOTA_PROJECT = "explicit-quota-project";
-      nock(firebaseApiOrigin())
-        .get(CONFIG_PATH)
-        .matchHeader("x-goog-user-project", "explicit-quota-project")
-        .reply(403, serviceDisabledBody("firebase.googleapis.com"));
+      const quotaHeaders = recordQuotaHeaders([
+        403,
+        serviceDisabledBody("firebase.googleapis.com"),
+      ]);
 
       await expect(functionsConfig.getFirebaseConfig({ project: FAKE_PROJECT_ID }))
         .to.be.rejectedWith(FirebaseError)
         .and.eventually.have.property("status", 403);
+      expect(quotaHeaders).to.deep.equal(["explicit-quota-project"]);
     });
   });
 });
