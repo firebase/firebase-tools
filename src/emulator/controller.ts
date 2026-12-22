@@ -35,7 +35,6 @@ import {
   JAVA_DEPRECATION_WARNING,
   MIN_SUPPORTED_JAVA_MAJOR_VERSION,
 } from "./commandUtils";
-import { fileExistsSync } from "../fsutils";
 import { getStorageRulesConfig } from "./storage/rules/config";
 import { getDefaultDatabaseInstance } from "../getDefaultDatabaseInstance";
 import { getProjectDefaultAccount } from "../auth";
@@ -199,7 +198,7 @@ export function shouldStart(options: Options, name: Emulators): boolean {
   return emulatorInTargets;
 }
 
-function findExportMetadata(importPath: string): ExportMetadata | undefined {
+export function findExportMetadata(importPath: string): ExportMetadata | undefined {
   const pathExists = fs.existsSync(importPath);
   if (!pathExists) {
     throw new FirebaseError(`Directory "${importPath}" does not exist.`);
@@ -211,9 +210,9 @@ function findExportMetadata(importPath: string): ExportMetadata | undefined {
   }
 
   // If there is an export metadata file, we always prefer that
-  const importFilePath = path.join(importPath, HubExport.METADATA_FILE_NAME);
-  if (fileExistsSync(importFilePath)) {
-    return JSON.parse(fs.readFileSync(importFilePath, "utf8").toString()) as ExportMetadata;
+  const metadata = HubExport.readMetadata(importPath);
+  if (metadata) {
+    return metadata;
   }
 
   const fileList = fs.readdirSync(importPath);
@@ -1161,9 +1160,8 @@ export async function exportEmulatorData(exportPath: string, options: any, initi
   }
 
   // Check if there is already an export there and prompt the user about deleting it
-  const existingMetadata = HubExport.readMetadata(exportAbsPath);
   const isExportDirEmpty = fs.readdirSync(exportAbsPath).length === 0;
-  if ((existingMetadata || !isExportDirEmpty) && !(options.force || options.exportOnExit)) {
+  if (!isExportDirEmpty && !(options.force || options.exportOnExit)) {
     if (options.noninteractive) {
       throw new FirebaseError(
         "Export already exists in the target directory, re-run with --force to overwrite.",

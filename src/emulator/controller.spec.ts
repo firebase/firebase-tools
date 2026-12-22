@@ -1,12 +1,23 @@
+import * as fs from "fs";
+import * as os from "os";
+import * as path from "path";
 import * as sinon from "sinon";
 import { Emulators } from "./types";
 import { EmulatorRegistry } from "./registry";
 import { expect } from "chai";
 import { FakeEmulator } from "./testing/fakeEmulator";
-import { getListenConfig, shouldStart, startAll } from "./controller";
+import {
+  exportEmulatorData,
+  findExportMetadata,
+  getListenConfig,
+  shouldStart,
+  startAll,
+} from "./controller";
 import { Options } from "../options";
 import { FirebaseError } from "../error";
 import * as commandUtils from "./commandUtils";
+import { HubExport } from "./hubExport";
+import { EmulatorHubClient } from "./hubClient";
 
 function createMockOptions(
   only: string | undefined,
@@ -175,6 +186,76 @@ describe("EmulatorController", () => {
         port: 5002,
         portFixed: false,
       });
+    });
+  });
+
+  describe("findExportMetadata", () => {
+    let tmpDir: string;
+
+    beforeEach(() => {
+      tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "controller-export-test-"));
+    });
+
+    afterEach(() => {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    });
+
+    it("throws a FirebaseError when firebase-export-metadata.json is empty", () => {
+      const metadataPath = path.join(tmpDir, HubExport.METADATA_FILE_NAME);
+      fs.writeFileSync(metadataPath, "");
+
+      expect(() => findExportMetadata(tmpDir)).to.throw(
+        FirebaseError,
+        `Export metadata file ${metadataPath} is empty`,
+      );
+    });
+
+    it("throws a FirebaseError when firebase-export-metadata.json contains invalid JSON", () => {
+      const metadataPath = path.join(tmpDir, HubExport.METADATA_FILE_NAME);
+      fs.writeFileSync(metadataPath, "{not valid json");
+
+      expect(() => findExportMetadata(tmpDir)).to.throw(
+        FirebaseError,
+        `Unable to parse export metadata file ${metadataPath}`,
+      );
+    });
+
+    it("returns parsed metadata when firebase-export-metadata.json is valid", () => {
+      const expected = { version: "16.0.0" };
+      fs.writeFileSync(path.join(tmpDir, HubExport.METADATA_FILE_NAME), JSON.stringify(expected));
+
+      expect(findExportMetadata(tmpDir)).to.deep.equal(expected);
+    });
+
+    it("returns undefined for an empty directory", () => {
+      expect(findExportMetadata(tmpDir)).to.be.undefined;
+    });
+  });
+
+  describe("exportEmulatorData", () => {
+    let tmpDir: string;
+
+    beforeEach(() => {
+      tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "controller-export-data-test-"));
+    });
+
+    afterEach(() => {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    });
+
+    it("overwrites a directory containing an empty firebase-export-metadata.json when force is set", async () => {
+      fs.writeFileSync(path.join(tmpDir, HubExport.METADATA_FILE_NAME), "");
+      sinon.stub(EmulatorHubClient.prototype, "foundHub").returns(true);
+      sinon.stub(EmulatorHubClient.prototype, "getStatus").resolves("http://localhost:4400");
+      const postExportStub = sinon.stub(EmulatorHubClient.prototype, "postExport").resolves();
+
+      const options = {
+        ...createMockOptions("firestore", { firestore: {} }),
+        force: true,
+      };
+      await exportEmulatorData(tmpDir, options, "cli");
+
+      expect(postExportStub.calledOnce).to.be.true;
     });
   });
 }).timeout(2000);

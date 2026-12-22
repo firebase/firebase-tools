@@ -6,7 +6,8 @@ import * as http from "http";
 import { logger } from "../logger";
 import { IMPORT_EXPORT_EMULATORS, Emulators, ALL_EMULATORS } from "./types";
 import { EmulatorRegistry } from "./registry";
-import { FirebaseError } from "../error";
+import { FirebaseError, getErrMsg, getError, isObject } from "../error";
+import { fileExistsSync } from "../fsutils";
 import { EmulatorHub } from "./hub";
 import { Tenant } from "./auth/state";
 import { getDownloadDetails } from "./downloadableEmulators";
@@ -79,17 +80,41 @@ export class HubExport {
 
   public static readMetadata(exportPath: string): ExportMetadata | undefined {
     const metadataPath = path.join(exportPath, this.METADATA_FILE_NAME);
-    if (!fs.existsSync(metadataPath)) {
+    if (!fileExistsSync(metadataPath)) {
       return undefined;
     }
-    let mdString = "";
+    const recoveryHint =
+      "Back up the export directory and restore valid metadata, or omit both --import and --export-on-exit to start fresh.";
+    let mdString: string;
     try {
-      mdString = fs.readFileSync(metadataPath, "utf8").toString();
-      return JSON.parse(mdString) as ExportMetadata;
+      mdString = fs.readFileSync(metadataPath, "utf8");
     } catch (err: unknown) {
-      // JSON parse errors are unreadable. Throw the original.
-      throw new FirebaseError(`Unable to parse metadata file ${metadataPath}: ${mdString}`);
+      throw new FirebaseError(
+        `Unable to read export metadata file ${metadataPath}: ${getErrMsg(err)}. Check file permissions, or ${recoveryHint.charAt(0).toLowerCase()}${recoveryHint.slice(1)}`,
+        { exit: 1, original: getError(err) },
+      );
     }
+    if (!mdString.trim()) {
+      throw new FirebaseError(`Export metadata file ${metadataPath} is empty. ${recoveryHint}`, {
+        exit: 1,
+      });
+    }
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(mdString);
+    } catch (err: unknown) {
+      throw new FirebaseError(
+        `Unable to parse export metadata file ${metadataPath}: ${getErrMsg(err)}. ${recoveryHint}`,
+        { exit: 1, original: getError(err) },
+      );
+    }
+    if (!isObject(parsed) || Array.isArray(parsed)) {
+      throw new FirebaseError(
+        `Invalid export metadata file ${metadataPath}: expected a JSON object. ${recoveryHint}`,
+        { exit: 1 },
+      );
+    }
+    return parsed as unknown as ExportMetadata;
   }
 
   public async exportAll(): Promise<void> {
