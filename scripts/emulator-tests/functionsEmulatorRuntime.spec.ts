@@ -16,6 +16,7 @@ import {
   getTemporarySocketPath,
   SignatureType,
 } from "../../src/emulator/functionsEmulatorShared";
+import { EmulatorLog } from "../../src/emulator/types";
 import { streamToString } from "../../src/utils";
 
 const FUNCTIONS_DIR = `./scripts/emulator-tests/functions`;
@@ -178,9 +179,40 @@ async function sendReq(runtime: Runtime, opts: ReqOpts = {}): Promise<string> {
   return result;
 }
 
-async function sendDebugBundle(runtime: Runtime, debug: FunctionsRuntimeBundle["debug"]) {
-  return new Promise((resolve) => {
-    runtime.proc.send(JSON.stringify(debug), resolve);
+async function sendDebugBundle(
+  runtime: Runtime,
+  debug: FunctionsRuntimeBundle["debug"],
+): Promise<void> {
+  // Like the emulator, wait until the runtime has handled the bundle.
+  return new Promise<void>((resolve, reject) => {
+    const onMessage = (message: unknown): void => {
+      const log = EmulatorLog.fromJSON(String(message));
+      if (log.level === "SYSTEM" && log.type === "debug-message-handled") {
+        stopListening();
+        resolve();
+      }
+    };
+    const onExit = (): void => {
+      stopListening();
+      reject(new Error("Runtime exited before handling the debug bundle."));
+    };
+    const stopListening = (): void => {
+      runtime.proc.off("message", onMessage);
+      runtime.proc.off("exit", onExit);
+    };
+    runtime.proc.on("message", onMessage);
+    runtime.proc.once("exit", onExit);
+    try {
+      runtime.proc.send(JSON.stringify(debug), (err) => {
+        if (err) {
+          stopListening();
+          reject(err);
+        }
+      });
+    } catch (err) {
+      stopListening();
+      reject(err);
+    }
   });
 }
 
