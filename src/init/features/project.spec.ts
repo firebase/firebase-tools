@@ -98,13 +98,11 @@ describe("project", () => {
       });
     });
 
-    describe('with "Add Firebase resources to GCP project" option', () => {
+    describe('with "Add Firebase resources to Google Cloud project" option', () => {
       it("should add firebase resources and set up the correct properties", async () => {
         const options = {};
         const setup = { config: {}, rcfile: {} };
-        prompt.select
-          .onFirstCall()
-          .resolves("Add Firebase to an existing Google Cloud Platform project");
+        prompt.select.onFirstCall().resolves("Add Firebase to an existing Google Cloud project");
         promptAvailableProjectIdStub.onFirstCall().resolves("my-project-123");
         addFirebaseProjectStub.onFirstCall().resolves(TEST_FIREBASE_PROJECT);
         configstoreSetStub.onFirstCall().resolves();

@@ -9,17 +9,15 @@ import { FirebaseProjectMetadata } from "../types/project";
 import { requireAuth } from "../requireAuth";
 
 export const command = new Command("projects:create [projectId]")
-  .description(
-    "creates a new Google Cloud Platform project, then adds Firebase resources to the project",
-  )
+  .description("creates a new Google Cloud project, then adds Firebase resources to the project")
   .option("-n, --display-name <displayName>", "(optional) display name for the project")
   .option(
     "-o, --organization <organizationId>",
-    "(optional) ID of the parent Google Cloud Platform organization under which to create this project",
+    "(optional) ID of the parent Google Cloud organization under which to create this project",
   )
   .option(
     "-f, --folder <folderId>",
-    "(optional) ID of the parent Google Cloud Platform folder in which to create this project",
+    "(optional) ID of the parent Google Cloud folder in which to create this project",
   )
   .before(requireAuth)
   .action(

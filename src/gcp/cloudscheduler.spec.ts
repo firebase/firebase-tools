@@ -133,7 +133,7 @@ describe("cloudscheduler", () => {
 
       await expect(cloudscheduler.createOrReplaceJob(TEST_JOB)).to.be.rejectedWith(
         FirebaseError,
-        "Cloud resource location is not set",
+        "Google Cloud resource location is not set",
       );
 
       expect(nock.isDone()).to.be.true;

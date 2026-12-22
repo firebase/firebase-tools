@@ -72,14 +72,14 @@ Append `--no-localhost` to login (i.e., `firebase login --no-localhost`) to copy
 
 ### Project Management Commands
 
-| Command                  | Description                                                |
-| ------------------------ | ---------------------------------------------------------- |
-| **apps:create**          | Create a new Firebase app in a project.                    |
-| **apps:list**            | List the registered apps of a Firebase project.            |
-| **apps:sdkconfig**       | Print the configuration of a Firebase app.                 |
-| **projects:addfirebase** | Add Firebase resources to a Google Cloud Platform project. |
-| **projects:create**      | Create a new Firebase project.                             |
-| **projects:list**        | Print a list of all of your Firebase projects.             |
+| Command                  | Description                                       |
+| ------------------------ | ------------------------------------------------- |
+| **apps:create**          | Create a new Firebase app in a project.           |
+| **apps:list**            | List the registered apps of a Firebase project.   |
+| **apps:sdkconfig**       | Print the configuration of a Firebase app.        |
+| **projects:addfirebase** | Add Firebase resources to a Google Cloud project. |
+| **projects:create**      | Create a new Firebase project.                    |
+| **projects:list**        | Print a list of all of your Firebase projects.    |
 
 ### Deployment and Local Emulation
 

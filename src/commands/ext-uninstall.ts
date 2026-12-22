@@ -23,7 +23,7 @@ export const command = new Command("ext:uninstall <extensionInstanceId>")
   .option("--local", "deprecated")
   .option(
     "--immediate",
-    "immediately destroy GCP resources instead of waiting on next deploy. Can be run outside a firebase project directory if --project is specified.",
+    "immediately destroy Google Cloud resources instead of waiting on next deploy. Can be run outside a firebase project directory if --project is specified.",
   )
   .withForce()
   .before(requirePermissions, ["firebaseextensions.instances.delete"])
@@ -46,7 +46,7 @@ export const command = new Command("ext:uninstall <extensionInstanceId>")
         if (err instanceof FirebaseError && err.status === 404) {
           logLabeledWarning(
             logPrefix,
-            "ext:uninstall called with --immediate, but no deployed GCP resources found for the extension.",
+            "ext:uninstall called with --immediate, but no deployed Google Cloud resources found for the extension.",
           );
           const config = manifest.loadConfig(options);
           manifest.removeFromManifest(instanceId, config);
@@ -67,7 +67,7 @@ export const command = new Command("ext:uninstall <extensionInstanceId>")
       const outstandingSecrets = await secretsNeedingEjection(instance);
       if (outstandingSecrets.length > 0) {
         const shouldContinue = await confirm({
-          message: `Extension instance ${instanceId} has secrets with the "firebase-extensions-managed" label:\n${outstandingSecrets.join(", ")}\nContinuing with extension uninstall will permanently destroy these secrets.\nYou can keep these secrets by running ext:export, or by manually removing the label in the Cloud Console.\nContinue?`,
+          message: `Extension instance ${instanceId} has secrets with the "firebase-extensions-managed" label:\n${outstandingSecrets.join(", ")}\nContinuing with extension uninstall will permanently destroy these secrets.\nYou can keep these secrets by running ext:export, or by manually removing the label in the Google Cloud Console.\nContinue?`,
           default: false,
           nonInteractive: options.nonInteractive,
           force: options.force,

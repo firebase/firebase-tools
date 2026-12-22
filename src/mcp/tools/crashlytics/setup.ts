@@ -313,7 +313,7 @@ export const setup = tool(
   {
     name: "setup",
     description:
-      "Provides setup guides and onboarding instructions for integrating Firebase Crashlytics into web applications (Next.js, React, React Router, TanStack Router, Angular). Note: This tool only applies to Web apps; Crashlytics for iOS and Android is configured via native build tools (Gradle/CocoaPods/SPM). Includes Cloud project setup, API enablement, logging buckets and sinks, SDK initialization, framework-specific code snippets, sourcemap uploads, and test crash verification.",
+      "Provides setup guides and onboarding instructions for integrating Firebase Crashlytics into web applications (Next.js, React, React Router, TanStack Router, Angular). Note: This tool only applies to Web apps; Crashlytics for iOS and Android is configured via native build tools (Gradle/CocoaPods/SPM). Includes Google Cloud project setup, API enablement, logging buckets and sinks, SDK initialization, framework-specific code snippets, sourcemap uploads, and test crash verification.",
     humanReadableDescription:
       "Provide setup instructions and configuration guides for integrating Firebase Crashlytics into web applications. Note: Only applies to Web apps.",
     inputSchema: z.object({
@@ -356,7 +356,7 @@ Crashlytics for web apps uses Cloud Logging for telemetry storage and Cloud Stor
 ${noteSection}
 ---
 
-## Step 1: Configure Firebase / Cloud Project
+## Step 1: Configure Firebase / Google Cloud Project
 
 ### Option 1: Using Firebase Console (Recommended)
 1. Navigate to the [Firebase Console Crashlytics page](https://console.firebase.google.com/u/0/project/_/crashlytics).

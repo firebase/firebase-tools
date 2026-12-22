@@ -21,7 +21,7 @@ import { setDefaultQuotaProject } from "../../apiv2";
 const OPTION_NO_PROJECT = "Don't set up a default project";
 const OPTION_USE_PROJECT = "Use an existing project";
 const OPTION_NEW_PROJECT = "Create a new project";
-const OPTION_ADD_FIREBASE = "Add Firebase to an existing Google Cloud Platform project";
+const OPTION_ADD_FIREBASE = "Add Firebase to an existing Google Cloud project";
 
 /**
  * Sets up the default project if provided and writes .firebaserc file.

@@ -217,6 +217,9 @@ describe("Project management", () => {
 
         expect(projectId).to.deep.equal("my-project-123");
         expect(prompt.select).to.be.calledOnce;
+        expect(prompt.select).to.be.calledWithMatch({
+          message: "Select the Google Cloud project you would like to add Firebase:",
+        });
         expect(nock.isDone()).to.be.true;
       });
 
@@ -291,7 +294,7 @@ describe("Project management", () => {
         });
       });
 
-      it("should reject if Cloud project creation fails", async () => {
+      it("should reject if Google Cloud project creation fails", async () => {
         nock(api.resourceManagerOrigin()).post("/v1/projects").reply(404);
 
         let err;
@@ -312,7 +315,7 @@ describe("Project management", () => {
         expect(pollOperationStub).to.be.not.called;
       });
 
-      it("should reject if Cloud project creation polling throws error", async () => {
+      it("should reject if Google Cloud project creation polling throws error", async () => {
         const expectedError = new Error("Entity already exists");
         nock(api.resourceManagerOrigin())
           .post("/v1/projects")
@@ -380,7 +383,7 @@ describe("Project management", () => {
         }
 
         expect(err.message).to.equal(
-          "Failed to add Firebase to Google Cloud Platform project. See firebase-debug.log for more info.",
+          "Failed to add Firebase to Google Cloud project. See firebase-debug.log for more info.",
         );
         expect(err.original).to.be.an.instanceOf(FirebaseError, "Not Found");
         expect(nock.isDone()).to.be.true;
@@ -402,7 +405,7 @@ describe("Project management", () => {
         }
 
         expect(err.message).to.equal(
-          "Failed to add Firebase to Google Cloud Platform project. See firebase-debug.log for more info.",
+          "Failed to add Firebase to Google Cloud project. See firebase-debug.log for more info.",
         );
         expect(err.original).to.equal(expectedError);
         expect(nock.isDone()).to.be.true;
@@ -441,7 +444,7 @@ describe("Project management", () => {
 
         expect(err).to.be.an.instanceOf(FirebaseError);
         expect(err?.message).to.equal(
-          `Failed to add Firebase to Google Cloud Platform project ${clc.bold(PROJECT_ID)} because your account has not accepted the Firebase Terms of Service. Please accept the Terms of Service in the Firebase console at ${api.consoleOrigin()}/?forceCheckTos=true and try again.`,
+          `Failed to add Firebase to Google Cloud project ${clc.bold(PROJECT_ID)} because your account has not accepted the Firebase Terms of Service. Please accept the Terms of Service in the Firebase console at ${api.consoleOrigin()}/?forceCheckTos=true and try again.`,
         );
         expect(err?.original).to.be.an.instanceOf(FirebaseError);
         expect(nock.isDone()).to.be.true;
@@ -476,7 +479,7 @@ describe("Project management", () => {
 
         expect(err).to.be.an.instanceOf(FirebaseError);
         expect(err?.message).to.equal(
-          "Failed to add Firebase to Google Cloud Platform project. See firebase-debug.log for more info.",
+          "Failed to add Firebase to Google Cloud project. See firebase-debug.log for more info.",
         );
         expect(err?.original).to.be.an.instanceOf(FirebaseError);
         expect(nock.isDone()).to.be.true;
@@ -546,7 +549,7 @@ describe("Project management", () => {
         }
 
         expect(err.message).to.equal(
-          "Failed to list available Google Cloud Platform projects. See firebase-debug.log for more info.",
+          "Failed to list available Google Cloud projects. See firebase-debug.log for more info.",
         );
         expect(err.original.toString()).to.contain("Not Found");
         expect(nock.isDone()).to.be.true;
