@@ -1,5 +1,6 @@
 import { bold } from "colorette";
 
+import { iamOrigin } from "../../api";
 import { logger } from "../../logger";
 import { getEndpointFilters, endpointMatchesAnyFilter } from "./functionsDeployHelper";
 import { FirebaseError } from "../../error";
@@ -79,7 +80,7 @@ export async function checkServiceAccountIam(
     [...endpointsBySa].map(async ([sa, ids]) => {
       try {
         const iamResult = await iam.testResourceIamPermissions(
-          "https://iam.googleapis.com",
+          iamOrigin(),
           "v1",
           `projects/-/serviceAccounts/${sa}`,
           ["iam.serviceAccounts.actAs"],
