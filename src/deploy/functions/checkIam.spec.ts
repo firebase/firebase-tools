@@ -283,6 +283,18 @@ describe("checkIam", () => {
       expect(checkedResources()).to.deep.equal([`projects/-/serviceAccounts/${COMPUTE_SA}`]);
     });
 
+    it("checks the default service account for an existing Cloud Run function with a null service account", async () => {
+      allow(COMPUTE_SA);
+
+      await checkIam.checkServiceAccountIam(
+        projectId,
+        backend.of(endpoint("fn", "run")),
+        backend.of(endpoint("fn", "run", null)),
+      );
+
+      expect(checkedResources()).to.deep.equal([`projects/-/serviceAccounts/${COMPUTE_SA}`]);
+    });
+
     it("checks the source's service account over an existing function's", async () => {
       const otherSa = `other@${projectId}.iam.gserviceaccount.com`;
       allow(otherSa);

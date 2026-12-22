@@ -2111,6 +2111,45 @@ describe("prepare", () => {
       expect(minInstancesPrompt).to.not.have.been.called;
     });
 
+    it("checks service accounts for the --only functions against the existing functions", async () => {
+      const fn = (id: string): backend.Endpoint => ({
+        id,
+        entryPoint: id,
+        platform: "gcfv2",
+        httpsTrigger: {},
+        region: "us-central1",
+        project: "test-project",
+        runtime: latest("nodejs"),
+        codebase: "default",
+      });
+      const existingSa = "custom@test-project.iam.gserviceaccount.com";
+      (build.resolveBackend as sinon.SinonStub).resolves({
+        backend: backend.of(fn("a"), fn("b")),
+        envs: {},
+        secretRefs: {},
+      });
+      (backend.existingBackend as sinon.SinonStub).resolves(
+        backend.of({ ...fn("a"), serviceAccount: existingSa }),
+      );
+      sandbox.stub(prepareFunctionsUpload, "prepareFunctionsUpload").resolves(undefined);
+      const checkStub = sandbox
+        .stub(checkIam, "checkServiceAccountIam")
+        .rejects(new FirebaseError("Missing permissions"));
+      const options = { ...createDeployOptions(), only: "functions:a" } as Options;
+
+      await expect(
+        prepare.prepare({} as args.Context, options, {} as args.Payload),
+      ).to.be.rejectedWith(FirebaseError, "Missing permissions");
+
+      expect(checkStub).to.have.been.calledOnce;
+      const [projectId, want, have] = checkStub.firstCall.args;
+      expect(projectId).to.equal("test-project");
+      expect(backend.allEndpoints(want).map((e) => e.id)).to.deep.equal(["a"]);
+      expect(backend.allEndpoints(have).map((e) => [e.id, e.serviceAccount])).to.deep.equal([
+        ["a", existingSa],
+      ]);
+    });
+
     describe("service account check ordering", () => {
       const API = "runtimeconfig.googleapis.com";
 
