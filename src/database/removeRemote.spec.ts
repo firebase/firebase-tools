@@ -64,4 +64,32 @@ describe("RemoveRemote", () => {
       .reply(200, {});
     return expect(remoteWithDisableTriggers.deletePath("/a/b")).to.eventually.eql(true);
   });
+
+  it("should preserve emulator namespace query param when deleting a path", () => {
+    const emulatorHost = "http://localhost:9000";
+    const emulatorRemote = new RTDBRemoveRemote(
+      instance,
+      emulatorHost,
+      /* disableTriggers= */ false,
+    );
+    nock(emulatorHost)
+      .patch("/a/b.json")
+      .query({ ns: instance, print: "silent", writeSizeLimit: "tiny", disableTriggers: "false" })
+      .reply(204);
+    return expect(emulatorRemote.deletePath("/a/b")).to.eventually.eql(true);
+  });
+
+  it("should preserve emulator namespace query param when deleting subpaths", () => {
+    const emulatorHost = "http://localhost:9000";
+    const emulatorRemote = new RTDBRemoveRemote(
+      instance,
+      emulatorHost,
+      /* disableTriggers= */ false,
+    );
+    nock(emulatorHost)
+      .patch("/a/b.json")
+      .query({ ns: instance, print: "silent", writeSizeLimit: "tiny", disableTriggers: "false" })
+      .reply(204);
+    return expect(emulatorRemote.deleteSubPath("/a/b", ["1", "2"])).to.eventually.eql(true);
+  });
 });

@@ -23,4 +23,23 @@ describe("ListRemote", () => {
     });
     await expect(remote.listPath("/", 1234)).to.eventually.eql(["a", "x", "f"]);
   });
+
+  it("should preserve emulator namespace query param for shallow get request", async () => {
+    const emulatorHost = "http://localhost:9000";
+    const emulatorRemote = new RTDBListRemote(instance, emulatorHost);
+    nock(emulatorHost)
+      .get("/a/b.json")
+      .query({
+        ns: instance,
+        shallow: "true",
+        limitToFirst: "50",
+        startAfter: "c",
+        timeout: "100ms",
+      })
+      .reply(200, {
+        d: true,
+        e: true,
+      });
+    await expect(emulatorRemote.listPath("/a/b", 50, "c", 100)).to.eventually.eql(["d", "e"]);
+  });
 });

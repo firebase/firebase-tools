@@ -3,7 +3,7 @@ import { requireDatabaseInstance } from "../requireDatabaseInstance";
 import { requirePermissions } from "../requirePermissions";
 import DatabaseRemove from "../database/remove";
 import { Emulators } from "../emulator/types";
-import { warnEmulatorNotSupported } from "../emulator/commandUtils";
+import { printNoticeIfEmulated } from "../emulator/commandUtils";
 import { populateInstanceDetails } from "../management/database";
 import { realtimeOriginOrEmulatorOrCustomUrl } from "../database/api";
 import * as utils from "../utils";
@@ -21,7 +21,7 @@ export const command = new Command("database:remove <path>")
   .before(requirePermissions, ["firebasedatabase.instances.update"])
   .before(requireDatabaseInstance)
   .before(populateInstanceDetails)
-  .before(warnEmulatorNotSupported, Emulators.DATABASE)
+  .before(printNoticeIfEmulated, Emulators.DATABASE)
   .action(async (path: string, options) => {
     if (!path.startsWith("/")) {
       return utils.reject("Path must begin with /", { exit: 1 });
