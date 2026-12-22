@@ -1,8 +1,8 @@
 import { expect } from "chai";
 
 import DatabaseRemove from "./remove";
-import { FakeRemoveRemote } from "./fakeRemoveRemote.spec";
-import { FakeListRemote } from "./fakeListRemote.spec";
+import { FakeRemoveRemote } from "./testing/fakeRemoveRemote";
+import { FakeListRemote } from "./testing/fakeListRemote";
 const HOST = "https://firebaseio.com";
 
 describe("DatabaseRemove", () => {
