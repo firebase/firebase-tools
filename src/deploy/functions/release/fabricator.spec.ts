@@ -2612,6 +2612,7 @@ describe("Fabricator", () => {
 
         const err = await fab.grantNewRoles(plan, "default").catch((e: FirebaseError) => e);
 
+        expect(err).to.be.instanceOf(FirebaseError);
         expect(err?.message).to.include("Maximum number of service accounts");
         expect(createServiceAccountStub).to.have.been.calledOnce;
         expect(warningStub).not.to.have.been.called;

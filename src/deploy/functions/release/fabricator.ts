@@ -64,6 +64,11 @@ const eventarcPollerOptions: Omit<poller.OperationPollerOptions, "operationResou
 
 const CLOUD_RUN_RESOURCE_EXHAUSTED_CODE = 8;
 
+// IAM limits service account creations per minute per project, so the backoff must
+// outlast a one-minute window. Other 429s, such as the total account cap, do not reset.
+const SA_CREATE_QUOTA_RETRY_OPTIONS = { retries: 6, delay: 5_000, maxDelay: 60_000 };
+const SA_CREATE_PER_MINUTE_QUOTA = /per minute/i;
+
 import * as iam from "../../../gcp/iam";
 import * as resourcemanager from "../../../gcp/resourceManager";
 
@@ -126,8 +131,6 @@ export class Fabricator {
       const saName = plan.serviceAccountToCreate.split("@")[0];
       let warnedQuota = false;
       try {
-        // IAM limits service account creations per minute per project, so the backoff must
-        // outlast a one-minute window. Other 429s, such as the total account cap, do not reset.
         await utils.retryWithBackoff(
           () =>
             iam.createServiceAccount(
@@ -137,11 +140,9 @@ export class Fabricator {
               `Firebase Functions ${codebase}`,
             ),
           {
-            retries: 6,
-            delay: 5000,
-            maxDelay: 60000,
+            ...SA_CREATE_QUOTA_RETRY_OPTIONS,
             retryPredicate: (err) => {
-              if (getErrStatus(err) !== 429 || !/per minute/i.test(getErrMsg(err))) {
+              if (getErrStatus(err) !== 429 || !SA_CREATE_PER_MINUTE_QUOTA.test(getErrMsg(err))) {
                 return false;
               }
               if (!warnedQuota) {
