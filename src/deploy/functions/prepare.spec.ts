@@ -64,6 +64,31 @@ describe("getExecutablePaths", () => {
   });
 });
 
+describe("codebaseRuntime", () => {
+  const endpoint: backend.Endpoint = {
+    id: "fn",
+    project: "project",
+    region: "us-central1",
+    entryPoint: "fn",
+    platform: "run",
+    runtime: latest("dart"),
+    httpsTrigger: {},
+  };
+
+  it("returns the runtime set in firebase.json", () => {
+    const wantBuild = { ...build.empty(), runtime: latest("dart") };
+    expect(prepare.codebaseRuntime(wantBuild, backend.empty())).to.equal(latest("dart"));
+  });
+
+  it("falls back to the endpoint runtime when firebase.json sets none", () => {
+    expect(prepare.codebaseRuntime(build.empty(), backend.of(endpoint))).to.equal(latest("dart"));
+  });
+
+  it("returns undefined when neither sets a runtime", () => {
+    expect(prepare.codebaseRuntime(build.empty(), backend.empty())).to.be.undefined;
+  });
+});
+
 describe("stripStaleDartBuildIgnore", () => {
   it("strips a stale 'build' entry from a dart codebase's ignore list", () => {
     const localCfg = { source: "functions", ignore: [".dart_tool", "build"] };

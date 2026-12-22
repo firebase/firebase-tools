@@ -446,11 +446,12 @@ export async function prepare(
         ? "tar.gz"
         : "zip";
 
-      const executablePaths = getExecutablePaths(wantBuilds[codebase].runtime);
+      const runtime = codebaseRuntime(wantBuilds[codebase], wantBackend);
+      const executablePaths = getExecutablePaths(runtime);
       for (const executablePath of executablePaths) {
         await assertExecutableCanRunOnCloudRun(sourceDir, executablePath);
       }
-      const uploadCfg = stripStaleDartBuildIgnore(wantBuilds[codebase].runtime, cfg);
+      const uploadCfg = stripStaleDartBuildIgnore(runtime, cfg);
 
       const packagedSource = await prepareFunctionsUpload(
         options.config.projectDir,
@@ -956,6 +957,17 @@ function warnIfDartBackendHasUnsupportedTriggers(want: backend.Backend): void {
         "See https://github.com/firebase/firebase-functions-dart for current trigger support.",
     );
   }
+}
+
+/**
+ * Returns the runtime of a codebase. `firebase.json` may omit `runtime`, in which case the
+ * build has none and the runtime delegate's choice is only on the endpoints.
+ */
+export function codebaseRuntime(
+  wantBuild: build.Build,
+  wantBackend: backend.Backend,
+): supported.Runtime | undefined {
+  return wantBuild.runtime ?? backend.allEndpoints(wantBackend).find((e) => e.runtime)?.runtime;
 }
 
 /**
