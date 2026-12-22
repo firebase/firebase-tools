@@ -152,7 +152,7 @@ const HELP = `Interactively configure the current directory as a Firebase projec
 
 This command will create or update 'firebase.json' and '.firebaserc' configuration files in the current directory.
 
-To initialize a specific Firebase feature, run 'firebase init [feature]'. Valid features are:
+To initialize specific Firebase features, run 'firebase init [feature]' or 'firebase init --only <features>'. Valid features are:
 ${[...featureNames]
   .sort()
   .map((n) => `\n  - ${n}`)
@@ -160,23 +160,58 @@ ${[...featureNames]
 
 export const command = new Command("init [feature]")
   .description("interactively configure the current directory as a Firebase project directory")
+  .option(
+    "--only <features>",
+    'only initialize specified, comma-separated features (e.g. "hosting,firestore")',
+  )
   .help(HELP)
   .action(initAction);
+
+function assertValidFeatures(features: readonly string[]): void {
+  const invalidFeatures = features.filter((f) => !featureNames.includes(f));
+  if (invalidFeatures.length === 0) {
+    return;
+  }
+  const plural = invalidFeatures.length > 1;
+  throw new FirebaseError(
+    `${invalidFeatures.map((f) => clc.bold(f)).join(", ")} ${
+      plural ? "are not supported features" : "is not a supported feature"
+    }; must be one of ${featureNames.join(", ")}.`,
+    { exit: 1 },
+  );
+}
+
+function parseOnlyFeatures(only: string): string[] {
+  const requested = only
+    .split(",")
+    .map((f) => f.trim())
+    .filter(Boolean);
+  if (requested.length === 0) {
+    throw new FirebaseError("Must specify at least one feature with --only.", { exit: 1 });
+  }
+  assertValidFeatures(requested);
+  const requestedSet = new Set(requested);
+  return featureNames.filter((name) => requestedSet.has(name));
+}
 
 /**
  * Init command action
  * @param feature Feature to init (e.g., hosting, functions)
  * @param options Command options
  */
-export async function initAction(feature: string, options: Options): Promise<void> {
-  if (feature && !featureNames.includes(feature)) {
-    return utils.reject(
-      clc.bold(feature) +
-        " is not a supported feature; must be one of " +
-        featureNames.join(", ") +
-        ".",
+export async function initAction(feature: string | undefined, options: Options): Promise<void> {
+  if (feature && options.only) {
+    throw new FirebaseError(
+      "Cannot specify both a positional feature argument and --only. Use either 'firebase init [feature]' or 'firebase init --only <features>'.",
+      { exit: 1 },
     );
   }
+
+  if (feature) {
+    assertValidFeatures([feature]);
+  }
+
+  const onlyFeatures = options.only ? parseOnlyFeatures(options.only) : undefined;
 
   const cwd = options.cwd || process.cwd();
 
@@ -234,6 +269,9 @@ export async function initAction(feature: string, options: Options): Promise<voi
   if (feature) {
     setup.featureArg = true;
     setup.features = [feature];
+  } else if (onlyFeatures) {
+    setup.featureArg = true;
+    setup.features = onlyFeatures;
   } else {
     setup.features = await checkbox<string>({
       message:
