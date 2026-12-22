@@ -10,7 +10,7 @@ import { FirebaseError } from "../../../error";
 import * as utils from "../../../utils";
 import * as backend from "../backend";
 import * as ensure from "../ensure";
-import { GENKIT_MONITORING_ROLES, isGenkitEndpoint } from "../checkIam";
+import { GENKIT_MONITORING_ROLES, isGenkitEndpoint, managedRolesChange } from "../checkIam";
 import * as v2events from "../../../functions/events/v2";
 
 export interface EndpointUpdate {
@@ -199,7 +199,7 @@ export async function createDeploymentPlan(args: PlanArgs): Promise<CodebasePlan
     if (!existingManagedSA && managedSA) {
       serviceAccountToCreate = managedSA;
     }
-    if (serviceAccountToCreate || rolesToAdd.length || rolesToRemove.length) {
+    if (serviceAccountToCreate || managedRolesChange(requiredRoles, roles)) {
       const missingGenkitRoles = genkitRoles.filter((r) => !roles.includes(r));
       rolesToAdd = [...new Set([...rolesToAdd, ...missingGenkitRoles])];
     }

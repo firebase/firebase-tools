@@ -183,6 +183,20 @@ export async function obtainDefaultComputeServiceAgentBindings(
 }
 
 /**
+ * Whether the declared roles differ from a managed service account's current roles. The release
+ * phase grants missing Genkit Monitoring roles only when they differ, and never revokes them.
+ */
+export function managedRolesChange(
+  requiredRoles: readonly string[],
+  haveRoles: readonly string[],
+): boolean {
+  return (
+    requiredRoles.some((r) => !haveRoles.includes(r)) ||
+    haveRoles.some((r) => !requiredRoles.includes(r) && !GENKIT_MONITORING_ROLES.includes(r))
+  );
+}
+
+/**
  * Checks and sets the roles for any genkit deployed functions that are required
  * for Firebase Genkit Monitoring.
  * @param projectId human readable project id
@@ -190,7 +204,7 @@ export async function obtainDefaultComputeServiceAgentBindings(
  * @param want backend that we want to deploy
  * @param have backend that we have currently deployed
  * @param dryRun if true, report the roles that would be granted without granting them
- * @param accountsToCreate declarative security accounts that this deploy will create
+ * @param accountsHandledInRelease declarative security accounts whose roles the release phase sets
  */
 export async function ensureGenkitMonitoringRoles(
   projectId: string,
@@ -198,15 +212,14 @@ export async function ensureGenkitMonitoringRoles(
   want: backend.Backend,
   have: backend.Backend,
   dryRun?: boolean,
-  accountsToCreate: readonly string[] = [],
+  accountsHandledInRelease: readonly string[] = [],
 ): Promise<void> {
-  // An account created by declarative security does not exist yet, so the release phase grants
-  // its roles after creating it.
   const wantEndpoints = backend
     .allEndpoints(want)
     .filter(isGenkitEndpoint)
     .filter(
-      (endpoint) => !endpoint.serviceAccount || !accountsToCreate.includes(endpoint.serviceAccount),
+      (endpoint) =>
+        !endpoint.serviceAccount || !accountsHandledInRelease.includes(endpoint.serviceAccount),
     );
   const newEndpoints = wantEndpoints.filter(backend.missingEndpoint(have));
 

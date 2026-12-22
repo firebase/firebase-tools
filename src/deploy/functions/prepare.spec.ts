@@ -2197,5 +2197,42 @@ describe("prepare", () => {
       expect(ensureGenkitMonitoringRolesStub).to.have.been.calledOnce;
       expect(ensureGenkitMonitoringRolesStub.firstCall.args[5]).to.deep.equal([]);
     });
+
+    for (const dryRun of [false, true]) {
+      it(`${dryRun ? "does not pass" : "passes"} an existing managed service account whose roles change to ensureGenkitMonitoringRoles${dryRun ? " on a dry run" : ""}`, async () => {
+        (backend.existingBackend as sinon.SinonStub).resolves(
+          backend.of({
+            ...ENDPOINT,
+            id: "existingFn",
+            entryPoint: "existingFn",
+            codebase: "default",
+            serviceAccount: managedSA,
+            labels: {
+              [prepare.DECLARATIVE_SECURITY_ETAG_LABEL]: iam.computeRolesEtag(["roles/editor"]),
+            },
+          }),
+        );
+        sandbox.stub(resourcemanager, "getServiceAccountRoles").resolves(["roles/editor"]);
+        const options = {
+          project: "test-project",
+          projectNumber: "123456789",
+          dryRun,
+          config: {
+            src: { functions: [{ source: "functions", codebase: "default" }] },
+            path: (p: string) => `/mock/project/${p}`,
+            projectDir: "/mock/project",
+          },
+        } as unknown as Options;
+        const payload = {} as args.Payload;
+
+        await prepare.prepare({} as args.Context, options, payload);
+
+        expect(payload.functions?.default.haveRoles).to.deep.equal(["roles/editor"]);
+        expect(ensureGenkitMonitoringRolesStub).to.have.been.calledOnce;
+        expect(ensureGenkitMonitoringRolesStub.firstCall.args[5]).to.deep.equal(
+          dryRun ? [] : [managedSA],
+        );
+      });
+    }
   });
 });

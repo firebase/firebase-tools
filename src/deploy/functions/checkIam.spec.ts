@@ -244,6 +244,26 @@ describe("checkIam", () => {
     });
   });
 
+  describe("managedRolesChange", () => {
+    it("returns false when the account has exactly the declared roles", () => {
+      expect(checkIam.managedRolesChange(["roles/a"], ["roles/a"])).to.be.false;
+    });
+
+    it("returns true when a declared role is missing", () => {
+      expect(checkIam.managedRolesChange(["roles/a", "roles/b"], ["roles/a"])).to.be.true;
+    });
+
+    it("returns true when the account has an undeclared role", () => {
+      expect(checkIam.managedRolesChange(["roles/a"], ["roles/a", "roles/b"])).to.be.true;
+    });
+
+    it("ignores Genkit Monitoring roles the account already has", () => {
+      expect(
+        checkIam.managedRolesChange(["roles/a"], ["roles/a", ...checkIam.GENKIT_MONITORING_ROLES]),
+      ).to.be.false;
+    });
+  });
+
   describe("ensureGenkitMonitoringRoles", () => {
     const managedSA = `firebase-fn-123@${projectId}.iam.gserviceaccount.com`;
     const managedGenkitFn: backend.Endpoint = {
