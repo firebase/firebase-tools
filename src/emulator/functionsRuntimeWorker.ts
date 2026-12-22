@@ -409,7 +409,17 @@ export class RuntimeWorkerPool {
       );
     }
     if (debug) {
-      await worker.sendDebugMsg(debug);
+      try {
+        await worker.sendDebugMsg(debug);
+      } catch (err) {
+        // worker.request() won't run, and nothing else closes the response.
+        if (!resp.headersSent) {
+          resp.writeHead(500);
+          resp.write(JSON.stringify(err));
+          resp.end();
+        }
+        throw err;
+      }
     }
     return worker.request(req, resp, body, !!debug);
   }

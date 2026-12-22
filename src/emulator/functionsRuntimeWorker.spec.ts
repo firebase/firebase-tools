@@ -403,5 +403,29 @@ describe("FunctionsRuntimeWorker", () => {
       await submitted;
       expect(requestStub.calledOnce).to.be.true;
     });
+
+    it("responds with a 500 if the runtime exits before handling the debug message", async () => {
+      const triggerId = "region-abc";
+      const pool = new RuntimeWorkerPool(FunctionsExecutionMode.SEQUENTIAL);
+      const runtime = new MockRuntimeInstance();
+      const worker = pool.addWorker(mockTrigger(triggerId), runtime, {});
+      worker.readyForWork();
+
+      const resp = httpMocks.createResponse({ eventEmitter: EventEmitter });
+      const submitted = pool.submitRequest(
+        triggerId,
+        { method: "GET", path: "/" },
+        resp,
+        undefined,
+        { functionTarget: "abc", functionSignature: "http" },
+      );
+      runtime.process.kill();
+
+      await expect(submitted).to.be.rejectedWith("exited before handling the debug message");
+      expect(resp.statusCode).to.eql(500);
+      expect(resp._getData()).to.contain("exited before handling the debug message");
+      expect(resp.writableEnded).to.be.true;
+      expect(requestStub.called).to.be.false;
+    });
   });
 });
