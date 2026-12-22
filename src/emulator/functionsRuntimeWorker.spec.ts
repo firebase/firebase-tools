@@ -240,12 +240,46 @@ describe("FunctionsRuntimeWorker", () => {
       const runtime = new MockRuntimeInstance();
       const worker = new RuntimeWorker(undefined, runtime, {});
       worker.readyForWork();
+      const exitListeners = runtime.process.listenerCount("exit");
 
       const sent = worker.sendDebugMsg({ functionTarget: "fn", functionSignature: "http" });
       await new Promise((resolve) => setImmediate(resolve));
       runtime.process.kill();
 
       await expect(sent).to.be.rejectedWith("exited before handling the debug message");
+      // When the runtime exits, the worker removes all log listeners, including its own.
+      expect(runtime.events.listenerCount("log")).to.eql(0);
+      expect(runtime.process.listenerCount("exit")).to.eql(exitListeners);
+    });
+
+    it("rejects sendDebugMsg if process.send calls back with an error", async () => {
+      const runtime = new MockRuntimeInstance();
+      const worker = new RuntimeWorker(undefined, runtime, {});
+      worker.readyForWork();
+      const logListeners = runtime.events.listenerCount("log");
+      const exitListeners = runtime.process.listenerCount("exit");
+      runtime.process.send = sinon.stub().callsArgWithAsync(1, new Error("Channel closed"));
+
+      const sent = worker.sendDebugMsg({ functionTarget: "fn", functionSignature: "http" });
+
+      await expect(sent).to.be.rejectedWith("Channel closed");
+      expect(runtime.events.listenerCount("log")).to.eql(logListeners);
+      expect(runtime.process.listenerCount("exit")).to.eql(exitListeners);
+    });
+
+    it("rejects sendDebugMsg if process.send throws", async () => {
+      const runtime = new MockRuntimeInstance();
+      const worker = new RuntimeWorker(undefined, runtime, {});
+      worker.readyForWork();
+      const logListeners = runtime.events.listenerCount("log");
+      const exitListeners = runtime.process.listenerCount("exit");
+      runtime.process.send = sinon.stub().throws(new Error("send failed"));
+
+      const sent = worker.sendDebugMsg({ functionTarget: "fn", functionSignature: "http" });
+
+      await expect(sent).to.be.rejectedWith("send failed");
+      expect(runtime.events.listenerCount("log")).to.eql(logListeners);
+      expect(runtime.process.listenerCount("exit")).to.eql(exitListeners);
     });
   });
 
