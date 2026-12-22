@@ -160,5 +160,13 @@ describe("elf", () => {
         "/opt/glibc/lib/ld-linux-x86-64.so.2",
       );
     });
+
+    it("rejects an empty loader path", async () => {
+      const rel = write(buildElf({ interpreter: "" }));
+      await expect(assertExecutableCanRunOnCloudRun(tmpDir, rel)).to.be.rejectedWith(
+        FirebaseError,
+        "cannot run on Cloud Run",
+      );
+    });
   });
 });

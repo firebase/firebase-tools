@@ -108,7 +108,7 @@ export async function assertExecutableCanRunOnCloudRun(
     logger.debug(`Skipping program loader check for ${relPath}: not a readable ELF64 x86-64 file.`);
     return;
   }
-  if (!result.interpreter || CLOUD_RUN_LOADERS.includes(result.interpreter)) {
+  if (result.interpreter === undefined || CLOUD_RUN_LOADERS.includes(result.interpreter)) {
     return;
   }
   throw new FirebaseError(
