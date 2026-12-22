@@ -211,6 +211,72 @@ describe("deploy", () => {
       expect(result).to.be.false;
     });
 
+    it("should skip if filter only targets a codebase and all endpoints are unchanged and ACTIVE", () => {
+      endpoint1InWantBackend.hash = "1";
+      endpoint2InWantBackend.hash = "2";
+      endpoint1InWantBackend.codebase = "backend1";
+      endpoint2InWantBackend.codebase = "backend1";
+      endpoint1InHaveBackend.hash = endpoint1InWantBackend.hash;
+      endpoint2InHaveBackend.hash = endpoint2InWantBackend.hash;
+      endpoint1InHaveBackend.state = "ACTIVE";
+      endpoint2InHaveBackend.state = "ACTIVE";
+
+      const result = deploy.shouldUploadBeSkipped(
+        { ...CONTEXT, filters: [{ codebase: "backend1" }] },
+        wantBackend,
+        haveBackend,
+        false,
+        "backend1",
+      );
+
+      expect(result).to.be.true;
+    });
+
+    it("should not skip if filter targets a specific function in the codebase", () => {
+      endpoint1InWantBackend.hash = "1";
+      endpoint2InWantBackend.hash = "2";
+      endpoint1InWantBackend.codebase = "backend1";
+      endpoint2InWantBackend.codebase = "backend1";
+      endpoint1InHaveBackend.hash = endpoint1InWantBackend.hash;
+      endpoint2InHaveBackend.hash = endpoint2InWantBackend.hash;
+      endpoint1InHaveBackend.state = "ACTIVE";
+      endpoint2InHaveBackend.state = "ACTIVE";
+
+      const result = deploy.shouldUploadBeSkipped(
+        { ...CONTEXT, filters: [{ codebase: "backend1", idChunks: ["id1"] }] },
+        wantBackend,
+        haveBackend,
+        false,
+        "backend1",
+      );
+
+      expect(result).to.be.false;
+    });
+
+    it("should skip unchanged codebase even when another codebase has a function filter", () => {
+      endpoint1InWantBackend.hash = "1";
+      endpoint2InWantBackend.hash = "2";
+      endpoint1InWantBackend.codebase = "backend1";
+      endpoint2InWantBackend.codebase = "backend1";
+      endpoint1InHaveBackend.hash = endpoint1InWantBackend.hash;
+      endpoint2InHaveBackend.hash = endpoint2InWantBackend.hash;
+      endpoint1InHaveBackend.state = "ACTIVE";
+      endpoint2InHaveBackend.state = "ACTIVE";
+
+      const result = deploy.shouldUploadBeSkipped(
+        {
+          ...CONTEXT,
+          filters: [{ codebase: "backend1" }, { codebase: "backend2", idChunks: ["id1"] }],
+        },
+        wantBackend,
+        haveBackend,
+        false,
+        "backend1",
+      );
+
+      expect(result).to.be.true;
+    });
+
     it("should not skip if state is not ACTIVE", () => {
       endpoint1InWantBackend.hash = "1";
       endpoint2InWantBackend.hash = "2";
