@@ -470,6 +470,21 @@ export async function loginPrototyper(): Promise<PrototyperRes> {
 
 // recordCredentials saves credentials to configstore to be used in future command runs.
 export function recordCredentials(creds: UserCredentials) {
+  const prevUser = configstore.get("user") as User | undefined;
+  const newUser = typeof creds.user === "object" ? creds.user : undefined;
+  if (prevUser?.email && newUser?.email && prevUser.email !== newUser.email) {
+    const activeAccounts =
+      (configstore.get("activeAccounts") as Record<string, string> | undefined) || {};
+    const remainingAccounts: Account[] = [
+      ...getAdditionalAccounts(),
+      { user: newUser, tokens: creds.tokens },
+    ];
+    clearActiveProjectsForAccounts({
+      clearUnassigned: true,
+      remainingAccounts,
+      activeAccounts,
+    });
+  }
   configstore.set("user", creds.user);
   configstore.set("tokens", creds.tokens);
   // store login scopes in case mandatory scopes grow over time
@@ -722,10 +737,53 @@ export function haveValidTokens(refreshToken: string, authScopes: string[]) {
   return valid;
 }
 
+function clearActiveProjectsForAccounts(options: {
+  removedEmail?: string;
+  clearUnassigned: boolean;
+  remainingAccounts: readonly Account[];
+  activeAccounts: Record<string, string>;
+}): void {
+  const storedActiveProjects = configstore.get("activeProjects") as
+    | Record<string, string>
+    | undefined;
+  if (!storedActiveProjects) {
+    return;
+  }
+
+  const remainingEmails = new Set(options.remainingAccounts.map((a) => a.user.email));
+  if (remainingEmails.size === 0) {
+    configstore.delete("activeProjects");
+    return;
+  }
+
+  const activeProjects: Record<string, string> = { ...storedActiveProjects };
+  for (const [projectDir, assignedAccount] of Object.entries(options.activeAccounts)) {
+    if (options.removedEmail && assignedAccount === options.removedEmail) {
+      delete activeProjects[projectDir];
+    }
+  }
+
+  if (options.clearUnassigned) {
+    for (const projectDir of Object.keys(activeProjects)) {
+      const assignedAccount = options.activeAccounts[projectDir];
+      if (!assignedAccount || !remainingEmails.has(assignedAccount)) {
+        delete activeProjects[projectDir];
+      }
+    }
+  }
+
+  if (Object.keys(activeProjects).length === 0) {
+    configstore.delete("activeProjects");
+  } else {
+    configstore.set("activeProjects", activeProjects);
+  }
+}
+
 function deleteAccount(account: Account) {
   // Check the global default user
   const defaultAccount = getGlobalDefaultAccount();
-  if (account.user.email === defaultAccount?.user.email) {
+  const isDefaultAccount = account.user.email === defaultAccount?.user.email;
+  if (isDefaultAccount) {
     configstore.delete("user");
     configstore.delete("tokens");
     configstore.delete("usage");
@@ -737,8 +795,20 @@ function deleteAccount(account: Account) {
   const remainingAccounts = additionalAccounts.filter((a) => a.user.email !== account.user.email);
   configstore.set("additionalAccounts", remainingAccounts);
 
-  // Clear any matching project defaults
-  const activeAccounts: Record<string, string> = configstore.get("activeAccounts") || {};
+  // Clear any matching project defaults and active projects
+  const activeAccounts =
+    (configstore.get("activeAccounts") as Record<string, string> | undefined) || {};
+  const allRemainingAccounts =
+    !isDefaultAccount && defaultAccount
+      ? [defaultAccount, ...remainingAccounts]
+      : remainingAccounts;
+  clearActiveProjectsForAccounts({
+    removedEmail: account.user.email,
+    clearUnassigned: isDefaultAccount,
+    remainingAccounts: allRemainingAccounts,
+    activeAccounts,
+  });
+
   for (const [projectDir, projectAccount] of Object.entries(activeAccounts)) {
     if (projectAccount === account.user.email) {
       delete activeAccounts[projectDir];
