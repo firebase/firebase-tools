@@ -1,7 +1,7 @@
 import { dump, DumpOptions } from "js-yaml";
 import { logger } from "../logger";
 import { FirebaseError } from "../error";
-import { CRASHLYTICS_API_CLIENT, parseProjectNumber, TIMEOUT } from "./utils";
+import { crashlyticsRequest, parseProjectNumber, TIMEOUT } from "./utils";
 import {
   BatchGetEventsResponse,
   Breadcrumb,
@@ -51,7 +51,7 @@ export async function listEvents(
   logger.debug(
     `[crashlytics] listEvents called with appId: ${appId}, filter: ${queryParams.toString()}, pageSize: ${pageSize}`,
   );
-  const response = await CRASHLYTICS_API_CLIENT.request<void, ListEventsResponse>({
+  const response = await crashlyticsRequest<void, ListEventsResponse>(requestProjectNumber, {
     method: "GET",
     headers: {
       "Content-Type": "application/json",
@@ -112,7 +112,7 @@ export async function batchGetEvents(
   eventNames.forEach((en) => {
     queryParams.append("names", en);
   });
-  const response = await CRASHLYTICS_API_CLIENT.request<void, BatchGetEventsResponse>({
+  const response = await crashlyticsRequest<void, BatchGetEventsResponse>(requestProjectNumber, {
     method: "GET",
     headers: {
       "Content-Type": "application/json",
