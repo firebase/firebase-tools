@@ -2618,6 +2618,22 @@ describe("Fabricator", () => {
         expect(warningStub).not.to.have.been.called;
       });
 
+      it("should keep the upstream exit code and status when service account creation fails with a server error", async () => {
+        createServiceAccountStub.rejects(
+          new FirebaseError("HTTP Error: 503, The service is currently unavailable.", {
+            status: 503,
+            exit: 2,
+          }),
+        );
+
+        const err = await fab.grantNewRoles(plan, "default").catch((e: FirebaseError) => e);
+
+        expect(err).to.be.instanceOf(FirebaseError);
+        expect(err?.message).to.include("Failed to create managed service account");
+        expect(err?.exit).to.equal(2);
+        expect(err?.status).to.equal(503);
+      });
+
       it("should report a permissions error when service account creation is denied", async () => {
         createServiceAccountStub.rejects(permissionError);
 
@@ -2640,6 +2656,22 @@ describe("Fabricator", () => {
         expect(err).to.be.instanceOf(FirebaseError);
         expect(err?.message).to.include("does not exist");
         expect(err?.message).not.to.include("you do not have access");
+      });
+
+      it("should keep the upstream exit code and status when granting roles fails with a server error", async () => {
+        addServiceAccountRolesStub.rejects(
+          new FirebaseError("HTTP Error: 503, The service is currently unavailable.", {
+            status: 503,
+            exit: 2,
+          }),
+        );
+
+        const err = await fab.grantNewRoles(plan, "default").catch((e: FirebaseError) => e);
+
+        expect(err).to.be.instanceOf(FirebaseError);
+        expect(err?.message).to.include("Failed to grant IAM roles");
+        expect(err?.exit).to.equal(2);
+        expect(err?.status).to.equal(503);
       });
 
       it("should report a permissions error when granting roles is denied", async () => {

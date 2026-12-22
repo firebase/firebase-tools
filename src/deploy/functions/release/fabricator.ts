@@ -161,12 +161,16 @@ export class Fabricator {
         if (getErrStatus(e) !== 403) {
           throw new FirebaseError(
             `Failed to create managed service account ${plan.serviceAccountToCreate}: ${getErrMsg(e)}`,
-            { original: e as Error },
+            {
+              original: getError(e),
+              status: getErrStatus(e),
+              exit: e instanceof FirebaseError ? e.exit : undefined,
+            },
           );
         }
         throw new FirebaseError(
           "Cannot enable declarative security because you do not have permissions necessary to create the service account. Please ask an IAM administrator to perform the next deploy.",
-          { original: e as Error },
+          { original: getError(e) },
         );
       }
     }
@@ -198,12 +202,16 @@ export class Fabricator {
         if (getErrStatus(e) !== 403) {
           throw new FirebaseError(
             `Failed to grant IAM roles to ${plan.managedServiceAccount}: ${getErrMsg(e)}`,
-            { original: e as Error },
+            {
+              original: getError(e),
+              status: getErrStatus(e),
+              exit: e instanceof FirebaseError ? e.exit : undefined,
+            },
           );
         }
         throw new FirebaseError(
           "The declarative security roles for this codebase have changed, but you do not have access to see what has changed. Please ask an IAM administrator to perform the next deploy.",
-          { original: e as Error },
+          { original: getError(e) },
         );
       }
     } else if (plan.rolesToRemove?.length) {
