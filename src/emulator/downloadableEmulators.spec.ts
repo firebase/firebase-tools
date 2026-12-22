@@ -132,15 +132,16 @@ describe("downloadDetails", () => {
 
       expect(cmd.shell).to.be.false;
       expect(cmd.binary).to.equal(commandUtils.getJavaBinary());
-      expect(cmd.args.slice(0, 6)).to.deep.equal([
+      expect(cmd.args.slice(0, 7)).to.deep.equal([
         "-XX:+IgnoreUnrecognizedVMOptions",
         "-XX:UseAVX=2",
+        "-Dsun.misc.unsafe.memory.access=allow",
         "-Duser.language=en",
         "-Xmx512m",
         "-Dfoo=bar",
         "-jar",
       ]);
-      expect(cmd.args[6].endsWith(expectedJarSuffix)).to.be.true;
+      expect(cmd.args[7].endsWith(expectedJarSuffix)).to.be.true;
       expect(cmd.args).to.include("--port=8085");
       expect(cmd.args).to.include("--host=127.0.0.1");
     });
@@ -153,17 +154,14 @@ describe("downloadDetails", () => {
         Emulators.STORAGE,
       ] as const) {
         const cmd = downloadableEmulators._getCommand(emulator, {});
-        expect(cmd.args.slice(0, 2)).to.deep.equal([
+        expect(cmd.args.slice(0, 3)).to.deep.equal([
           "-XX:+IgnoreUnrecognizedVMOptions",
           "-XX:UseAVX=2",
+          "-Dsun.misc.unsafe.memory.access=allow",
         ]);
-        expect(cmd.args).to.include("-jar");
+        const jarIndex = cmd.args.indexOf("-jar");
+        expect(jarIndex).to.be.greaterThan(2);
       }
-    });
-
-    it("should allow sun.misc.Unsafe memory access for the storage rules runtime", () => {
-      const cmd = downloadableEmulators._getCommand(Emulators.STORAGE, {});
-      expect(cmd.args).to.include("-Dsun.misc.unsafe.memory.access=allow");
     });
 
     it("should respect PUBSUB_EMULATOR_BINARY_PATH and keep shell: true on Windows", () => {
@@ -226,7 +224,7 @@ describe("downloadDetails", () => {
 
       const spawnOpts = spawnStub.firstCall.args[2] as childProcess.SpawnOptions;
       expect(spawnOpts.env?.CLOUD_PUBSUB_EMULATOR_OPTS).to.equal(
-        "-XX:+IgnoreUnrecognizedVMOptions -XX:UseAVX=2",
+        "-XX:+IgnoreUnrecognizedVMOptions -XX:UseAVX=2 -Dsun.misc.unsafe.memory.access=allow",
       );
     });
 
@@ -244,7 +242,7 @@ describe("downloadDetails", () => {
 
       const spawnOpts = spawnStub.firstCall.args[2] as childProcess.SpawnOptions;
       expect(spawnOpts.env?.CLOUD_PUBSUB_EMULATOR_OPTS).to.equal(
-        "-XX:+IgnoreUnrecognizedVMOptions -XX:UseAVX=2 -Xmx512m",
+        "-XX:+IgnoreUnrecognizedVMOptions -XX:UseAVX=2 -Dsun.misc.unsafe.memory.access=allow -Xmx512m",
       );
     });
 
@@ -258,9 +256,10 @@ describe("downloadDetails", () => {
 
       const spawnArgs = spawnStub.firstCall.args[1] as string[];
       const spawnOpts = spawnStub.firstCall.args[2] as childProcess.SpawnOptions;
-      expect(spawnArgs.slice(0, 2)).to.deep.equal([
+      expect(spawnArgs.slice(0, 3)).to.deep.equal([
         "-XX:+IgnoreUnrecognizedVMOptions",
         "-XX:UseAVX=2",
+        "-Dsun.misc.unsafe.memory.access=allow",
       ]);
       expect(spawnOpts.env?.CLOUD_PUBSUB_EMULATOR_OPTS).to.be.undefined;
     });

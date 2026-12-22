@@ -28,9 +28,14 @@ import * as emulatorUpdateDetails from "./downloadableEmulatorInfo.json";
 const EMULATOR_INSTANCE_KILL_TIMEOUT = 4000; /* ms */
 
 // Mitigates CVE-2026-114938 (HotSpot AVX-512 VBMI Base64 intrinsic bug) on unpatched
-// OpenJDK 17.0.6+ runtimes. IgnoreUnrecognizedVMOptions must precede UseAVX=2 so non-x86
-// hosts (e.g. ARM64) and non-HotSpot JVMs start cleanly.
-const JAVA_DEFENSIVE_ARGS: readonly string[] = ["-XX:+IgnoreUnrecognizedVMOptions", "-XX:UseAVX=2"];
+// OpenJDK 17.0.6+ runtimes, and suppresses JEP 498 sun.misc.Unsafe warnings from bundled
+// Netty/Protobuf libraries on Java 24+. IgnoreUnrecognizedVMOptions must precede UseAVX=2
+// so non-x86 hosts (e.g. ARM64) and non-HotSpot JVMs start cleanly.
+const JAVA_DEFENSIVE_ARGS: readonly string[] = [
+  "-XX:+IgnoreUnrecognizedVMOptions",
+  "-XX:UseAVX=2",
+  "-Dsun.misc.unsafe.memory.access=allow",
+];
 
 const CACHE_DIR =
   process.env.FIREBASE_EMULATORS_PATH || path.join(os.homedir(), ".cache", "firebase", "emulators");
@@ -269,8 +274,6 @@ const Commands: { [s in DownloadableEmulators]: DownloadableEmulatorCommand } = 
     args: [
       ...JAVA_DEFENSIVE_ARGS,
       "-Djava.security.manager=disallow",
-      // Suppress JEP 498 sun.misc.Unsafe warnings from bundled protobuf on Java 24+.
-      "-Dsun.misc.unsafe.memory.access=allow",
       // Required for rules error/warning messages, which are in English only.
       // Attempts to fetch the messages in another language leads to crashes.
       "-Duser.language=en",
