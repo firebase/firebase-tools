@@ -77,7 +77,6 @@ publish_to_oss_gate() {
 
   cat > "${ar_npmrc}" <<EOF
 registry=${OSS_GATE_AR_REGISTRY}
-//us-npm.pkg.dev/oss-exit-gate-prod/firebase-tools--npm/:always-auth=true
 EOF
 
   echo "Authenticating with OSS Exit Gate Artifact Registry..."
