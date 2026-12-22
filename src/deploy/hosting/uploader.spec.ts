@@ -151,4 +151,78 @@ describe("deploy/hosting/uploader", () => {
       /Upload Failed Body/,
     );
   });
+
+  it("should reject without an unhandled promise rejection when hashing fails", async () => {
+    const uploader = new Uploader({
+      version: "v1",
+      projectRoot: "root",
+      files: ["missing.txt"],
+      public: "public",
+    });
+
+    const enoent = Object.assign(
+      new Error("ENOENT: no such file or directory, stat 'missing.txt'"),
+      {
+        code: "ENOENT",
+      },
+    );
+    (fs.statSync as sinon.SinonStub).throws(enoent);
+
+    await expect(uploader.start()).to.be.rejectedWith(/missing\.txt/);
+    await new Promise((resolve) => setImmediate(resolve));
+  });
+
+  it("should surface an actionable FirebaseError when hashing encounters a broken symlink", async () => {
+    const uploader = new Uploader({
+      version: "v1",
+      projectRoot: "root",
+      files: ["scripts/symlink-file.js.map"],
+      public: "public",
+    });
+
+    const enoent = Object.assign(
+      new Error("ENOENT: no such file or directory, stat 'scripts/symlink-file.js.map'"),
+      { code: "ENOENT" },
+    );
+    (fs.statSync as sinon.SinonStub).throws(enoent);
+    const lstatStats = sinon.createStubInstance(fs.Stats);
+    lstatStats.isSymbolicLink.returns(true);
+    sinon.stub(fs, "lstatSync").returns(lstatStats);
+
+    await expect(uploader.start()).to.be.rejectedWith(
+      /Cannot deploy broken symlink 'scripts\/symlink-file\.js\.map'/,
+    );
+    await new Promise((resolve) => setImmediate(resolve));
+  });
+
+  it("should reject without an unhandled promise rejection when populateFiles fails", async () => {
+    const uploader = new Uploader({
+      version: "v1",
+      projectRoot: "root",
+      files: ["file1.txt"],
+      public: "public",
+    });
+    // Replace populateQueue with MockQueue so failure rejects immediately without retry backoff delays.
+    (uploader as unknown as { populateQueue: MockQueue<Record<string, string>> }).populateQueue =
+      new MockQueue({
+        handler: async () => {
+          throw new Error("populate failed");
+        },
+      });
+
+    (fs.statSync as sinon.SinonStub).returns({ mtime: new Date(), size: 100 });
+    (zlib.createGzip as sinon.SinonStub).callsFake(() => new PassThrough());
+    (fs.createReadStream as sinon.SinonStub).callsFake(
+      () =>
+        new Readable({
+          read() {
+            this.push(Buffer.from("hash1"));
+            this.push(null);
+          },
+        }),
+    );
+
+    await expect(uploader.start()).to.be.rejectedWith(/populate failed/);
+    await new Promise((resolve) => setImmediate(resolve));
+  });
 });
