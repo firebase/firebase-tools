@@ -276,6 +276,7 @@ describe("checkIam", () => {
 
       it("should skip the default account's bindings when every v2 event function sets a service account", async () => {
         setIamStub.resolves({});
+        sinon.stub(iam, "printManualIamConfig");
         const wantFn: backend.Endpoint = {
           id: "wantFn",
           entryPoint: "wantFn",
@@ -553,7 +554,10 @@ describe("checkIam", () => {
             backend.of(customFn, defaultFn),
             backend.empty(),
           ),
-        ).to.be.rejectedWith(FirebaseError, /missing or disabled.*defaultFn/);
+        ).to.be.rejectedWith(
+          FirebaseError,
+          /missing or disabled.*defaultFn.*serviceAccount option/,
+        );
         expect(setIamStub).to.not.have.been.called;
       });
 

@@ -277,7 +277,7 @@ export function printManualIamConfig(
   projectId: string,
   prefix: string,
   heading?: string,
-) {
+): void {
   if (heading) {
     utils.logLabeledBullet(prefix, heading, "warn");
   } else {

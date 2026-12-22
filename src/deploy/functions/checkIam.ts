@@ -196,16 +196,15 @@ async function obtainEventarcServiceAccountBindings(
   want: backend.Backend,
   managedAccountRoles: Record<string, string[]>,
 ): Promise<iam.Binding[]> {
-  const bindings = await obtainDefaultComputeServiceAgentBindings(projectNumber);
   const defaultServiceAccount = await gce.getDefaultServiceAccount(projectNumber);
   try {
     const account = await iam.getServiceAccount(projectId, defaultServiceAccount);
     if (!account.disabled) {
-      return bindings;
+      return await obtainDefaultComputeServiceAgentBindings(projectNumber);
     }
   } catch (err: unknown) {
     if (getErrStatus(err) !== 404) {
-      return bindings;
+      return await obtainDefaultComputeServiceAgentBindings(projectNumber);
     }
   }
 
@@ -222,7 +221,7 @@ async function obtainEventarcServiceAccountBindings(
     throw new FirebaseError(
       `The default compute service account ${defaultServiceAccount} is missing or disabled, but these ` +
         `functions would run as it: ${defaultEndpoints.map((e) => e.id).join(", ")}. ` +
-        "Set a different service account for them.",
+        "Set the serviceAccount option for them, per function or with setGlobalOptions.",
     );
   }
 
