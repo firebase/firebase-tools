@@ -25,6 +25,8 @@ export const CLOUD_TRACE_SERVICE = "cloudtrace.googleapis.com";
 
 export const CRASHLYTICS_WEB_DOCS_URL =
   "https://firebase.google.com/docs/crashlytics/web/get-started#add-sdk";
+export const CRASHLYTICS_WEB_SOURCEMAPS_DOCS_URL =
+  "https://firebase.google.com/docs/crashlytics/web/get-deobfuscated-reports";
 export const CRASHLYTICS_WEB_BREADCRUMBS_DOCS_URL =
   "https://github.com/firebase/firebase-js-sdk/blob/main/packages/crashlytics/docs/ADD_BREADCRUMBS.md";
 export const CLOUD_OBSERVABILITY_PRICING_URL =
@@ -69,7 +71,7 @@ function logServicePricingDisclosure(breadcrumbsEnabled: boolean): void {
   ];
   logLabeledBullet(
     "crashlytics",
-    "Crashlytics for Web uses Google Cloud services on the Blaze plan (free tiers may apply):",
+    "Crashlytics for Web requires the Blaze plan and uses the following Google Cloud services (no-cost monthly usage limits may apply):",
   );
   logger.info(lines.join("\n"));
 }
@@ -78,7 +80,8 @@ function logSetupNextSteps(breadcrumbsEnabled: boolean): void {
   const lines: readonly string[] = [
     "",
     clc.bold("Next steps:"),
-    `  - Follow the setup guide to initialize the Crashlytics Web SDK (including framework router tracking): ${CRASHLYTICS_WEB_DOCS_URL}`,
+    `  - Follow the setup guide to initialize the Crashlytics Web SDK and send a test crash (including framework router tracking): ${CRASHLYTICS_WEB_DOCS_URL}`,
+    `  - Upload source maps to get readable stack traces: ${CRASHLYTICS_WEB_SOURCEMAPS_DOCS_URL}`,
     ...(breadcrumbsEnabled
       ? [`  - Enable Breadcrumbs in your web app: ${CRASHLYTICS_WEB_BREADCRUMBS_DOCS_URL}`]
       : []),

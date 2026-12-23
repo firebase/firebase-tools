@@ -412,7 +412,8 @@ describe("onboarding", () => {
   const expectedNextStepsWithBreadcrumbs = [
     "",
     "Next steps:",
-    `  - Follow the setup guide to initialize the Crashlytics Web SDK (including framework router tracking): ${onboarding.CRASHLYTICS_WEB_DOCS_URL}`,
+    `  - Follow the setup guide to initialize the Crashlytics Web SDK and send a test crash (including framework router tracking): ${onboarding.CRASHLYTICS_WEB_DOCS_URL}`,
+    `  - Upload source maps to get readable stack traces: ${onboarding.CRASHLYTICS_WEB_SOURCEMAPS_DOCS_URL}`,
     `  - Enable Breadcrumbs in your web app: ${onboarding.CRASHLYTICS_WEB_BREADCRUMBS_DOCS_URL}`,
     `  - Using an AI coding agent? Install the Firebase Crashlytics skill: ${onboarding.CRASHLYTICS_AGENT_SKILL_COMMAND}`,
   ].join("\n");
@@ -425,7 +426,8 @@ describe("onboarding", () => {
   const expectedNextStepsWithoutBreadcrumbs = [
     "",
     "Next steps:",
-    `  - Follow the setup guide to initialize the Crashlytics Web SDK (including framework router tracking): ${onboarding.CRASHLYTICS_WEB_DOCS_URL}`,
+    `  - Follow the setup guide to initialize the Crashlytics Web SDK and send a test crash (including framework router tracking): ${onboarding.CRASHLYTICS_WEB_DOCS_URL}`,
+    `  - Upload source maps to get readable stack traces: ${onboarding.CRASHLYTICS_WEB_SOURCEMAPS_DOCS_URL}`,
     `  - Using an AI coding agent? Install the Firebase Crashlytics skill: ${onboarding.CRASHLYTICS_AGENT_SKILL_COMMAND}`,
   ].join("\n");
 
@@ -443,7 +445,7 @@ describe("onboarding", () => {
 
     expect(logLabeledBulletStub).to.have.been.calledWith(
       "crashlytics",
-      "Crashlytics for Web uses Google Cloud services on the Blaze plan (free tiers may apply):",
+      "Crashlytics for Web requires the Blaze plan and uses the following Google Cloud services (no-cost monthly usage limits may apply):",
     );
     expect(logLabeledBulletStub.firstCall.calledBefore(confirmStub.firstCall)).to.be.true;
     expect(confirmStub.firstCall.calledBefore(checkBillingStub.firstCall)).to.be.true;
