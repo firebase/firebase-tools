@@ -7,7 +7,8 @@ import { FirebaseError } from "../error";
 import { loadStreamJson } from "../streamJson";
 import { pLimit, Limit } from "../utils";
 
-type JsonType = { [key: string]: JsonType } | string | number | boolean;
+// Lists with missing items are exported as arrays that contain nulls.
+type JsonType = { [key: string]: JsonType } | string | number | boolean | null;
 
 type Data = {
   json: JsonType;
@@ -66,9 +67,9 @@ class BatchChunks extends stream.Transform {
     return { json, pathname, size };
   }
 
-  // Since we cannot PATCH primitives and arrays, we explicitly convert them to objects.
+  // Since we cannot PATCH primitives, nulls and arrays, we explicitly convert them to objects.
   private sanitizePatchData({ json, pathname, size }: SizedData): SizedData {
-    if (typeof json === "string" || typeof json === "number" || typeof json === "boolean") {
+    if (json === null || typeof json !== "object") {
       const tokens = pathname.split("/");
       const lastToken = tokens.pop();
       return { json: { [lastToken!]: json }, pathname: tokens.join("/"), size };
@@ -256,7 +257,7 @@ export default class DatabaseImporter {
   }
 
   private chunkData({ json, pathname }: Data): ChunkedData {
-    if (typeof json === "string" || typeof json === "number" || typeof json === "boolean") {
+    if (json === null || typeof json !== "object") {
       // Leaf node, cannot be chunked
       return { chunks: null, size: JSON.stringify(json).length };
     } else {
