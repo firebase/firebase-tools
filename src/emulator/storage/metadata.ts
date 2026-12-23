@@ -143,9 +143,10 @@ export class StoredFileMetadata {
       contentEncoding: proposedMetadata.contentEncoding,
       contentType: proposedMetadata.contentType,
       // Production rules see null, not an empty map, when there is no custom metadata.
-      metadata: Object.keys(proposedMetadata.customMetadata || {}).length
-        ? (proposedMetadata.customMetadata as { [s: string]: string })
-        : null,
+      metadata:
+        proposedMetadata.customMetadata && Object.keys(proposedMetadata.customMetadata).length
+          ? proposedMetadata.customMetadata
+          : null,
     };
   }
 
