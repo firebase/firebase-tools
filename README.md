@@ -94,6 +94,9 @@ These commands let you deploy and interact with your Firebase services.
 | **setup:emulators:database**  | Downloads the database emulator.                                                                                              |
 | **setup:emulators:firestore** | Downloads the firestore emulator.                                                                                             |
 
+> [!NOTE]
+> The Realtime Database, Cloud Firestore, and Cloud Storage emulators require [Java JDK](https://jdk.java.net) version 25 or higher on your `PATH`. See the [Emulator Suite installation guide](https://firebase.google.com/docs/emulator-suite/install_and_configure) for details.
+
 ### App Distribution Commands
 
 | Command                              | Description                                                                              |
