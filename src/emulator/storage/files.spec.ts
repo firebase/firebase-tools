@@ -106,7 +106,7 @@ describe("files", () => {
     });
 
     describe("#uploadObject()", () => {
-      it("should throw if upload is not finished", () => {
+      it("should throw if upload is not finished", async () => {
         const storageLayer = getStorageLayer(ALWAYS_TRUE_RULES_VALIDATOR);
         const upload = _uploadService.startResumableUpload({
           bucketId: "bucket",
@@ -114,10 +114,12 @@ describe("files", () => {
           metadata: {},
         });
 
-        expect(storageLayer.uploadObject(upload)).to.be.rejectedWith("Unexpected upload status");
+        await expect(storageLayer.uploadObject(upload)).to.be.rejectedWith(
+          "Unexpected upload status",
+        );
       });
 
-      it("should throw if upload is not authorized", () => {
+      it("should throw if upload is not authorized", async () => {
         const storageLayer = getStorageLayer(ALWAYS_FALSE_RULES_VALIDATOR);
         const uploadId = _uploadService.startResumableUpload({
           bucketId: "bucket",
@@ -127,7 +129,7 @@ describe("files", () => {
         _uploadService.continueResumableUpload(uploadId, Buffer.from("hello world"));
         const upload = _uploadService.finalizeResumableUpload(uploadId);
 
-        expect(storageLayer.uploadObject(upload)).to.be.rejectedWith(ForbiddenError);
+        await expect(storageLayer.uploadObject(upload)).to.be.rejectedWith(ForbiddenError);
       });
     });
 
@@ -148,10 +150,10 @@ describe("files", () => {
         expect(data.toString()).to.equal("Hello, World!");
       });
 
-      it("should throw an error if request is not authorized", () => {
+      it("should throw an error if request is not authorized", async () => {
         const storageLayer = getStorageLayer(ALWAYS_FALSE_RULES_VALIDATOR);
 
-        expect(
+        await expect(
           storageLayer.getObject({
             bucketId: "bucket",
             decodedObjectId: "dir%2Fobject",
@@ -159,10 +161,10 @@ describe("files", () => {
         ).to.be.rejectedWith(ForbiddenError);
       });
 
-      it("should throw an error if the object does not exist", () => {
+      it("should throw an error if the object does not exist", async () => {
         const storageLayer = getStorageLayer(ALWAYS_TRUE_RULES_VALIDATOR);
 
-        expect(
+        await expect(
           storageLayer.getObject({
             bucketId: "bucket",
             decodedObjectId: "dir%2Fobject",
