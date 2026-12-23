@@ -2,11 +2,17 @@ import { expect } from "chai";
 import * as http from "http";
 import { AddressInfo } from "net";
 import { Gaxios, GaxiosOptions } from "gaxios";
-import { GoogleAuthOptions } from "google-auth-library";
+import { GoogleAuth, GoogleAuthOptions } from "google-auth-library";
 import * as nock from "nock";
+import * as sinon from "sinon";
 
+import * as apiv2 from "./apiv2";
 import { noKeepAliveAgent } from "./apiv2";
-import { authClientOptions } from "./requireAuth";
+import * as auth from "./auth";
+import * as env from "./env";
+import { FirebaseError } from "./error";
+import type { Options } from "./options";
+import { authClientOptions, refreshAuth, requireAuth } from "./requireAuth";
 
 function getTransporterOptions(options: GoogleAuthOptions): GaxiosOptions | undefined {
   return options.clientOptions && "transporterOptions" in options.clientOptions
@@ -105,6 +111,161 @@ describe("requireAuth", () => {
 
         expect(tunnels).to.deep.equal(["oauth2.example.test:443"]);
       });
+    });
+  });
+
+  describe("refreshAuth", () => {
+    let sandbox: sinon.SinonSandbox;
+    let savedFirebaseToken: string | undefined;
+
+    beforeEach(() => {
+      sandbox = sinon.createSandbox();
+      savedFirebaseToken = process.env.FIREBASE_TOKEN;
+      delete process.env.FIREBASE_TOKEN;
+      sandbox.stub(env, "isFirebaseStudio").returns(false);
+      sandbox.stub(auth, "loggedIn").returns(false);
+      sandbox.stub(auth, "haveValidTokens").returns(false);
+      apiv2.setAccessToken();
+      apiv2.setRefreshToken();
+    });
+
+    afterEach(() => {
+      sandbox.restore();
+      apiv2.setAccessToken();
+      apiv2.setRefreshToken();
+      if (savedFirebaseToken === undefined) {
+        delete process.env.FIREBASE_TOKEN;
+      } else {
+        process.env.FIREBASE_TOKEN = savedFirebaseToken;
+      }
+    });
+
+    it("returns a fresh token when authenticated via ADC", async () => {
+      const firstExpiry = Date.now() + 60 * 60 * 1000;
+      const secondExpiry = firstExpiry + 60 * 60 * 1000;
+      const getAccessTokenStub = sandbox.stub(GoogleAuth.prototype, "getAccessToken");
+      getAccessTokenStub.onFirstCall().callsFake(async function (this: GoogleAuth) {
+        this.cachedCredential = {
+          credentials: { expiry_date: firstExpiry },
+        } as unknown as GoogleAuth["cachedCredential"];
+        return "adc-token-1";
+      });
+      getAccessTokenStub.onSecondCall().callsFake(async function (this: GoogleAuth) {
+        this.cachedCredential = {
+          credentials: { expiry_date: secondExpiry },
+        } as unknown as GoogleAuth["cachedCredential"];
+        return "adc-token-2";
+      });
+      sandbox
+        .stub(GoogleAuth.prototype, "getCredentials")
+        .resolves({ client_email: "svc@example.iam.gserviceaccount.com" });
+
+      const options = { project: "test-project" } as unknown as Options;
+      const email = await requireAuth(options);
+      expect(email).to.equal("svc@example.iam.gserviceaccount.com");
+
+      const refreshed = await refreshAuth();
+      expect(refreshed.access_token).to.equal("adc-token-2");
+    });
+
+    it("proactively refreshes an expiring ADC token before a 401 occurs", async () => {
+      const prevGetAccessToken = auth.getAccessToken;
+      const wrapped = (
+        prevGetAccessToken as unknown as { wrappedMethod?: typeof auth.getAccessToken }
+      ).wrappedMethod;
+      if (wrapped) {
+        (auth as { getAccessToken: typeof auth.getAccessToken }).getAccessToken = wrapped;
+      }
+      try {
+        const clock = sandbox.useFakeTimers({ now: 1_000_000_000_000 });
+        const firstExpiry = clock.now + 60 * 60 * 1000;
+        const secondExpiry = firstExpiry + 60 * 60 * 1000;
+        const getAccessTokenStub = sandbox.stub(GoogleAuth.prototype, "getAccessToken");
+        getAccessTokenStub.onFirstCall().callsFake(async function (this: GoogleAuth) {
+          this.cachedCredential = {
+            credentials: { expiry_date: firstExpiry },
+          } as unknown as GoogleAuth["cachedCredential"];
+          return "adc-token-1";
+        });
+        getAccessTokenStub.onSecondCall().callsFake(async function (this: GoogleAuth) {
+          this.cachedCredential = {
+            credentials: { expiry_date: secondExpiry },
+          } as unknown as GoogleAuth["cachedCredential"];
+          return "adc-token-2";
+        });
+        sandbox
+          .stub(GoogleAuth.prototype, "getCredentials")
+          .resolves({ client_email: "svc@example.iam.gserviceaccount.com" });
+
+        const options = { project: "test-project" } as unknown as Options;
+        await requireAuth(options);
+
+        // Before the refresh buffer, the cached ADC token is reused without re-authenticating.
+        expect(await apiv2.getAccessToken()).to.equal("adc-token-1");
+        expect(getAccessTokenStub.callCount).to.equal(1);
+
+        // Advance to within 3 minutes of expiry; apiv2 should proactively refresh via auth.
+        clock.tick(57 * 60 * 1000);
+        expect(await apiv2.getAccessToken()).to.equal("adc-token-2");
+        expect(getAccessTokenStub.callCount).to.equal(2);
+        // Subsequent calls reuse the new cached token.
+        expect(await apiv2.getAccessToken()).to.equal("adc-token-2");
+        expect(getAccessTokenStub.callCount).to.equal(2);
+      } finally {
+        (auth as { getAccessToken: typeof auth.getAccessToken }).getAccessToken =
+          prevGetAccessToken;
+      }
+    });
+
+    it("resets the cached GoogleAuth client when refreshAuth is called before expiry", async () => {
+      const clock = sandbox.useFakeTimers({ now: 1_000_000_000_000 });
+      const firstExpiry = clock.now + 60 * 60 * 1000;
+      const secondExpiry = clock.now + 120 * 60 * 1000;
+      const seenInstances = new Set<GoogleAuth>();
+      const getAccessTokenStub = sandbox.stub(GoogleAuth.prototype, "getAccessToken");
+      getAccessTokenStub.onFirstCall().callsFake(async function (this: GoogleAuth) {
+        seenInstances.add(this);
+        this.cachedCredential = {
+          credentials: { expiry_date: firstExpiry },
+        } as unknown as GoogleAuth["cachedCredential"];
+        return "adc-token-1";
+      });
+      getAccessTokenStub.onSecondCall().callsFake(async function (this: GoogleAuth) {
+        seenInstances.add(this);
+        this.cachedCredential = {
+          credentials: { expiry_date: secondExpiry },
+        } as unknown as GoogleAuth["cachedCredential"];
+        return "adc-token-2";
+      });
+      sandbox
+        .stub(GoogleAuth.prototype, "getCredentials")
+        .resolves({ client_email: "svc@example.iam.gserviceaccount.com" });
+
+      const options = { project: "test-project" } as unknown as Options;
+      await requireAuth(options);
+
+      // Simulate an early 401 refresh at 30 minutes (outside google-auth-library's 5m window).
+      clock.tick(30 * 60 * 1000);
+      const refreshed = await refreshAuth();
+      expect(refreshed.access_token).to.equal("adc-token-2");
+      expect(seenInstances.size).to.equal(2);
+    });
+
+    it("throws FirebaseError when ADC returns no access token on refresh", async () => {
+      const getAccessTokenStub = sandbox.stub(GoogleAuth.prototype, "getAccessToken");
+      getAccessTokenStub.onFirstCall().resolves("adc-token-1");
+      getAccessTokenStub.onSecondCall().resolves(null);
+      sandbox
+        .stub(GoogleAuth.prototype, "getCredentials")
+        .resolves({ client_email: "svc@example.iam.gserviceaccount.com" });
+
+      const options = { project: "test-project" } as unknown as Options;
+      await requireAuth(options);
+
+      await expect(refreshAuth()).to.be.rejectedWith(
+        FirebaseError,
+        /Unable to refresh auth: no access token returned/,
+      );
     });
   });
 });

@@ -17,8 +17,13 @@ const AUTH_ERROR_MESSAGE = `Command requires authentication, please run ${clc.bo
   "firebase login",
 )}`;
 
+// Must be >= google-auth-library's default 5-minute eagerRefreshThresholdMillis
+// so refreshAuth() resets the cached client if called early (e.g. after a 401).
+const GOOGLE_AUTH_REFRESH_THRESHOLD_MS = 5 * 60 * 1000;
+
 let authClient: GoogleAuth | undefined;
 let lastOptions: Options;
+let lastAutoAuthTokens: TokensWithExpiration | undefined;
 /**
  * Returns the options for the auth client: `config` with the transporter agent
  * from `apiv2.authTransporterAgent()`, so OAuth token requests use a proxy set
@@ -65,7 +70,16 @@ function getAuthClient(config: GoogleAuthOptions): GoogleAuth {
 async function autoAuth(options: Options, authScopes: string[]): Promise<null | string> {
   const client = getAuthClient({ scopes: authScopes, projectId: options.project });
   const token = await client.getAccessToken();
-  token !== null ? apiv2.setAccessToken(token) : false;
+  const expiresAt = client.cachedCredential?.credentials.expiry_date ?? undefined;
+  if (token) {
+    apiv2.setAccessToken(token, expiresAt);
+    lastAutoAuthTokens = {
+      access_token: token,
+      expires_at: expiresAt,
+    };
+  } else {
+    lastAutoAuthTokens = undefined;
+  }
   logger.debug(`Running auto auth`);
 
   let clientEmail;
@@ -89,7 +103,7 @@ async function autoAuth(options: Options, authScopes: string[]): Promise<null | 
       user: { email: clientEmail },
       tokens: {
         access_token: token,
-        expires_at: client.cachedCredential?.credentials.expiry_date,
+        expires_at: expiresAt,
       } as TokensWithExpiration,
     };
     setActiveAccount(options, activeAccount);
@@ -101,12 +115,42 @@ async function autoAuth(options: Options, authScopes: string[]): Promise<null | 
   return clientEmail || null;
 }
 
+/**
+ * Refreshes authentication tokens for the active CLI session.
+ */
 export async function refreshAuth(): Promise<Tokens> {
   if (!lastOptions) {
     throw new FirebaseError("Unable to refresh auth: not yet authenticated.");
   }
-  await requireAuth(lastOptions);
-  return lastOptions.tokens as Tokens;
+  const existingTokens = lastOptions.tokens as Tokens | undefined;
+  if (lastOptions.user && existingTokens?.refresh_token) {
+    await requireAuth(lastOptions);
+    return lastOptions.tokens as Tokens;
+  }
+
+  // If the cached ADC token is not yet within google-auth-library's refresh window
+  // (e.g., after an unexpected 401) or has no known expiry, drop the cached client
+  // so GoogleAuth fetches a fresh token instead of returning the rejected one.
+  const cachedExpiresAt = lastAutoAuthTokens?.expires_at;
+  if (
+    cachedExpiresAt === undefined ||
+    Date.now() < cachedExpiresAt - GOOGLE_AUTH_REFRESH_THRESHOLD_MS
+  ) {
+    authClient = undefined;
+  }
+
+  const authScopes = (lastOptions.authScopes as string[] | undefined) ?? api.getScopes();
+  try {
+    await autoAuth(lastOptions, authScopes);
+  } catch (err: unknown) {
+    throw new FirebaseError(`Failed to authenticate, have you run ${clc.bold("firebase login")}?`, {
+      original: err instanceof Error ? err : undefined,
+    });
+  }
+  if (!lastAutoAuthTokens) {
+    throw new FirebaseError("Unable to refresh auth: no access token returned.");
+  }
+  return lastAutoAuthTokens;
 }
 
 /**
