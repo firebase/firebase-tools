@@ -81,7 +81,8 @@ export async function deprecateExtensionVersion(
       throw new FirebaseError(
         `You are not the owner of extension '${clc.bold(
           extensionRef,
-        )}' and don’t have the correct permissions to deprecate this extension version.` + err,
+        )}' and don’t have the correct permissions to deprecate this extension version.` +
+          String(err),
         { status: err.status },
       );
     } else if (err.status === 404) {
