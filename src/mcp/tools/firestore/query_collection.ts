@@ -29,7 +29,7 @@ export const query_collection = tool(
             .object({
               string_value: z.string().optional().describe("The string value to compare against."),
               boolean_value: z
-                .string()
+                .union([z.boolean(), z.enum(["true", "false"])])
                 .optional()
                 .describe("The boolean value to compare against."),
               string_array_value: z
@@ -105,23 +105,24 @@ export const query_collection = tool(
         compositeFilter: {
           op: "AND",
           filters: filters.map((f) => {
-            if (
-              f.compare_value.boolean_value &&
-              f.compare_value.double_value &&
-              f.compare_value.integer_value &&
-              f.compare_value.string_array_value &&
-              f.compare_value.string_value
-            ) {
-              throw mcpError("One and only one value may be specified per filters object.");
-            }
             const out = Object.entries(f.compare_value).filter(([, value]) => {
               return value !== null && value !== undefined;
             });
+            if (out.length !== 1) {
+              throw mcpError("One and only one value may be specified per filters object.");
+            }
+            const [valueType, rawValue] = out[0];
+            const value =
+              valueType === "boolean_value"
+                ? {
+                    booleanValue: typeof rawValue === "boolean" ? rawValue : rawValue === "true",
+                  }
+                : convertInputToValue(rawValue);
             return {
               fieldFilter: {
                 field: { fieldPath: f.field },
                 op: f.op,
-                value: convertInputToValue(out[0][1]),
+                value,
               },
             };
           }),
