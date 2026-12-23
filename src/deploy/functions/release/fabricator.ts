@@ -2,6 +2,7 @@ import * as clc from "colorette";
 
 import {
   Executor,
+  RunOptions,
   isCloudRunResourceExhausted,
   isServiceAccountPropagationError,
   isTransientError,
@@ -63,6 +64,9 @@ const eventarcPollerOptions: Omit<poller.OperationPollerOptions, "operationResou
 };
 
 const CLOUD_RUN_RESOURCE_EXHAUSTED_CODE = 8;
+const INVOKER_RETRY_OPTIONS: RunOptions = {
+  retryPredicates: [isTransientError, isServiceAccountPropagationError],
+};
 
 import * as iam from "../../../gcp/iam";
 import * as resourcemanager from "../../../gcp/resourceManager";
@@ -414,6 +418,21 @@ export class Fabricator {
     }
 
     for (const endpoint of changes.endpointsToSkip) {
+      if (
+        backend.isDataConnectGraphqlTriggered(endpoint) &&
+        endpoint.platform === "gcfv2" &&
+        endpoint.runServiceId
+      ) {
+        // Reconcile the SQL Connect P4SA invoker binding even when function code is unchanged
+        // so existing resolvers missing the grant heal on redeploy.
+        const serviceName = `projects/${endpoint.project}/locations/${endpoint.region}/services/${endpoint.runServiceId}`;
+        ops.push(
+          this.wrapOperation("skip", endpoint, () =>
+            this.setDataConnectInvokerUpdate(endpoint, serviceName),
+          ),
+        );
+        continue;
+      }
       utils.logSuccess(this.getLogSuccessMessage("skip", endpoint));
     }
 
@@ -717,6 +736,25 @@ export class Fabricator {
     await this.setV2InvokerCreate(endpoint, serviceName);
   }
 
+  private resolveDataConnectInvokers(rawInvoker: string[] | null | undefined): string[] {
+    const p4sa = getDataConnectP4SA(this.projectNumber);
+    const extraInvokers = !rawInvoker || rawInvoker.includes("private") ? [] : rawInvoker;
+    return Array.from(new Set([...extraInvokers, p4sa]));
+  }
+
+  private async setDataConnectInvokerUpdate(
+    endpoint: backend.Endpoint & backend.DataConnectGraphqlTriggered,
+    serviceName: string,
+  ): Promise<void> {
+    const invoker = this.resolveDataConnectInvokers(endpoint.dataConnectGraphqlTrigger.invoker);
+    await this.executor
+      .run(
+        () => run.setInvokerUpdate(endpoint.project, serviceName, invoker),
+        INVOKER_RETRY_OPTIONS,
+      )
+      .catch(rethrowAs(endpoint, "set invoker"));
+  }
+
   private async setV2InvokerCreate(endpoint: backend.Endpoint, serviceName: string): Promise<void> {
     if (backend.isHttpsTriggered(endpoint)) {
       const invoker = endpoint.httpsTrigger.invoker || ["public"];
@@ -726,14 +764,15 @@ export class Fabricator {
           .catch(rethrowAs(endpoint, "set invoker"));
       }
     } else if (backend.isDataConnectGraphqlTriggered(endpoint)) {
-      // Like HTTPS triggers, dataConnectGraphqlTriggers have an invoker, but the Firebase SQL Connect P4SA must always be an invoker.
-      const invoker = endpoint.dataConnectGraphqlTrigger.invoker ?? [];
-      invoker.push(getDataConnectP4SA(this.projectNumber));
-      if (!invoker.includes("private")) {
-        await this.executor
-          .run(() => run.setInvokerCreate(endpoint.project, serviceName, invoker))
-          .catch(rethrowAs(endpoint, "set invoker"));
-      }
+      // The Firebase SQL Connect P4SA must always be able to invoke the resolver, regardless of
+      // whether `invoker` is omitted, "private", "public", or explicit service accounts.
+      const invoker = this.resolveDataConnectInvokers(endpoint.dataConnectGraphqlTrigger.invoker);
+      await this.executor
+        .run(
+          () => run.setInvokerCreate(endpoint.project, serviceName, invoker),
+          INVOKER_RETRY_OPTIONS,
+        )
+        .catch(rethrowAs(endpoint, "set invoker"));
     } else if (backend.isCallableTriggered(endpoint)) {
       // Callable functions should always be public
       await this.executor
@@ -889,17 +928,13 @@ export class Fabricator {
       await this.setV2InvokerCreate(endpoint, serviceName);
       return;
     }
+    if (backend.isDataConnectGraphqlTriggered(endpoint)) {
+      await this.setDataConnectInvokerUpdate(endpoint, serviceName);
+      return;
+    }
     let invoker: string[] | undefined;
     if (backend.isHttpsTriggered(endpoint)) {
       invoker = endpoint.httpsTrigger.invoker === null ? ["public"] : endpoint.httpsTrigger.invoker;
-    } else if (backend.isDataConnectGraphqlTriggered(endpoint)) {
-      invoker =
-        endpoint.dataConnectGraphqlTrigger.invoker === null
-          ? []
-          : endpoint.dataConnectGraphqlTrigger.invoker;
-      if (invoker) {
-        invoker.push(getDataConnectP4SA(this.projectNumber));
-      }
     } else if (backend.isTaskQueueTriggered(endpoint)) {
       invoker = endpoint.taskQueueTrigger.invoker === null ? [] : endpoint.taskQueueTrigger.invoker;
     } else if (

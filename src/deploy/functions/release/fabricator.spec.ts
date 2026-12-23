@@ -808,6 +808,8 @@ describe("Fabricator", () => {
     });
 
     describe("dataConnectGraphqlTrigger", () => {
+      const fdcP4sa = `service-${ctorArgs.projectNumber}@gcp-sa-firebasedataconnect.iam.gserviceaccount.com`;
+
       it("sets FDC P4SA invoker by default", async () => {
         gcfv2.createFunction.resolves({ name: "op", done: false });
         poller.pollOperation.resolves({ serviceConfig: { service: "service" } });
@@ -815,19 +817,18 @@ describe("Fabricator", () => {
         const ep = endpoint({ dataConnectGraphqlTrigger: {} }, { platform: "gcfv2" });
 
         await fab.createV2Function(ep, new scraper.SourceTokenScraper());
-        expect(run.setInvokerCreate).to.have.been.calledWith(ep.project, "service", [
-          `service-${fab.projectNumber}@gcp-sa-firebasedataconnect.iam.gserviceaccount.com`,
-        ]);
+        expect(run.setInvokerCreate).to.have.been.calledWith(ep.project, "service", [fdcP4sa]);
       });
 
-      it("sets explicit invoker", async () => {
+      it("sets explicit invoker without mutating endpoint trigger", async () => {
         gcfv2.createFunction.resolves({ name: "op", done: false });
         poller.pollOperation.resolves({ serviceConfig: { service: "service" } });
         run.setInvokerCreate.resolves();
+        const explicitInvokers = ["custom@"];
         const ep = endpoint(
           {
             dataConnectGraphqlTrigger: {
-              invoker: ["custom@"],
+              invoker: explicitInvokers,
             },
           },
           { platform: "gcfv2" },
@@ -836,11 +837,12 @@ describe("Fabricator", () => {
         await fab.createV2Function(ep, new scraper.SourceTokenScraper());
         expect(run.setInvokerCreate).to.have.been.calledWith(ep.project, "service", [
           "custom@",
-          `service-${fab.projectNumber}@gcp-sa-firebasedataconnect.iam.gserviceaccount.com`,
+          fdcP4sa,
         ]);
+        expect(explicitInvokers).to.deep.equal(["custom@"]);
       });
 
-      it("doesn't set private invoker on create", async () => {
+      it("grants FDC P4SA invoker on create even when invoker is private", async () => {
         gcfv2.createFunction.resolves({ name: "op", done: false });
         poller.pollOperation.resolves({ serviceConfig: { service: "service" } });
         run.setInvokerCreate.resolves();
@@ -850,7 +852,67 @@ describe("Fabricator", () => {
         );
 
         await fab.createV2Function(ep, new scraper.SourceTokenScraper());
-        expect(run.setInvokerCreate).to.not.have.been.called;
+        expect(run.setInvokerCreate).to.have.been.calledOnceWithExactly(ep.project, "service", [
+          fdcP4sa,
+        ]);
+      });
+
+      it("grants public and FDC P4SA invokers on create when invoker is public", async () => {
+        gcfv2.createFunction.resolves({ name: "op", done: false });
+        poller.pollOperation.resolves({ serviceConfig: { service: "service" } });
+        run.setInvokerCreate.resolves();
+        const ep = endpoint(
+          { dataConnectGraphqlTrigger: { invoker: ["public"] } },
+          { platform: "gcfv2" },
+        );
+
+        await fab.createV2Function(ep, new scraper.SourceTokenScraper());
+        expect(run.setInvokerCreate).to.have.been.calledOnceWithExactly(ep.project, "service", [
+          "public",
+          fdcP4sa,
+        ]);
+      });
+
+      it("treats private as fail-closed precedence and deduplicates explicit FDC P4SA", async () => {
+        gcfv2.createFunction.resolves({ name: "op", done: false });
+        poller.pollOperation.resolves({ serviceConfig: { service: "service" } });
+        run.setInvokerCreate.resolves();
+
+        for (const invoker of [["private", "public"], ["private", "custom@"], [], [fdcP4sa]]) {
+          run.setInvokerCreate.resetHistory();
+          const ep = endpoint({ dataConnectGraphqlTrigger: { invoker } }, { platform: "gcfv2" });
+          await fab.createV2Function(ep, new scraper.SourceTokenScraper());
+          expect(run.setInvokerCreate).to.have.been.calledOnceWithExactly(ep.project, "service", [
+            fdcP4sa,
+          ]);
+        }
+      });
+
+      it("retries setInvokerCreate on FDC P4SA propagation 400 error", async () => {
+        const queueExec = new executor.QueueExecutor({
+          retries: 5,
+          backoff: 1,
+          maxBackoff: 1,
+        });
+        const fabWithQueue = new fabricator.Fabricator({
+          ...ctorArgs,
+          executor: queueExec,
+        });
+        gcfv2.createFunction.resolves({ name: "op", done: false });
+        poller.pollOperation.resolves({ serviceConfig: { service: "service" } });
+        run.setInvokerCreate.onFirstCall().rejects(
+          new FirebaseError("Failed to set the IAM Policy on the Service service", {
+            status: 400,
+            original: new FirebaseError(`Service account ${fdcP4sa} does not exist.`, {
+              status: 400,
+            }),
+          }),
+        );
+        run.setInvokerCreate.onSecondCall().resolves();
+
+        const ep = endpoint({ dataConnectGraphqlTrigger: {} }, { platform: "gcfv2" });
+        await fabWithQueue.createV2Function(ep, new scraper.SourceTokenScraper());
+        expect(run.setInvokerCreate).to.have.been.calledTwice;
       });
     });
 
@@ -1035,6 +1097,105 @@ describe("Fabricator", () => {
         "custom@",
         `service-${fab.projectNumber}@gcp-sa-firebasedataconnect.iam.gserviceaccount.com`,
       ]);
+    });
+
+    it("sets FDC P4SA invoker on update when invoker is omitted", async () => {
+      gcfv2.updateFunction.resolves({ name: "op", done: false });
+      poller.pollOperation.resolves({ serviceConfig: { service: "service" } });
+      run.setInvokerUpdate.resolves();
+      const ep = endpoint({ dataConnectGraphqlTrigger: {} }, { platform: "gcfv2" });
+
+      await fab.updateV2Function(ep, new scraper.SourceTokenScraper());
+      expect(run.setInvokerUpdate).to.have.been.calledOnceWithExactly(ep.project, "service", [
+        `service-${fab.projectNumber}@gcp-sa-firebasedataconnect.iam.gserviceaccount.com`,
+      ]);
+    });
+
+    it("keeps FDC P4SA invoker on update when invoker is private", async () => {
+      gcfv2.updateFunction.resolves({ name: "op", done: false });
+      poller.pollOperation.resolves({ serviceConfig: { service: "service" } });
+      run.setInvokerUpdate.resolves();
+      const ep = endpoint(
+        { dataConnectGraphqlTrigger: { invoker: ["private"] } },
+        { platform: "gcfv2" },
+      );
+
+      await fab.updateV2Function(ep, new scraper.SourceTokenScraper());
+      expect(run.setInvokerUpdate).to.have.been.calledOnceWithExactly(ep.project, "service", [
+        `service-${fab.projectNumber}@gcp-sa-firebasedataconnect.iam.gserviceaccount.com`,
+      ]);
+    });
+
+    it("keeps FDC P4SA invoker on update when invoker is null", async () => {
+      gcfv2.updateFunction.resolves({ name: "op", done: false });
+      poller.pollOperation.resolves({ serviceConfig: { service: "service" } });
+      run.setInvokerUpdate.resolves();
+      const ep = endpoint({ dataConnectGraphqlTrigger: { invoker: null } }, { platform: "gcfv2" });
+
+      await fab.updateV2Function(ep, new scraper.SourceTokenScraper());
+      expect(run.setInvokerUpdate).to.have.been.calledOnceWithExactly(ep.project, "service", [
+        `service-${fab.projectNumber}@gcp-sa-firebasedataconnect.iam.gserviceaccount.com`,
+      ]);
+    });
+
+    it("grants public and FDC P4SA invokers on update when invoker is public", async () => {
+      gcfv2.updateFunction.resolves({ name: "op", done: false });
+      poller.pollOperation.resolves({ serviceConfig: { service: "service" } });
+      run.setInvokerUpdate.resolves();
+      const ep = endpoint(
+        { dataConnectGraphqlTrigger: { invoker: ["public"] } },
+        { platform: "gcfv2" },
+      );
+
+      await fab.updateV2Function(ep, new scraper.SourceTokenScraper());
+      expect(run.setInvokerUpdate).to.have.been.calledOnceWithExactly(ep.project, "service", [
+        "public",
+        `service-${fab.projectNumber}@gcp-sa-firebasedataconnect.iam.gserviceaccount.com`,
+      ]);
+    });
+
+    it("retries FDC P4SA setInvokerUpdate on propagation 400 error during update", async () => {
+      const fdcP4sa = `service-${ctorArgs.projectNumber}@gcp-sa-firebasedataconnect.iam.gserviceaccount.com`;
+      const queueExec = new executor.QueueExecutor({
+        retries: 5,
+        backoff: 1,
+        maxBackoff: 1,
+      });
+      const fabWithQueue = new fabricator.Fabricator({
+        ...ctorArgs,
+        executor: queueExec,
+      });
+      gcfv2.updateFunction.resolves({ name: "op", done: false });
+      poller.pollOperation.resolves({ serviceConfig: { service: "service" } });
+      run.setInvokerUpdate.onFirstCall().rejects(
+        new FirebaseError("Failed to set the IAM Policy on the Service service", {
+          status: 400,
+          original: new FirebaseError(`Service account ${fdcP4sa} does not exist.`, {
+            status: 400,
+          }),
+        }),
+      );
+      run.setInvokerUpdate.onSecondCall().resolves();
+
+      const ep = endpoint({ dataConnectGraphqlTrigger: {} }, { platform: "gcfv2" });
+      await fabWithQueue.updateV2Function(ep, new scraper.SourceTokenScraper());
+      expect(run.setInvokerUpdate).to.have.been.calledTwice;
+    });
+
+    it("uses setInvokerCreate for failedCreate dataConnectGraphqlTrigger updates", async () => {
+      gcfv2.updateFunction.resolves({ name: "op", done: false });
+      poller.pollOperation.resolves({ serviceConfig: { service: "service" } });
+      run.setInvokerCreate.resolves();
+      const ep = endpoint(
+        { dataConnectGraphqlTrigger: { invoker: ["private"] } },
+        { platform: "gcfv2" },
+      );
+
+      await fab.updateV2Function(ep, new scraper.SourceTokenScraper(), /* failedCreate= */ true);
+      expect(run.setInvokerCreate).to.have.been.calledOnceWithExactly(ep.project, "service", [
+        `service-${fab.projectNumber}@gcp-sa-firebasedataconnect.iam.gserviceaccount.com`,
+      ]);
+      expect(run.setInvokerUpdate).to.not.have.been.called;
     });
 
     it("sets explicit invoker on taskQueueTrigger", async () => {
@@ -1983,6 +2144,87 @@ describe("Fabricator", () => {
     expect(results[0].error).to.be.undefined;
     expect(results[1].error).to.be.undefined;
     expect(results[2].error).to.be.undefined;
+  });
+
+  describe("skipped dataConnectGraphqlTrigger invoker reconciliation", () => {
+    const fdcP4sa = `service-${ctorArgs.projectNumber}@gcp-sa-firebasedataconnect.iam.gserviceaccount.com`;
+
+    it("reconciles FDC P4SA invoker on skipped unchanged endpoints with runServiceId", async () => {
+      run.setInvokerUpdate.resolves();
+      const omittedEp = endpoint(
+        { dataConnectGraphqlTrigger: {} },
+        { id: "omitted", platform: "gcfv2", runServiceId: "omitted-svc" },
+      );
+      const publicEp = endpoint(
+        { dataConnectGraphqlTrigger: { invoker: ["public"] } },
+        { id: "pub", platform: "gcfv2", runServiceId: "pub-svc" },
+      );
+      const httpsSkipEp = endpoint(
+        { httpsTrigger: {} },
+        { id: "http", platform: "gcfv2", runServiceId: "http-svc" },
+      );
+      const missingServiceEp = endpoint(
+        { dataConnectGraphqlTrigger: {} },
+        { id: "noSvc", platform: "gcfv2" },
+      );
+      const changes: planner.Changeset = {
+        endpointsToCreate: [],
+        endpointsToUpdate: [],
+        endpointsToDelete: [],
+        endpointsToSkip: [omittedEp, publicEp, httpsSkipEp, missingServiceEp],
+      };
+
+      const summary = await fab.applyPlan({
+        default: {
+          plannedBackend: backend.of(omittedEp, publicEp, httpsSkipEp, missingServiceEp),
+          regionalChangesets: { "us-central1": changes },
+        },
+      });
+
+      expect(run.setInvokerUpdate).to.have.been.calledTwice;
+      expect(run.setInvokerUpdate).to.have.been.calledWithExactly(
+        omittedEp.project,
+        `projects/${omittedEp.project}/locations/${omittedEp.region}/services/omitted-svc`,
+        [fdcP4sa],
+      );
+      expect(run.setInvokerUpdate).to.have.been.calledWithExactly(
+        publicEp.project,
+        `projects/${publicEp.project}/locations/${publicEp.region}/services/pub-svc`,
+        ["public", fdcP4sa],
+      );
+      expect(summary.results).to.have.lengthOf(2);
+      expect(summary.results.every((r) => r.error === undefined)).to.be.true;
+    });
+
+    it("records set invoker failures on skipped endpoints and aborts deletes", async () => {
+      run.setInvokerUpdate.rejects(new FirebaseError("Permission denied", { status: 403 }));
+      const skipEp = endpoint(
+        { dataConnectGraphqlTrigger: {} },
+        { id: "resolver", platform: "gcfv2", runServiceId: "resolver-svc" },
+      );
+      const deleteEp = endpoint({ httpsTrigger: {} }, { id: "oldFn" });
+      const deleteEndpoint = sinon.stub(fab, "deleteEndpoint").resolves();
+      const changes: planner.Changeset = {
+        endpointsToCreate: [],
+        endpointsToUpdate: [],
+        endpointsToDelete: [deleteEp],
+        endpointsToSkip: [skipEp],
+      };
+
+      const summary = await fab.applyPlan({
+        default: {
+          plannedBackend: backend.of(skipEp),
+          regionalChangesets: { "us-central1": changes },
+        },
+      });
+
+      expect(deleteEndpoint).to.not.have.been.called;
+      const skipResult = summary.results.find((r) => r.endpoint.id === "resolver");
+      expect(skipResult?.error).to.be.instanceOf(reporter.DeploymentError);
+      expect((skipResult?.error as reporter.DeploymentError).op).to.equal("set invoker");
+      const deleteResult = summary.results.find((r) => r.endpoint.id === "oldFn");
+      expect(deleteResult?.error).to.be.instanceOf(reporter.AbortedDeploymentError);
+    });
   });
 
   describe("applyPlan", () => {

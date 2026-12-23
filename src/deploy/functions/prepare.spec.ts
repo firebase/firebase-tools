@@ -1504,6 +1504,7 @@ describe("prepare", () => {
     let sinonSandbox: sinon.SinonSandbox;
     let ensureApiStub: sinon.SinonStub;
     let generateServiceIdentityStub: sinon.SinonStub;
+    let generateServiceIdentityAndPollStub: sinon.SinonStub;
     let checkApiStub: sinon.SinonStub;
     let promptStub: sinon.SinonStub;
 
@@ -1513,6 +1514,9 @@ describe("prepare", () => {
       checkApiStub = sinonSandbox.stub(ensureApiEnabled, "check").resolves(true);
       generateServiceIdentityStub = sinonSandbox
         .stub(serviceusage, "generateServiceIdentity")
+        .resolves();
+      generateServiceIdentityAndPollStub = sinonSandbox
+        .stub(serviceusage, "generateServiceIdentityAndPoll")
         .resolves();
       promptStub = sinonSandbox.stub(prompt, "confirm").resolves(true);
     });
@@ -1527,6 +1531,7 @@ describe("prepare", () => {
       await prepare.ensureAllRequiredAPIsEnabled("project", backend.empty(), mockOptions);
       expect(ensureApiStub.called).to.be.false;
       expect(generateServiceIdentityStub.called).to.be.false;
+      expect(generateServiceIdentityAndPollStub.called).to.be.false;
     });
 
     it("should not prompt when APIs are part of allowlist", async () => {
@@ -1644,6 +1649,81 @@ describe("prepare", () => {
       expect(
         generateServiceIdentityStub.calledWith("project", "eventarc.googleapis.com", "functions"),
       ).to.be.true;
+      expect(generateServiceIdentityAndPollStub.called).to.be.false;
+    });
+
+    describe("dataConnectGraphqlTrigger P4SA provisioning", () => {
+      const fdcEndpoint: backend.Endpoint = {
+        id: "resolver",
+        platform: "gcfv2",
+        region: "us-central1",
+        project: "project",
+        entryPoint: "resolver",
+        runtime: latest("nodejs"),
+        dataConnectGraphqlTrigger: {},
+      };
+
+      it("should enable firebasedataconnect API and poll for service identity once across multiple endpoints", async () => {
+        const secondFdcEndpoint: backend.Endpoint = {
+          ...fdcEndpoint,
+          id: "resolver2",
+          entryPoint: "resolver2",
+        };
+        await prepare.ensureAllRequiredAPIsEnabled(
+          "123456",
+          backend.of(fdcEndpoint, secondFdcEndpoint),
+          mockOptions,
+        );
+
+        expect(
+          ensureApiStub.calledWith(
+            "123456",
+            "https://firebasedataconnect.googleapis.com",
+            "functions",
+          ),
+        ).to.be.true;
+        expect(
+          generateServiceIdentityAndPollStub.calledOnceWithExactly(
+            "123456",
+            "firebasedataconnect.googleapis.com",
+            "functions",
+          ),
+        ).to.be.true;
+      });
+
+      it("should respect FIREBASE_DATACONNECT_URL when provisioning the service identity", async () => {
+        const originalUrl = process.env.FIREBASE_DATACONNECT_URL;
+        process.env.FIREBASE_DATACONNECT_URL =
+          "https://staging-firebasedataconnect.sandbox.googleapis.com";
+        try {
+          await prepare.ensureAllRequiredAPIsEnabled(
+            "123456",
+            backend.of(fdcEndpoint),
+            mockOptions,
+          );
+
+          expect(
+            ensureApiStub.calledWith(
+              "123456",
+              "https://staging-firebasedataconnect.sandbox.googleapis.com",
+              "functions",
+            ),
+          ).to.be.true;
+          expect(
+            generateServiceIdentityAndPollStub.calledOnceWithExactly(
+              "123456",
+              "staging-firebasedataconnect.sandbox.googleapis.com",
+              "functions",
+            ),
+          ).to.be.true;
+        } finally {
+          if (originalUrl === undefined) {
+            delete process.env.FIREBASE_DATACONNECT_URL;
+          } else {
+            process.env.FIREBASE_DATACONNECT_URL = originalUrl;
+          }
+        }
+      });
     });
   });
 
