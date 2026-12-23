@@ -262,6 +262,52 @@ describe("EventarcEmulator", () => {
       expect(callStub.called).to.be.false;
     });
   });
+
+  it("filters custom-channel proto events on their converted JSON attributes", async () => {
+    const emulator = new EventarcEmulator({ host: "127.0.0.1", port: 9299 });
+    const callStub = sandbox.stub(emulator, "callFunctionTrigger").resolves();
+    const hub = emulator.createHubServer();
+    const channel = "projects/my-project/locations/us-central1/channels/my-channel";
+
+    await supertest(hub)
+      .post("/emulator/v1/projects/my-project/triggers/us-central1-onCustom")
+      .send(
+        JSON.stringify({
+          eventTrigger: {
+            eventType: "some.custom.event",
+            channel,
+            eventFilters: { customattr: "match-me" },
+          },
+        }),
+      )
+      .expect(200);
+
+    // Proto-JSON wire format for custom channels; the extra top-level CloudEvent
+    // fields only satisfy the TypeScript type and are ignored by the converter.
+    const protoEvent = (customattr: string): CloudEvent<string> => ({
+      "@type": "type.googleapis.com/io.cloudevents.v1.CloudEvent",
+      attributes: {
+        customattr: { ceString: customattr },
+        datacontenttype: { ceString: "text/plain" },
+        time: { ceTimestamp: "2026-12-23T00:00:00Z" },
+      },
+      id: `evt-${customattr}`,
+      source: "/my/functions",
+      specVersion: "1.0",
+      textData: "hello",
+      type: "some.custom.event",
+      specversion: "1.0",
+      time: "2026-12-23T00:00:00Z",
+      data: "hello",
+    });
+
+    await emulator.triggerEventFunction(channel, protoEvent("other-value"));
+    expect(callStub.called).to.be.false;
+
+    await emulator.triggerEventFunction(channel, protoEvent("match-me"));
+    expect(callStub.calledOnce).to.be.true;
+    expect(callStub.firstCall.args[1]).to.deep.include({ customattr: "match-me" });
+  });
 });
 
 describe("matchesPathPattern", () => {
@@ -306,6 +352,14 @@ describe("matchesPathPattern", () => {
     expect(matchesPathPattern("svc-gamma", "svc-{other=gamma}")).to.be.false;
     expect(matchesPathPattern("a/b/c", "**/b/**")).to.be.false;
     expect(matchesPathPattern("ab", "a**")).to.be.false;
+    expect(matchesPathPattern("users/posts", "users/{uid=}/posts")).to.be.false;
+    expect(matchesPathPattern("users/a/b", "users/{rest=a/b}")).to.be.false;
+    expect(matchesPathPattern("file-1.txt", "file-*.*")).to.be.false;
+  });
+
+  it("rejects empty patterns", () => {
+    expect(matchesPathPattern("/", "")).to.be.false;
+    expect(matchesPathPattern("", "/")).to.be.false;
   });
 
   it("treats regex metacharacters in patterns literally", () => {

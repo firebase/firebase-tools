@@ -32,88 +32,56 @@ function hasOwn(obj: object, key: string): boolean {
 }
 
 /**
- * Reads a CloudEvent attribute by name. Structured JSON CloudEvents carry
- * extension attributes at the top level; proto-JSON CloudEvents carry them
- * under `attributes` wrapped as `{ ceString }` / `{ ceTimestamp }`. Only own
- * properties are read, so keys like `toString` never match.
+ * Reads a CloudEvent attribute by name from the flat JSON event delivered to
+ * the function. Only own properties are read, so keys like `toString` never
+ * match.
  */
 function getEventAttribute(event: CloudEvent<any>, key: string): unknown {
-  let attr: unknown = hasOwn(event, key)
-    ? event[key]
-    : event.attributes && hasOwn(event.attributes, key)
-      ? event.attributes[key]
-      : undefined;
-  if (attr && typeof attr === "object" && !Array.isArray(attr)) {
-    const wrapped = attr as { ceTimestamp?: unknown; ceString?: unknown };
-    attr = wrapped.ceTimestamp ?? wrapped.ceString;
-  }
-  return attr;
+  return hasOwn(event, key) ? event[key] : undefined;
 }
 
 const MULTI_SEGMENT_WILDCARD = "**";
-const CAPTURE = /\{([^{}=/]+)(?:=([^{}]*))?\}/g;
+const CAPTURE_SEGMENT = /^\{([^{}=/]+)(?:=([^{}/]+))?\}$/;
 
 function toSegments(path: string): string[] {
   return path.split("/").filter((s) => s);
 }
 
 /**
- * Expands `{name}` / `{name=expr}` captures and splits an Eventarc path
- * pattern into segments. Returns undefined for patterns Eventarc rejects:
- * captures that don't span a whole segment, `**` inside a segment, or more
- * than one `**`.
+ * Splits an Eventarc path pattern into segments, expanding whole-segment
+ * `{name}` / `{name=expr}` captures. Returns undefined for patterns Eventarc
+ * rejects: empty patterns, partial-segment or malformed captures, more than
+ * one `*` in a segment, or more than one `**`.
  */
 function parsePathPattern(pattern: string): string[] | undefined {
-  let valid = true;
-  const expanded = pattern.replace(
-    CAPTURE,
-    (match: string, _name: string, expr: string | undefined, offset: number) => {
-      const before = pattern[offset - 1];
-      const after = pattern[offset + match.length];
-      if ((before !== undefined && before !== "/") || (after !== undefined && after !== "/")) {
-        valid = false;
-      }
-      return expr ?? "*";
-    },
-  );
-  if (!valid || /[{}]/.test(expanded)) {
-    return undefined;
-  }
-  const segments = toSegments(expanded);
-  if (segments.some((s) => s.includes(MULTI_SEGMENT_WILDCARD) && s !== MULTI_SEGMENT_WILDCARD)) {
-    return undefined;
-  }
-  if (segments.filter((s) => s === MULTI_SEGMENT_WILDCARD).length > 1) {
+  const segments = toSegments(pattern).map((seg) => {
+    const match = CAPTURE_SEGMENT.exec(seg);
+    return match ? match[2] ?? "*" : seg;
+  });
+  if (
+    segments.length === 0 ||
+    segments.some(
+      (s) =>
+        /[{}]/.test(s) || (s !== MULTI_SEGMENT_WILDCARD && s.indexOf("*") !== s.lastIndexOf("*")),
+    ) ||
+    segments.filter((s) => s === MULTI_SEGMENT_WILDCARD).length > 1
+  ) {
     return undefined;
   }
   return segments;
 }
 
-/** Matches one path segment against a glob where `*` matches zero or more characters. */
+/** Matches one path segment against a glob with at most one `*` (zero or more characters). */
 function matchesSegment(value: string, glob: string): boolean {
-  const parts = glob.split("*");
-  if (parts.length === 1) {
+  const star = glob.indexOf("*");
+  if (star === -1) {
     return value === glob;
   }
-  const first = parts[0];
-  const last = parts[parts.length - 1];
-  if (
-    value.length < first.length + last.length ||
-    !value.startsWith(first) ||
-    !value.endsWith(last)
-  ) {
-    return false;
-  }
-  let pos = first.length;
-  const end = value.length - last.length;
-  for (const part of parts.slice(1, -1)) {
-    const idx = value.indexOf(part, pos);
-    if (idx === -1 || idx + part.length > end) {
-      return false;
-    }
-    pos = idx + part.length;
-  }
-  return true;
+  return (
+    value.length >= glob.length - 1 &&
+    value.startsWith(glob.slice(0, star)) &&
+    value.endsWith(glob.slice(star + 1))
+  );
 }
 
 function matchesSegments(values: string[], globs: string[]): boolean {
@@ -305,8 +273,8 @@ export class EventarcEmulator implements EmulatorInstance {
       triggers
         .filter(
           (trigger) =>
-            this.matchesAll(event, trigger.eventTrigger.eventFilters) &&
-            this.matchesAllPathPatterns(event, trigger.eventTrigger.eventFilterPathPatterns),
+            this.matchesAll(eventPayload, trigger.eventTrigger.eventFilters) &&
+            this.matchesAllPathPatterns(eventPayload, trigger.eventTrigger.eventFilterPathPatterns),
         )
         .map((trigger) => this.callFunctionTrigger(trigger, eventPayload)),
     );
