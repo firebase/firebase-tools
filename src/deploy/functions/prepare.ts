@@ -348,7 +348,11 @@ export async function prepare(
         resolveDefaultRegionsForBuild(b, backend.of(...relevantEndpoints), paramValues),
     });
 
-    functionsEnv.writeResolvedParams(resolvedEnvs, userEnvs, userEnvOpt);
+    // Only write values the user chose at a prompt. In non-interactive mode the
+    // values come from param defaults, which belong in source, not a dotenv file.
+    if (!options.nonInteractive) {
+      functionsEnv.writeResolvedParams(resolvedEnvs, userEnvs, userEnvOpt);
+    }
     if (
       experiments.isEnabled("secretEnvParams") &&
       experiments.isEnabled("writeDefaultSecretBindings")
@@ -362,7 +366,7 @@ export async function prepare(
       const isList = resolvedEnvs[envName]?.legalList;
       const envValue = resolvedEnvs[envName]?.toSDK();
       if (
-        envValue &&
+        envValue !== undefined &&
         !resolvedEnvs[envName].internal &&
         (!Object.prototype.hasOwnProperty.call(wantBackend.environmentVariables, envName) || isList)
       ) {
