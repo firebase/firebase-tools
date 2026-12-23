@@ -8,6 +8,7 @@ import { Constants } from "../emulator/constants";
 import { FirebaseError } from "../error";
 import { logger } from "../logger";
 import { rtdbManagementOrigin } from "../api";
+import { realtimeOriginOrEmulatorOrCustomUrl } from "../database/api";
 import * as utils from "../utils";
 
 export const MGMT_API_VERSION = "v1beta";
@@ -82,7 +83,11 @@ export async function getDatabaseInstanceDetails(
         name: instanceName,
         project: projectId,
         location: DatabaseLocation.ANY,
-        databaseUrl: utils.getDatabaseUrl(emulatorHost, instanceName, ""),
+        databaseUrl: utils.getDatabaseUrl(
+          realtimeOriginOrEmulatorOrCustomUrl(emulatorHost),
+          instanceName,
+          "",
+        ),
         type: DatabaseInstanceType.DEFAULT_DATABASE,
         state: DatabaseInstanceState.ACTIVE,
       });

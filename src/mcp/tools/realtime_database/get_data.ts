@@ -4,7 +4,7 @@ import { mcpError, toContent } from "../../util";
 import * as url from "node:url";
 import { Client } from "../../../apiv2";
 import { text } from "node:stream/consumers";
-import path from "node:path";
+import { getDefaultDatabaseRequestUrl } from "./default_database_url";
 
 export const get_data = tool(
   "database",
@@ -18,7 +18,7 @@ export const get_data = tool(
         .string()
         .optional()
         .describe(
-          "connect to the database at url. If omitted, use default database instance <project>-default-rtdb.firebasedatabase.app. Can point to emulator URL (e.g. localhost:6000/<instance>)",
+          "connect to the database at url. If omitted, the default database instance of the active project is looked up and used, in whichever region it is. Can point to an emulator URL, including the scheme and port (e.g. http://127.0.0.1:9000)",
         ),
       path: z.string().describe("The path to the data to read. (ex: /my/cool/path)"),
     }),
@@ -41,14 +41,9 @@ export const get_data = tool(
       return mcpError(`paths must start with '/' (you passed ''${getPath}')`);
     }
 
-    const dbUrl = new url.URL(
-      databaseUrl
-        ? `${databaseUrl}/${getPath}.json`
-        : path.join(
-            `https://${projectId}-default-rtdb.us-central1.firebasedatabase.app`,
-            `${getPath}.json`,
-          ),
-    );
+    const dbUrl = databaseUrl
+      ? new url.URL(`${databaseUrl}/${getPath}.json`)
+      : await getDefaultDatabaseRequestUrl(projectId, getPath);
 
     const client = new Client({
       urlPrefix: dbUrl.origin,
@@ -60,6 +55,7 @@ export const get_data = tool(
     const res = await client.request<unknown, NodeJS.ReadableStream>({
       method: "GET",
       path: dbUrl.pathname,
+      queryParams: databaseUrl ? undefined : dbUrl.searchParams,
       responseType: "stream",
       resolveOnHTTPError: true,
     });

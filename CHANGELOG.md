@@ -4,3 +4,4 @@
 - Fixed an issue where clearing SQL Connect emulator data hung forever when `FIREBASE_DATACONNECT_POSTGRESQL_STRING` was set. (#10821)
 - Fixed `firebase deploy --non-interactive` failing for Functions params that have a default; non-interactive deploys now use the default. (#11523)
 - Fixed the Eventarc emulator to honor `eventFilterPathPatterns` (wildcard path patterns) when matching custom event triggers.
+- Fixed the `realtimedatabase_get_data` and `realtimedatabase_set_data` MCP tools failing when `databaseUrl` is omitted, including for default instances outside us-central1. (#11673)
