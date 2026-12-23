@@ -18,8 +18,14 @@ program.option(
   "--token <token>",
   "DEPRECATED - will be removed in a future major version - supply an auth token for this command",
 );
-program.option("--non-interactive", "error out of the command instead of waiting for prompts");
-program.option("-i, --interactive", "force prompts to be displayed");
+program.option(
+  "--non-interactive",
+  "do not wait for interactive prompts; use defaults or error out (auto-enabled when stdin is not a TTY, --json is set, or an AI agent is detected)",
+);
+program.option(
+  "-i, --interactive",
+  "force prompts to be displayed, overriding automatic non-interactive detection",
+);
 program.option("--debug", "print verbose debug output and keep a debug log file");
 program.option("-c, --config <path>", "path to the firebase.json file to use for configuration");
 program.allowUnknownOption();
