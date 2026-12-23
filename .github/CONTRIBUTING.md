@@ -25,16 +25,5 @@ information on using pull requests.
 
 ## Development setup
 
-When working on the Firebase CLI, you will want to [fork the project](https://help.github.com/articles/fork-a-repo/), clone the forked repository, make sure you're using `node >= 8.16.0` and `npm >= 6.9.0`, and then use `npm link` to globally link your working directory. This allows you to use the firebase command anywhere with your work-in-progress code.
-
-```
-node --version # Make sure it is >= 8.16.0
-npm install -g 'npm@>=6.9.0'
-
-git clone <your_forked_repo>
-cd firebase-tools # navigate to your local repository
-npm link
-npm test # runs linter and tests
-```
-
-Now, whenever you run the firebase command, it is executing against the code in your working directory. This is great for manual testing.
+Follow the [Firebase CLI contributing guide](../CONTRIBUTING.md#getting-started) to fork the
+repository and set up your development environment. Run `npm test` from the repository root.
