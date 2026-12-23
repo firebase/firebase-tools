@@ -22,7 +22,7 @@ process.on("warning", (warning) => {
 });
 
 const nodeVersion = process.version;
-if (!semver.satisfies(nodeVersion, pkg.engines.node)) {
+if (!semver.satisfies(nodeVersion, pkg.engines.node, { includePrerelease: true })) {
   console.error(
     `Firebase CLI v${pkg.version} is incompatible with Node.js ${nodeVersion} Please upgrade Node.js to version ${pkg.engines.node}`,
   );
