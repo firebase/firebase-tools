@@ -87,33 +87,113 @@ exports.Script_ShellJS = async function() {
   }
 
   args[0] = args[0].replace(process.execPath, "node");
-  let [cmdRuntime, cmdScript, ...otherArgs] = args[0].split(" ");
-
-  if (cmdRuntime === process.execPath) {
-    cmdRuntime = "node";
-  }
-
-  let cmd;
-  if (cmdRuntime === "node") {
-    if ([".", "/"].indexOf(cmdScript[0]) === -1) {
-      cmdScript = await getSafeCrossPlatformPath(
-        isWin,
-        path.join(process.cwd(), cmdScript)
-      );
+  
+  // Helper function to detect if command needs shell processing
+  function needsShellProcessing(cmd) {
+    // Check for shell operators
+    const shellOperators = [/&&/, /\|\|/, /\|/, /;/, /</, />/, /\$/];
+    for (const op of shellOperators) {
+      if (op.test(cmd)) {
+        return true;
+      }
     }
-
-    cmd = child_process.fork(cmdScript, otherArgs, {
-      env: process.env,
-      cwd: process.cwd(),
-      stdio: "inherit"
-    });
-  } else {
-    cmd = child_process.spawn(cmdRuntime, [cmdScript, ...otherArgs], {
+    
+    // Check for quotes (indicating shell syntax that might need special handling)
+    const quoteRegex = /["'].*["']/;
+    if (quoteRegex.test(cmd)) {
+      return true;
+    }
+    
+    // Check for node -e or node --eval
+    if (/node\s+(-e|--eval)\s/.test(cmd)) {
+      return true;
+    }
+    
+    // Check for escaped spaces or other shell escape sequences
+    if (/\\\s/.test(cmd)) {
+      return true;
+    }
+    
+    return false;
+  }
+  
+  // Parse command more intelligently
+  const command = args[0];
+  const needsShell = needsShellProcessing(command);
+  
+  let cmd;
+  if (needsShell) {
+    // For commands that need shell processing, use shell: true
+    // This handles &&, quotes, node -e, etc.
+    cmd = child_process.spawn(command, {
       env: process.env,
       cwd: process.cwd(),
       stdio: "inherit",
       shell: true
     });
+  } else {
+    // For simple commands without shell operators, use the existing logic
+    // but with improved parsing to handle quotes
+    const parts = [];
+    let currentPart = "";
+    let inQuotes = false;
+    let quoteChar = "";
+    
+    for (let i = 0; i < command.length; i++) {
+      const char = command[i];
+      
+      if ((char === '"' || char === "'") && !inQuotes) {
+        inQuotes = true;
+        quoteChar = char;
+        currentPart += char;
+      } else if (char === quoteChar && inQuotes) {
+        inQuotes = false;
+        currentPart += char;
+      } else if (char === " " && !inQuotes) {
+        if (currentPart) {
+          parts.push(currentPart);
+          currentPart = "";
+        }
+      } else {
+        currentPart += char;
+      }
+    }
+    
+    if (currentPart) {
+      parts.push(currentPart);
+    }
+    
+    if (parts.length === 0) {
+      // No command provided
+      process.exit(0);
+    }
+    
+    const cmdRuntime = parts[0];
+    const cmdScript = parts.length > 1 ? parts[1] : "";
+    const otherArgs = parts.length > 2 ? parts.slice(2) : [];
+
+    if (cmdRuntime === "node") {
+      let scriptPath = cmdScript;
+      if (scriptPath && [".", "/"].indexOf(scriptPath[0]) === -1) {
+        scriptPath = await getSafeCrossPlatformPath(
+          isWin,
+          path.join(process.cwd(), scriptPath)
+        );
+      }
+
+      cmd = child_process.fork(scriptPath, otherArgs, {
+        env: process.env,
+        cwd: process.cwd(),
+        stdio: "inherit"
+      });
+    } else {
+      cmd = child_process.spawn(cmdRuntime, [cmdScript, ...otherArgs], {
+        env: process.env,
+        cwd: process.cwd(),
+        stdio: "inherit",
+        shell: false
+      });
+    }
   }
 
   cmd.on("exit", code => {
