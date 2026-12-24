@@ -81,7 +81,7 @@ export const command = new Command("login [auth_code]")
           "2. Visit the URL below on any device and follow the instructions to get your code:",
         );
         logger.info();
-        logger.info(`   ${loginUrl}`);
+        logger.info(`   ${clc.bold(clc.underline(loginUrl))}`);
         logger.info();
         logger.info("3. Complete the login by running:");
         logger.info();
