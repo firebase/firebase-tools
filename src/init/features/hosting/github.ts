@@ -625,7 +625,8 @@ async function createServiceAccountAndKeyWithRetry(
 
 async function hasMaxServiceAccountKeys(projectId: string, accountId: string): Promise<boolean> {
   try {
-    const serviceAccountKeys = await listServiceAccountKeys(projectId, accountId);
+    // The API leaves out `keys` when the service account has none.
+    const serviceAccountKeys = (await listServiceAccountKeys(projectId, accountId)) || [];
     return serviceAccountKeys.length >= SERVICE_ACCOUNT_MAX_KEY_NUMBER;
   } catch (err: unknown) {
     // This only runs to explain an earlier error, so it must not replace that error.
