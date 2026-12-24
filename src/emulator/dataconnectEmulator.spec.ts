@@ -133,7 +133,7 @@ describe("DataConnectEmulator", () => {
       expect(post.callCount).to.be.greaterThan(3);
     });
 
-    for (const status of [500]) {
+    for (const status of [400, 500]) {
       it(`does not keep retrying when the emulator answers with HTTP ${status}`, async () => {
         const post = sandbox.stub().rejects(
           new FirebaseError(`HTTP Error: ${status}, bad postgres`, {

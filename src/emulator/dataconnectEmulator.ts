@@ -16,7 +16,7 @@ import {
 } from "./downloadableEmulators";
 import { EmulatorInfo, EmulatorInstance, Emulators, ListenSpec } from "./types";
 import { FirebaseError } from "../error";
-import { getErrMsg, getErrStatus } from "../error";
+import { getErrMsg, getErrStatus, isObject } from "../error";
 import { EmulatorLogger } from "./emulatorLogger";
 import { BuildResult, mainSchemaYaml, requiresVector } from "../dataconnect/types";
 import { listenSpecsToString } from "./portUtils";
@@ -381,7 +381,8 @@ export class DataConnectEmulator implements EmulatorInstance {
         this.postgresConnection = { connectionString, database };
         return true;
       } catch (err: unknown) {
-        if ((err as any)?.context?.emulatorResponded) {
+        // Error responses carry a context; a failed connection does not.
+        if (isObject(err) && err.context) {
           responded++;
         }
         if (i === MAX_RETRIES || responded >= MAX_RETRIES_AFTER_RESPONSE) {
@@ -458,8 +459,7 @@ export class DataConnectEmulatorClient {
       if (status === 500) {
         const message = (err as any)?.context?.body?.message;
         throw new FirebaseError(`SQL Connect emulator: ${message || String(err)}`, {
-          // Marks that the emulator is listening and replied (as opposed to a connection failure).
-          context: { emulatorResponded: !!(err as any)?.context?.body },
+          context: isObject(err) ? err.context : undefined,
         });
       }
       throw err;
