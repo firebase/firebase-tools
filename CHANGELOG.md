@@ -1,3 +1,4 @@
+- Fixed functions deploys of many codebases with declarative security failing with a misleading permissions error when the IAM service account creation quota is reached. The CLI now retries and shows the real error. (#11576)
 - Improved the error shown when deploying Functions or Extensions to a Google Cloud project that does not have Firebase enabled. (#10379)
 - Fixed `.env` values written by the CLI for function params and extensions being truncated at `#`, trimmed, split across lines, or joined to the previous line when read back.
 - Fixed `firebase deploy --only` running `predeploy` and `postdeploy` hooks for all functions codebases when deploying multiple functions from the same codebase. (#11475)
