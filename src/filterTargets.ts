@@ -9,9 +9,10 @@ import { Options } from "./options";
  * @return List of targets as specified and filtered by options and validTargets.
  */
 export function filterTargets(options: Options, validTargets: string[]): string[] {
-  let targets = validTargets.filter((t) => {
+  const configuredTargets = validTargets.filter((t) => {
     return options.config.has(t);
   });
+  let targets = configuredTargets;
   if (options.only) {
     targets = intersection(
       targets,
@@ -29,6 +30,12 @@ export function filterTargets(options: Options, validTargets: string[]): string[
       msg += ` No targets in firebase.json match '--only ${options.only}'.`;
     } else if (options.except) {
       msg += ` No targets in firebase.json match '--except ${options.except}'.`;
+    }
+
+    if (configuredTargets.length > 0) {
+      msg += ` Targets configured in firebase.json: ${configuredTargets.join(", ")}.`;
+    } else {
+      msg += ` firebase.json does not configure any of these targets: ${validTargets.join(", ")}.`;
     }
 
     if (process.platform === "win32") {
