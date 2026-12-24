@@ -102,6 +102,68 @@ describe("DataConnectEmulator", () => {
     });
   });
 
+  describe("connectToPostgres", () => {
+    let clock: sinon.SinonFakeTimers;
+
+    beforeEach(() => {
+      clock = sandbox.useFakeTimers();
+    });
+
+    function makeEmulator(post: sinon.SinonStub): DataConnectEmulator {
+      sandbox.stub(EmulatorRegistry, "client").returns({ post } as any);
+      return new DataConnectEmulator({} as any);
+    }
+
+    it("keeps retrying while the emulator binary is not yet listening (slow start)", async () => {
+      const post = sandbox.stub();
+      // Binary starts listening after ~7s: 14 failed attempts at 500ms intervals.
+      post.callsFake(async () => {
+        if (clock.now < 7000) {
+          throw new FirebaseError(
+            "Failed to make request to http://127.0.0.1:9499/emulator/configure",
+          );
+        }
+      });
+      const emulator = makeEmulator(post);
+
+      const p = emulator.connectToPostgres(new URL(CONN_STRING));
+      await clock.tickAsync(10000);
+
+      expect(await p).to.equal(true);
+      expect(post.callCount).to.be.greaterThan(3);
+    });
+
+    for (const status of [400, 500]) {
+      it(`does not keep retrying when the emulator answers with HTTP ${status}`, async () => {
+        const post = sandbox.stub().rejects(
+          new FirebaseError(`HTTP Error: ${status}, bad postgres`, {
+            context: { body: { message: "bad postgres" }, response: { statusCode: status } },
+            status,
+          }),
+        );
+        const emulator = makeEmulator(post);
+
+        const p = emulator.connectToPostgres(new URL(CONN_STRING));
+        const assertion = expect(p).to.be.rejectedWith("bad postgres");
+        await clock.tickAsync(120000);
+
+        await assertion;
+        expect(post.callCount).to.equal(3);
+      });
+    }
+
+    it("gives up with the last error if the emulator never starts listening", async () => {
+      const post = sandbox.stub().rejects(new FirebaseError("Failed to make request"));
+      const emulator = makeEmulator(post);
+
+      const p = emulator.connectToPostgres(new URL(CONN_STRING));
+      const assertion = expect(p).to.be.rejectedWith("Failed to make request");
+      await clock.tickAsync(120000);
+
+      await assertion;
+    });
+  });
+
   describe("getEventarcEmulatorAddress", () => {
     afterEach(() => {
       experiments.setEnabled("fsceventtriggers", null);
