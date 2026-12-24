@@ -3,7 +3,9 @@ import { tool } from "../../tool";
 import { mcpError, toContent } from "../../util";
 import { setNewActive } from "../../../commands/use";
 import { assertAccount, setProjectAccount } from "../../../auth";
+import { loadRC } from "../../../rc";
 import { existsSync } from "node:fs";
+import { resolve } from "node:path";
 
 export const update_environment = tool(
   "core",
@@ -46,23 +48,24 @@ export const update_environment = tool(
       },
     },
   },
-  async ({ project_dir, active_project, active_user_account }, { config, rc, host }) => {
+  async ({ project_dir, active_project, active_user_account }, { config, host }) => {
+    const projectDir = project_dir ? resolve(project_dir) : config.projectDir;
     let output = "";
     if (project_dir) {
       if (!existsSync(project_dir))
         return mcpError(
           `Cannot update project directory to '${project_dir}' as it does not exist.`,
         );
-      host.setProjectRoot(project_dir);
+      host.setProjectRoot(projectDir);
       output += `- Updated project directory to '${project_dir}'\n`;
     }
     if (active_project) {
-      await setNewActive(active_project, undefined, rc, config.projectDir);
+      await setNewActive(active_project, undefined, loadRC({ cwd: projectDir }), projectDir);
       output += `- Updated active project to '${active_project}'\n`;
     }
     if (active_user_account) {
       assertAccount(active_user_account, { mcp: true });
-      setProjectAccount(host.cachedProjectDir!, active_user_account);
+      setProjectAccount(projectDir, active_user_account);
       output += `- Updated active account to '${active_user_account}'\n`;
     }
     if (output === "") output = "No changes were made.";
