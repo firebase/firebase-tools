@@ -36,6 +36,18 @@ BEGIN
 END
 $do$;`;
 
+const TX_IDLE = 0x49; // 'I'
+const SYNC_MESSAGE = new Uint8Array([FrontendMessageCode.Sync, 0, 0, 0, 4]);
+const EMPTY_QUERY_RESPONSE = new Uint8Array([BackendMessageCode.EmptyQuery, 0, 0, 0, 4]);
+
+function isEmptySimpleQuery(data: Uint8Array): boolean {
+  if (data.length < 6 || data[0] !== FrontendMessageCode.Query) {
+    return false;
+  }
+  const sql = Buffer.from(data.subarray(5, data.length - 1)).toString("utf8");
+  return sql.replace(/;/g, "").trim() === "";
+}
+
 const decoder = new StringDecoder();
 
 export class PostgresServer {
@@ -45,11 +57,93 @@ export class PostgresServer {
 
   public db: PGlite | undefined = undefined;
   private server: net.Server | undefined = undefined;
+  private sessionOwner: symbol | null = null;
+  private sessionWaiters: Array<{
+    owner: symbol;
+    cancelled: boolean;
+    resolve: (acquired: boolean) => void;
+  }> = [];
+
+  private acquireSession(owner: symbol): Promise<boolean> {
+    if (this.sessionOwner === null || this.sessionOwner === owner) {
+      this.sessionOwner = owner;
+      return Promise.resolve(true);
+    }
+    return new Promise<boolean>((resolve) => {
+      this.sessionWaiters.push({ owner, cancelled: false, resolve });
+    });
+  }
+
+  private cancelSessionWaiter(owner: symbol): void {
+    for (const waiter of this.sessionWaiters) {
+      if (waiter.owner === owner && !waiter.cancelled) {
+        waiter.cancelled = true;
+        waiter.resolve(false);
+      }
+    }
+    this.sessionWaiters = this.sessionWaiters.filter((w) => !w.cancelled);
+  }
+
+  private releaseSession(owner: symbol): void {
+    if (this.sessionOwner !== owner) {
+      return;
+    }
+    while (this.sessionWaiters.length > 0) {
+      const next = this.sessionWaiters.shift();
+      if (next && !next.cancelled) {
+        this.sessionOwner = next.owner;
+        next.resolve(true);
+        return;
+      }
+    }
+    this.sessionOwner = null;
+  }
 
   public async createPGServer(host = "127.0.0.1", port: number): Promise<net.Server> {
     const getDb = this.getDb.bind(this);
 
     const server = net.createServer((socket) => {
+      const owner = Symbol("pgConnection");
+      let connTxStatus = TX_IDLE;
+      let inExtendedQuery = false;
+      let hasUnnamedStatement = false;
+      let closed = false;
+      let cleanedUp = false;
+      let inFlight: Promise<void> | null = null;
+
+      const resetSessionState = async (runDeallocateAll: boolean): Promise<void> => {
+        if (cleanedUp) {
+          return;
+        }
+        cleanedUp = true;
+        closed = true;
+        this.cancelSessionWaiter(owner);
+        if (inFlight) {
+          await inFlight.catch(() => undefined);
+        }
+        if (this.sessionOwner === owner) {
+          try {
+            const db = await getDb();
+            if (inExtendedQuery || hasUnnamedStatement) {
+              await db.execProtocolRaw(SYNC_MESSAGE);
+              inExtendedQuery = false;
+              hasUnnamedStatement = false;
+            }
+            if (connTxStatus !== TX_IDLE) {
+              await db.query("ROLLBACK");
+              connTxStatus = TX_IDLE;
+            }
+            if (runDeallocateAll) {
+              await db.query("DEALLOCATE ALL");
+            }
+          } catch (err: unknown) {
+            logger.debug("Error resetting Postgres session state on disconnect:", err);
+          } finally {
+            this.releaseSession(owner);
+          }
+        }
+      };
+
       const handleConnection = async (): Promise<void> => {
         const connection = await fromNodeSocket(socket, {
           serverVersion: "17.4 (PGlite 0.3.3)",
@@ -57,28 +151,94 @@ export class PostgresServer {
 
           async *onMessage(data: Uint8Array, { isAuthenticated }: { isAuthenticated: boolean }) {
             // Only forward messages to PGlite after authentication
-            if (!isAuthenticated) {
+            if (!isAuthenticated || closed) {
               return;
             }
-            const db = await getDb();
-            if (data[0] === FrontendMessageCode.Terminate) {
-              // When the frontend terminates a connection, throw out all prepared statements
-              // because the next client won't know about them (and may create overlapping statements)
-              await db.query("DEALLOCATE ALL");
+            if (isEmptySimpleQuery(data)) {
+              yield EMPTY_QUERY_RESPONSE;
+              yield new Uint8Array([BackendMessageCode.ReadyForQuery, 0, 0, 0, 5, connTxStatus]);
+              return;
             }
-            const response = await db.execProtocolRaw(data);
-            for await (const message of extendedQueryPatch.getMessages(data, response)) {
-              yield message;
+            const acquired = await acquireSessionBound(owner);
+            if (!acquired || closed) {
+              return;
             }
 
-            // Extended query patch removes the extra Ready for Query messages that
-            // pglite wrongly sends.
+            let resolveInFlight!: () => void;
+            inFlight = new Promise<void>((res) => {
+              resolveInFlight = res;
+            });
+
+            try {
+              const db = await getDb();
+              const msgCode = data[0];
+              if (msgCode === FrontendMessageCode.Terminate) {
+                if (inExtendedQuery || hasUnnamedStatement) {
+                  await db.execProtocolRaw(SYNC_MESSAGE);
+                  inExtendedQuery = false;
+                  hasUnnamedStatement = false;
+                }
+                if (connTxStatus !== TX_IDLE) {
+                  await db.query("ROLLBACK");
+                  connTxStatus = TX_IDLE;
+                }
+                // When the frontend terminates a connection, throw out all prepared statements
+                // because the next client won't know about them (and may create overlapping statements)
+                await db.query("DEALLOCATE ALL");
+                const response = await db.execProtocolRaw(data);
+                for await (const message of extendedQueryPatch.getMessages(data, response)) {
+                  yield message;
+                }
+                cleanedUp = true;
+                closed = true;
+                return;
+              }
+
+              if (
+                msgCode === FrontendMessageCode.Parse ||
+                msgCode === FrontendMessageCode.Bind ||
+                msgCode === FrontendMessageCode.Describe ||
+                msgCode === FrontendMessageCode.Execute ||
+                msgCode === FrontendMessageCode.Close ||
+                msgCode === FrontendMessageCode.Flush
+              ) {
+                inExtendedQuery = true;
+              }
+              if (msgCode === FrontendMessageCode.Parse && data.length > 5 && data[5] === 0) {
+                hasUnnamedStatement = true;
+              }
+              if (msgCode === FrontendMessageCode.Execute) {
+                hasUnnamedStatement = false;
+              }
+              if (msgCode === FrontendMessageCode.Sync) {
+                inExtendedQuery = false;
+              }
+
+              const response = await db.execProtocolRaw(data);
+              for await (const message of extendedQueryPatch.getMessages(data, response)) {
+                if (message[0] === BackendMessageCode.ReadyForQuery && message.length >= 6) {
+                  connTxStatus = message[5];
+                  inExtendedQuery = false;
+                }
+                yield message;
+              }
+            } finally {
+              resolveInFlight();
+              inFlight = null;
+              if (!inExtendedQuery && !hasUnnamedStatement && connTxStatus === TX_IDLE) {
+                releaseSessionBound(owner);
+              }
+            }
           },
         });
 
         const extendedQueryPatch: PGliteLoggerPatch = new PGliteLoggerPatch(connection);
         socket.on("end", () => {
           logger.debug("Postgres client disconnected");
+          void resetSessionState(true);
+        });
+        socket.on("close", () => {
+          void resetSessionState(true);
         });
         // Log and destroy individual client socket errors instead of escalating them
         // to server-level errors.
@@ -87,11 +247,15 @@ export class PostgresServer {
             "Postgres client socket error (if this happened during request cancellation, it is expected and harmless):",
             err,
           );
+          void resetSessionState(true);
           socket.destroy();
         });
       };
+      const acquireSessionBound = this.acquireSession.bind(this);
+      const releaseSessionBound = this.releaseSession.bind(this);
       handleConnection().catch((err: unknown) => {
         logger.debug("Postgres client connection setup failed:", err);
+        void resetSessionState(true);
         socket.destroy();
       });
     });
