@@ -27,6 +27,95 @@ export interface EventarcEmulatorArgs {
 }
 const GOOGLE_CHANNEL = "google";
 
+function hasOwn(obj: object, key: string): boolean {
+  return {}.hasOwnProperty.call(obj, key);
+}
+
+/**
+ * Reads a CloudEvent attribute by name from the flat JSON event delivered to
+ * the function. Only own properties are read, so keys like `toString` never
+ * match.
+ */
+function getEventAttribute(event: CloudEvent<any>, key: string): unknown {
+  return hasOwn(event, key) ? event[key] : undefined;
+}
+
+const MULTI_SEGMENT_WILDCARD = "**";
+const CAPTURE_SEGMENT = /^\{([^{}=/]+)(?:=([^{}/]+))?\}$/;
+
+function toSegments(path: string): string[] {
+  return path.split("/").filter((s) => s);
+}
+
+/**
+ * Splits an Eventarc path pattern into segments, expanding whole-segment
+ * `{name}` / `{name=expr}` captures. Returns undefined for patterns Eventarc
+ * rejects: empty patterns, partial-segment or malformed captures, more than
+ * one `*` in a segment, or more than one `**`.
+ */
+function parsePathPattern(pattern: string): string[] | undefined {
+  const segments = toSegments(pattern).map((seg) => {
+    const match = CAPTURE_SEGMENT.exec(seg);
+    return match ? match[2] ?? "*" : seg;
+  });
+  if (
+    segments.length === 0 ||
+    segments.some(
+      (s) =>
+        /[{}]/.test(s) || (s !== MULTI_SEGMENT_WILDCARD && s.indexOf("*") !== s.lastIndexOf("*")),
+    ) ||
+    segments.filter((s) => s === MULTI_SEGMENT_WILDCARD).length > 1
+  ) {
+    return undefined;
+  }
+  return segments;
+}
+
+/** Matches one path segment against a glob with at most one `*` (zero or more characters). */
+function matchesSegment(value: string, glob: string): boolean {
+  const star = glob.indexOf("*");
+  if (star === -1) {
+    return value === glob;
+  }
+  return (
+    value.length >= glob.length - 1 &&
+    value.startsWith(glob.slice(0, star)) &&
+    value.endsWith(glob.slice(star + 1))
+  );
+}
+
+function matchesSegments(values: string[], globs: string[]): boolean {
+  return values.length === globs.length && globs.every((g, i) => matchesSegment(values[i], g));
+}
+
+/**
+ * Returns true if `value` matches the Eventarc path `pattern`, per
+ * https://cloud.google.com/eventarc/docs/path-patterns. Paths are compared by
+ * segment, ignoring leading, trailing, and repeated slashes. `*` matches
+ * within one non-empty segment, `**` matches zero or more segments, and
+ * `{name}` / `{name=expr}` captures must span whole segments.
+ */
+export function matchesPathPattern(value: string, pattern: string): boolean {
+  const globs = parsePathPattern(pattern);
+  if (!globs) {
+    return false;
+  }
+  const values = toSegments(value);
+  const wildcard = globs.indexOf(MULTI_SEGMENT_WILDCARD);
+  if (wildcard === -1) {
+    return matchesSegments(values, globs);
+  }
+  const prefix = globs.slice(0, wildcard);
+  const suffix = globs.slice(wildcard + 1);
+  if (values.length < prefix.length + suffix.length) {
+    return false;
+  }
+  return (
+    matchesSegments(values.slice(0, prefix.length), prefix) &&
+    matchesSegments(values.slice(values.length - suffix.length), suffix)
+  );
+}
+
 export class EventarcEmulator implements EmulatorInstance {
   private destroyServer?: () => Promise<void>;
 
@@ -184,8 +273,8 @@ export class EventarcEmulator implements EmulatorInstance {
       triggers
         .filter(
           (trigger) =>
-            !trigger.eventTrigger.eventFilters ||
-            this.matchesAll(event, trigger.eventTrigger.eventFilters),
+            this.matchesAll(eventPayload, trigger.eventTrigger.eventFilters) &&
+            this.matchesAllPathPatterns(eventPayload, trigger.eventTrigger.eventFilterPathPatterns),
         )
         .map((trigger) => this.callFunctionTrigger(trigger, eventPayload)),
     );
@@ -215,13 +304,25 @@ export class EventarcEmulator implements EmulatorInstance {
       });
   }
 
-  private matchesAll(event: CloudEvent<any>, eventFilters: Record<string, string>): boolean {
-    return Object.entries(eventFilters).every(([key, value]) => {
-      let attr = event[key] ?? event.attributes[key];
-      if (typeof attr === "object" && !Array.isArray(attr)) {
-        attr = attr.ceTimestamp ?? attr.ceString;
-      }
-      return attr === value;
+  private matchesAll(event: CloudEvent<any>, eventFilters?: Record<string, string>): boolean {
+    if (!eventFilters) {
+      return true;
+    }
+    return Object.entries(eventFilters).every(
+      ([key, value]) => getEventAttribute(event, key) === value,
+    );
+  }
+
+  private matchesAllPathPatterns(
+    event: CloudEvent<any>,
+    eventFilterPathPatterns?: Record<string, string>,
+  ): boolean {
+    if (!eventFilterPathPatterns) {
+      return true;
+    }
+    return Object.entries(eventFilterPathPatterns).every(([key, pattern]) => {
+      const attr = getEventAttribute(event, key);
+      return typeof attr === "string" && matchesPathPattern(attr, pattern);
     });
   }
 
