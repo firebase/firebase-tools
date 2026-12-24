@@ -550,7 +550,7 @@ async function loginRemotely(): Promise<UserCredentials> {
   logger.info();
   logger.info("2. Visit the URL below on any device and follow the instructions to get your code:");
   logger.info();
-  logger.info(`   ${loginUrl}`);
+  logger.info(`   ${clc.bold(clc.underline(loginUrl))}`);
   logger.info();
   logger.info("3. Paste or enter the authorization code below once you have it:");
   logger.info();
