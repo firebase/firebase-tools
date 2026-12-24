@@ -3,4 +3,5 @@
 - Fixed `firebase deploy --only` running `predeploy` and `postdeploy` hooks for all functions codebases when deploying multiple functions from the same codebase. (#11475)
 - Fixed an issue where clearing SQL Connect emulator data hung forever when `FIREBASE_DATACONNECT_POSTGRESQL_STRING` was set. (#10821)
 - Fixed `firebase deploy --non-interactive` failing for Functions params that have a default; non-interactive deploys now use the default. (#11523)
+- Fixed the Eventarc emulator to honor `eventFilterPathPatterns` (wildcard path patterns) when matching custom event triggers.
 - Updated `firebase deploy` and `firebase serve` target-filtering errors to list the targets configured in `firebase.json` when `--only` or `--except` leaves nothing to deploy or serve. (#5351)
