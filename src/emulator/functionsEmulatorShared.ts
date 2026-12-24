@@ -13,6 +13,7 @@ import { replaceConsoleLinks } from "./extensions/postinstall";
 import { serviceForEndpoint } from "../deploy/functions/services";
 import { inferBlockingDetails } from "../deploy/functions/prepare";
 import * as events from "../functions/events";
+import { isEnabled } from "../experiments";
 import { connectableHostname } from "../utils";
 
 /** The current v2 events that are implemented in the emulator */
@@ -122,6 +123,9 @@ export interface FunctionsRuntimeFeatures {
  * Checks if the v2 event service has been implemented in the emulator
  */
 export function eventServiceImplemented(eventType: string): boolean {
+  if (eventType === events.v2.DATACONNECT_EVENT) {
+    return isEnabled("fsceventtriggers");
+  }
   return V2_EVENTS.includes(eventType);
 }
 
@@ -201,8 +205,8 @@ export function emulatedFunctionsFromEndpoints(
         }
 
         // We use resource for pubsub & storage
-        const { resource, topic, bucket } = endpoint.eventTrigger.eventFilters as any;
-        const eventResource = resource || topic || bucket;
+        const filters = eventTrigger.eventFilters;
+        const eventResource = filters?.resource || filters?.topic || filters?.bucket;
 
         def.eventTrigger = {
           eventType: eventTrigger.eventType,
@@ -333,6 +337,9 @@ export function getFunctionService(def: ParsedTriggerDefinition): string {
  * emulator service.
  */
 export function getServiceFromEventType(eventType: string): string {
+  if (eventType === events.v2.DATACONNECT_EVENT) {
+    return isEnabled("fsceventtriggers") ? Constants.SERVICE_EVENTARC : "";
+  }
   if (eventType.includes("firestore")) {
     return Constants.SERVICE_FIRESTORE;
   }
