@@ -331,7 +331,7 @@ const pluginToInfo: Record<string, PluginInfo> = {
     // uses the value from environment variables like GCLOUD_PROJECT and GCLOUD_LOCATION.
     // If you want to use Vertex Express Mode, you can specify apiKey instead.
     vertexAI({location: "global"})`,
-    model: 'vertexAI.model("gemini-2.5-flash")',
+    model: 'vertexAI.model("gemini-3.8-flash")',
   },
   "@genkit-ai/google-genai(googleai)": {
     plugin: "@genkit-ai/google-genai",
@@ -344,34 +344,34 @@ const pluginToInfo: Record<string, PluginInfo> = {
     // from the GOOGLE_GENAI_API_KEY environment variable, which is the
     // recommended practice.
     googleAI()`,
-    model: 'googleAI.model("gemini-2.5-flash")',
+    model: 'googleAI.model("gemini-3.8-flash")',
   },
   "@genkit-ai/vertexai": {
     plugin: "@genkit-ai/vertexai",
     imports: "vertexAI",
     modelImportComment: `
 // Import models from the Vertex AI plugin. The Vertex AI API provides access to
-// several generative models. Here, we import Gemini 2.0 Flash.`.trimStart(),
+// several generative models. Here, we import Gemini 3.8 Flash.`.trimStart(),
     init: `
     // Load the Vertex AI plugin. You can optionally specify your project ID
     // by passing in a config object; if you don't, the Vertex AI plugin uses
     // the value from the GCLOUD_PROJECT environment variable.
     vertexAI({location: "us-central1"})`.trimStart(),
-    model: 'vertexAI.model("gemini-2.5-flash")',
+    model: 'vertexAI.model("gemini-3.8-flash")',
   },
   "@genkit-ai/googleai": {
     plugin: "@genkit-ai/googleai",
     imports: "googleAI",
     modelImportComment: `
 // Import models from the Google AI plugin. The Google AI API provides access to
-// several generative models. Here, we import Gemini 2.0 Flash.`.trimStart(),
+// several generative models. Here, we import Gemini 3.8 Flash.`.trimStart(),
     init: `
     // Load the Google AI plugin. You can optionally specify your API key
     // by passing in a config object; if you don't, the Google AI plugin uses
     // the value from the GOOGLE_GENAI_API_KEY environment variable, which is
     // the recommended practice.
     googleAI()`.trimStart(),
-    model: 'googleAI.model("gemini-2.5-flash")',
+    model: 'googleAI.model("gemini-3.8-flash")',
   },
 };
 

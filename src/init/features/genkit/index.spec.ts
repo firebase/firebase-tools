@@ -160,6 +160,43 @@ describe("genkit", () => {
       ]);
     });
 
+    for (const version of ["1.0.0", "1.18.0"]) {
+      for (const provider of ["vertexai", "googleai"]) {
+        it(`should use a supported Gemini model in the ${provider} sample (genkit ${version})`, async () => {
+          const setup: genkit.GenkitSetup = {
+            config: {},
+            rcfile: { projects: {}, targets: {}, etags: {} },
+            instructions: [],
+          };
+          spawnStub.spawnWithOutput.resolves(version);
+          promptStub.confirm.resolves(true);
+          promptStub.select
+            .onFirstCall()
+            .resolves("project")
+            .onSecondCall()
+            .resolves(provider)
+            .onThirdCall()
+            .resolves("overwrite")
+            .onCall(3)
+            .resolves("overwrite");
+          existsSyncStub.returns(true);
+          readFileSyncStub
+            .withArgs(sinon.match(/\.template$/))
+            .returns("$GENKIT_MODEL_IMPORT\nmodel: $GENKIT_MODEL,\n");
+
+          await genkit.doSetup(setup, cfg, options);
+
+          const sampleWrite = writeFileSyncStub
+            .getCalls()
+            .find((call) => String(call.args[0]).endsWith("genkit-sample.ts"));
+          expect(sampleWrite).to.not.be.undefined;
+          const sample = String(sampleWrite?.args[1]);
+          expect(sample).to.include('.model("gemini-3.8-flash")');
+          expect(sample).to.not.include("gemini-2.5");
+        });
+      }
+    }
+
     it("should not generate a sample file if the user declines", async () => {
       const setup: genkit.GenkitSetup = {
         config: {},
