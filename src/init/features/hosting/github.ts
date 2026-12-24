@@ -18,10 +18,17 @@ import { addServiceAccountToRoles, firebaseRoles } from "../../../gcp/resourceMa
 import { ensureApiEnabled } from "../../../hosting/api";
 import { logger } from "../../../logger";
 import { input, confirm } from "../../../prompt";
-import { logBullet, logLabeledBullet, logSuccess, logWarning, reject } from "../../../utils";
+import {
+  logBullet,
+  logLabeledBullet,
+  logSuccess,
+  logWarning,
+  reject,
+  retryWithBackoff,
+} from "../../../utils";
 import { githubApiOrigin, githubClientId } from "../../../api";
 import { Client } from "../../../apiv2";
-import { FirebaseError } from "../../../error";
+import { FirebaseError, getErrMsg, getErrStatus } from "../../../error";
 
 let GIT_DIR: string;
 let GITHUB_DIR: string;
@@ -36,6 +43,10 @@ const CHECKOUT_GITHUB_ACTION_NAME = "actions/checkout@v4";
 const HOSTING_GITHUB_ACTION_NAME = "FirebaseExtended/action-hosting-deploy@v0";
 
 const SERVICE_ACCOUNT_MAX_KEY_NUMBER = 10;
+
+const SERVICE_ACCOUNT_KEY_RETRIES = 7;
+const SERVICE_ACCOUNT_KEY_RETRY_DELAY_MS = 1000;
+const SERVICE_ACCOUNT_KEY_RETRY_MAX_DELAY_MS = 5000;
 
 const githubApiClient = new Client({ urlPrefix: githubApiOrigin(), auth: false });
 
@@ -585,9 +596,8 @@ async function createServiceAccountAndKeyWithRetry(
     return serviceAccountJSON;
   } catch (e: any) {
     spinnerServiceAccount.stop();
-    if (!e.message.includes("429")) {
-      const serviceAccountKeys = await listServiceAccountKeys(options.projectId, accountId);
-      if (serviceAccountKeys.length >= SERVICE_ACCOUNT_MAX_KEY_NUMBER) {
+    if (getErrStatus(e) !== 429) {
+      if (await hasMaxServiceAccountKeys(options.projectId, accountId)) {
         throw new FirebaseError(
           `You cannot add another key because the service account ${bold(
             accountId,
@@ -613,6 +623,17 @@ async function createServiceAccountAndKeyWithRetry(
   }
 }
 
+async function hasMaxServiceAccountKeys(projectId: string, accountId: string): Promise<boolean> {
+  try {
+    const serviceAccountKeys = await listServiceAccountKeys(projectId, accountId);
+    return serviceAccountKeys.length >= SERVICE_ACCOUNT_MAX_KEY_NUMBER;
+  } catch (err: unknown) {
+    // This only runs to explain an earlier error, so it must not replace that error.
+    logger.debug(`Could not list the keys of service account ${accountId}: ${getErrMsg(err)}`);
+    return false;
+  }
+}
+
 async function createServiceAccountAndKey(
   options: any,
   repo: string,
@@ -627,7 +648,7 @@ async function createServiceAccountAndKey(
     );
   } catch (e: any) {
     // No need to throw if there is an existing service account
-    if (!e.message.includes("409")) {
+    if (getErrStatus(e) !== 409) {
       throw e;
     }
   }
@@ -654,9 +675,25 @@ async function createServiceAccountAndKey(
     // Required for previewing backends (Web Frameworks and pinTags)
     firebaseRoles.functionsDeveloper,
   ];
-  await addServiceAccountToRoles(options.projectId, accountId, requiredRoles);
+  // IAM is eventually consistent, so requests for the new service account can return 404 for a
+  // while. Skip the lookup, which is only needed to get the email, and retry the key request.
+  const accountEmail = `${accountId}@${options.projectId}.iam.gserviceaccount.com`;
+  await addServiceAccountToRoles(
+    options.projectId,
+    accountEmail,
+    requiredRoles,
+    /* skipAccountLookup= */ true,
+  );
 
-  const serviceAccountKey = await createServiceAccountKey(options.projectId, accountId);
+  const serviceAccountKey = await retryWithBackoff(
+    () => createServiceAccountKey(options.projectId, accountEmail),
+    {
+      retries: SERVICE_ACCOUNT_KEY_RETRIES,
+      delay: SERVICE_ACCOUNT_KEY_RETRY_DELAY_MS,
+      maxDelay: SERVICE_ACCOUNT_KEY_RETRY_MAX_DELAY_MS,
+      retryPredicate: (err) => getErrStatus(err) === 404,
+    },
+  );
   const buf = Buffer.from(serviceAccountKey.privateKeyData, "base64");
   const serviceAccountJSON = buf.toString();
   return serviceAccountJSON;
