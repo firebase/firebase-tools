@@ -27,9 +27,6 @@ export const ALL_EXPERIMENTS = experiments({
   rtdbrules: {
     shortDescription: "Advanced security rules management",
   },
-  rtdbmanagement: {
-    shortDescription: "Use new endpoint to administer realtime database instances",
-  },
   // Cloud Functions for Firebase experiments
   functionsv2deployoptimizations: {
     shortDescription: "Optimize deployments of v2 firebase functions",
@@ -224,11 +221,6 @@ export const ALL_EXPERIMENTS = experiments({
     default: true,
     public: true,
   },
-  extdeprecationwarnings: {
-    shortDescription: "Show deprecation warnings for Firebase Extensions CLI commands.",
-    default: true,
-    public: true,
-  },
   extMigrationFeatures: {
     shortDescription:
       "Enable features intended to assist with the migration of Extension instances to Kits.",
@@ -255,6 +247,16 @@ export const ALL_EXPERIMENTS = experiments({
     shortDescription: "Enable Crashlytics commands for updating issues and managing notes.",
     default: false,
     public: false,
+  },
+  fsceventtriggers: {
+    shortDescription:
+      "Enable Firebase SQL Connect (Data Connect) onMutationExecuted triggers in the Functions emulator.",
+    fullDescription:
+      "Routes Data Connect mutation events from the Data Connect emulator through the Eventarc " +
+      "emulator to onMutationExecuted Cloud Functions running in the Functions emulator. " +
+      "Requires the dataconnect, eventarc, and functions emulators to be running.",
+    default: false,
+    public: true,
   },
 });
 
