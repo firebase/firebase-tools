@@ -1,6 +1,7 @@
-- Updated `firebase-functions-test` to `^4.0.0` in `firebase init functions` JavaScript and TypeScript templates.
-- Updated Emulator UI to v1.15.1.
-- Updated the Firebase SQL Connect local toolkit to v3.4.32, which includes the following changes:
-  - Updated `github.com/lib/pq` to v1.12.3. The emulator now rejects PostgreSQL service files (`PGSERVICE` or `service=`) with a clear error.
-  - Removed the deprecated `/setupSchema` endpoint from the emulator.
+- Improved the error shown when deploying Functions or Extensions to a Google Cloud project that does not have Firebase enabled. (#10379)
+- Fixed `.env` values written by the CLI for function params and extensions being truncated at `#`, trimmed, split across lines, or joined to the previous line when read back.
+- Fixed `firebase deploy --only` running `predeploy` and `postdeploy` hooks for all functions codebases when deploying multiple functions from the same codebase. (#11475)
+- Fixed an issue where clearing SQL Connect emulator data hung forever when `FIREBASE_DATACONNECT_POSTGRESQL_STRING` was set. (#10821)
+- Fixed `firebase deploy --non-interactive` failing for Functions params that have a default; non-interactive deploys now use the default. (#11523)
+- Fixed the Eventarc emulator to honor `eventFilterPathPatterns` (wildcard path patterns) when matching custom event triggers.
 - Added an optional `maxFrames` parameter to the `crashlytics_list_events` and `crashlytics_batch_get_events` MCP tools to include more than 20 stack frames per trace.
