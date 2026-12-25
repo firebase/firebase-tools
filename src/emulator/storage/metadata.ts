@@ -142,7 +142,11 @@ export class StoredFileMetadata {
       contentDisposition: proposedMetadata.contentDisposition,
       contentEncoding: proposedMetadata.contentEncoding,
       contentType: proposedMetadata.contentType,
-      metadata: proposedMetadata.customMetadata || {},
+      // Production rules see null, not an empty map, when there is no custom metadata.
+      metadata:
+        proposedMetadata.customMetadata && Object.keys(proposedMetadata.customMetadata).length
+          ? proposedMetadata.customMetadata
+          : null,
     };
   }
 
@@ -297,7 +301,7 @@ export interface RulesResourceMetadata {
   contentDisposition?: string;
   contentEncoding?: string;
   contentType?: string;
-  metadata: { [s: string]: string };
+  metadata: { [s: string]: string } | null;
 }
 
 export interface IncomingMetadata {
