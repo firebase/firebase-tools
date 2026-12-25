@@ -4,3 +4,4 @@
 - Fixed an issue where clearing SQL Connect emulator data hung forever when `FIREBASE_DATACONNECT_POSTGRESQL_STRING` was set. (#10821)
 - Fixed `firebase deploy --non-interactive` failing for Functions params that have a default; non-interactive deploys now use the default. (#11523)
 - Fixed the Eventarc emulator to honor `eventFilterPathPatterns` (wildcard path patterns) when matching custom event triggers.
+- Fixed `accounts:batchCreate` (`importUsers`) in the Auth emulator accepting an email that differs only in case from an existing account or another user in the same batch.
