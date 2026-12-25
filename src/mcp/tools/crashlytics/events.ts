@@ -25,6 +25,14 @@ export const list_events = tool(
       filter: EventFilterSchema,
       filterExpression: FilterExpressionSchema,
       pageSize: z.number().describe("Number of rows to return").default(1),
+      maxFrames: z
+        .number()
+        .int()
+        .positive()
+        .optional()
+        .describe(
+          "Maximum number of stack frames to include per thread, exception, or error. Defaults to 20; raise it when the frames you need are deeper in the trace.",
+        ),
     }),
     annotations: {
       title: "List Crashlytics Events",
@@ -34,7 +42,7 @@ export const list_events = tool(
       requiresAuth: true,
     },
   },
-  async ({ appId, filter, filterExpression, pageSize }) => {
+  async ({ appId, filter, filterExpression, pageSize, maxFrames }) => {
     const result: CallToolResult = { content: [] };
     if (!appId) {
       result.isError = true;
@@ -68,7 +76,7 @@ export const list_events = tool(
       filterExpression,
     );
     return {
-      content: [{ type: "text", text: toText(response.events || []) }],
+      content: [{ type: "text", text: toText(response.events || [], { maxFrames }) }],
     };
   },
 );
@@ -89,6 +97,14 @@ export const batch_get_events = tool(
         .describe(
           "An array of the event resource names, as found in the sampleEvent field in reports.",
         ),
+      maxFrames: z
+        .number()
+        .int()
+        .positive()
+        .optional()
+        .describe(
+          "Maximum number of stack frames to include per thread, exception, or error. Defaults to 20; raise it when the frames you need are deeper in the trace.",
+        ),
     }),
     annotations: {
       title: "Batch Get Crashlytics Events",
@@ -98,7 +114,7 @@ export const batch_get_events = tool(
       requiresAuth: true,
     },
   },
-  async ({ appId, names }) => {
+  async ({ appId, names, maxFrames }) => {
     const result: CallToolResult = { content: [] };
     if (!appId) {
       result.isError = true;
@@ -119,7 +135,7 @@ export const batch_get_events = tool(
     // Otherwise continue and get events
     const response: BatchGetEventsResponse = await batchGetEvents(appId, names);
     return {
-      content: [{ type: "text", text: toText(response.events || []) }],
+      content: [{ type: "text", text: toText(response.events || [], { maxFrames }) }],
     };
   },
 );
