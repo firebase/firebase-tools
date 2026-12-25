@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { tool } from "../../tool";
-import { mcpError, toContent } from "../../util";
+import { getProjectDir, mcpError, toContent } from "../../util";
 import { setNewActive } from "../../../commands/use";
 import { assertAccount, setProjectAccount } from "../../../auth";
 import { loadRC } from "../../../rc";
@@ -48,15 +48,15 @@ export const update_environment = tool(
       },
     },
   },
-  async ({ project_dir, active_project, active_user_account }, { config, host }) => {
-    const projectDir = project_dir ? resolve(project_dir) : config.projectDir;
+  async ({ project_dir, active_project, active_user_account }, ctx) => {
+    const projectDir = project_dir ? resolve(project_dir) : getProjectDir(ctx);
     let output = "";
     if (project_dir) {
       if (!existsSync(project_dir))
         return mcpError(
           `Cannot update project directory to '${project_dir}' as it does not exist.`,
         );
-      host.setProjectRoot(projectDir);
+      ctx.host.setProjectRoot(projectDir);
       output += `- Updated project directory to '${project_dir}'\n`;
     }
     if (active_project) {

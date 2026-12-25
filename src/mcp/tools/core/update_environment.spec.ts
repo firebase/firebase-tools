@@ -83,6 +83,19 @@ describe("update_environment tool", () => {
     expect(await server.getProjectId()).to.equal("old-prod");
   });
 
+  it("should use the server directory when the config has none", async () => {
+    const config = new Config({}, { cwd: tempDir });
+
+    await update_environment.fn(
+      { active_project: "prod", active_user_account: EMAIL },
+      { ...context(), config },
+    );
+
+    expect(config.projectDir).to.be.undefined;
+    expect(stored.activeProjects).to.deep.equal({ [oldDir]: "prod" });
+    expect(stored.activeAccounts).to.deep.equal({ [oldDir]: EMAIL });
+  });
+
   it("should save the project for the new directory when both are passed", async () => {
     await update_environment.fn({ project_dir: newDir, active_project: "other" }, context());
 
