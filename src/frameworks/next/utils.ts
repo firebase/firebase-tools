@@ -265,9 +265,11 @@ export async function isUsingNextImageInServerComponent(
       nextImagePath.join(sep + sep)
     : join(...nextImagePath);
 
-  const files = globSync(
-    join(projectDir, nextDir, "server", "**", "*client-reference-manifest.js"),
-  );
+  // A native path is not a glob pattern: on Windows its backslashes escape characters, and nothing is found.
+  const files = globSync("**/*client-reference-manifest.js", {
+    cwd: join(projectDir, nextDir, "server"),
+    absolute: true,
+  });
 
   for (const filepath of files) {
     const fileContents = await readFile(filepath, "utf-8");
@@ -285,7 +287,10 @@ export async function isUsingNextImageInClientComponent(
   projectDir: string,
   distDir: string,
 ): Promise<boolean> {
-  const htmlFiles = await glob(join(projectDir, distDir, "server", "app", "**", "*.html"));
+  const htmlFiles = await glob("**/*.html", {
+    cwd: join(projectDir, distDir, "server", "app"),
+    absolute: true,
+  });
 
   for (const filepath of htmlFiles) {
     const contents = await readFile(filepath, "utf-8");
