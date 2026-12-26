@@ -36,7 +36,11 @@ import { logLabeledBullet, logLabeledWarning } from "../../utils";
 import { isDartEndpoint, classifyNonProductionEndpoints } from "./runtimes/dart/triggerSupport";
 import { DART_BUNDLE_EXECUTABLE_PATH } from "./runtimes/dart";
 import { getFunctionsConfig, prepareFunctionsUpload } from "./prepareFunctionsUpload";
-import { promptForFailurePolicies, promptForMinInstances } from "./prompts";
+import {
+  promptForCodebaseChange,
+  promptForFailurePolicies,
+  promptForMinInstances,
+} from "./prompts";
 import { needProjectId, needProjectNumber } from "../../projectUtils";
 import { logger } from "../../logger";
 import { ensureTriggerRegions } from "./triggerRegionHelper";
@@ -524,6 +528,7 @@ export async function prepare(
     return endpointMatchesAnyFilter(endpoint, context.filters);
   });
   await ensureScheduleRegionsSupported(projectId, matchingBackend);
+  await promptForCodebaseChange(options, matchingBackend, haveBackend, wantBackends);
   await promptForFailurePolicies(options, matchingBackend, haveBackend);
   await promptForMinInstances(options, matchingBackend, haveBackend);
 

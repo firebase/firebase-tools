@@ -12,6 +12,8 @@ import { Options } from "../../options";
 import { EndpointUpdate } from "./release/planner";
 import * as iam from "../../gcp/iam";
 import { LifecycleEvent } from "./backend";
+import { DEFAULT_CODEBASE } from "../../functions/projectConfig";
+import { isFirebaseManaged } from "../../deploymentTool";
 
 export interface ActiveSecurityPlan {
   managedServiceAccount: string;
@@ -79,6 +81,77 @@ export async function promptForFailurePolicies(
     });
   }
   const proceed = await confirm("Would you like to proceed with deployment?");
+  if (!proceed) {
+    throw new FirebaseError("Deployment canceled.", { exit: 1 });
+  }
+}
+
+/**
+ * Checks whether a deployment will update existing functions that belong to a different codebase.
+ * Deploying takes the function over and relabels it with the deploying codebase, so another
+ * codebase's live function would be silently replaced. Prompts the user to confirm, and
+ * requires --force in non-interactive mode.
+ * @param options The deploy options; force and nonInteractive control the prompt.
+ * @param want The endpoints being deployed.
+ * @param have The existing endpoints, labeled with the codebase they belong to.
+ * @param wantBackends Every codebase in this deploy, keyed by name, with all of its functions.
+ */
+export async function promptForCodebaseChange(
+  options: Options,
+  want: backend.Backend,
+  have: backend.Backend,
+  wantBackends: Record<string, backend.Backend>,
+): Promise<void> {
+  const moves = backend
+    .allEndpoints(want)
+    .map((endpoint) => ({ endpoint, existing: have.endpoints[endpoint.region]?.[endpoint.id] }))
+    .filter(({ endpoint, existing }) => {
+      // A function deployed outside Firebase has no codebase label; adopting it is supported.
+      if (!existing || !isFirebaseManaged(existing.labels || {})) {
+        return false;
+      }
+      const from = existing.codebase || DEFAULT_CODEBASE;
+      const to = endpoint.codebase || DEFAULT_CODEBASE;
+      if (from === to) {
+        return false;
+      }
+      // Codebases are always loaded in full, so a function missing from a codebase in this
+      // deploy was removed from its source: a deliberate move rather than a takeover.
+      const fromSource = wantBackends[from];
+      return !fromSource || !!fromSource.endpoints[existing.region]?.[existing.id];
+    });
+
+  if (moves.length === 0) {
+    return;
+  }
+
+  const moveList = moves
+    .sort((a, b) => backend.compareFunctions(a.endpoint, b.endpoint))
+    .map(
+      ({ endpoint, existing }) =>
+        `\t${getFunctionLabel(endpoint)} (from codebase ${existing?.codebase || DEFAULT_CODEBASE} to ${endpoint.codebase || DEFAULT_CODEBASE})`,
+    )
+    .join("\n");
+  utils.logLabeledWarning(
+    "functions",
+    "The following functions already exist in a different codebase. Deploying will replace their code " +
+      "and move them to the codebase being deployed:\n" +
+      moveList,
+  );
+
+  if (options.force) {
+    return;
+  }
+  if (options.nonInteractive) {
+    throw new FirebaseError(
+      "Aborting because these functions belong to a different codebase. Pass the --force option to move them to the codebase being deployed.",
+      { exit: 1 },
+    );
+  }
+  const proceed = await confirm({
+    default: false,
+    message: "Would you like to proceed with deployment and move these functions?",
+  });
   if (!proceed) {
     throw new FirebaseError("Deployment canceled.", { exit: 1 });
   }
