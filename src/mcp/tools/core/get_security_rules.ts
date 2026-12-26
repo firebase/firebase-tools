@@ -4,6 +4,7 @@ import { tool } from "../../tool";
 import { mcpError, toContent } from "../../util";
 import { getLatestRulesetName, getRulesetContent, listAllReleases } from "../../../gcp/rules";
 import { getDefaultDatabaseInstance } from "../../../getDefaultDatabaseInstance";
+import { getDatabaseInstanceDetails } from "../../../management/database";
 import { streamToString } from "../../../streamUtils";
 
 export const get_security_rules = tool(
@@ -30,11 +31,12 @@ export const get_security_rules = tool(
   },
   async ({ type }, { projectId }) => {
     if (type === "rtdb") {
-      const dbUrl = await getDefaultDatabaseInstance(projectId);
-      if (dbUrl === "") {
+      const instance = await getDefaultDatabaseInstance(projectId);
+      if (instance === "") {
         return mcpError(`No default RTDB instance found for project ${projectId}`);
       }
-      const client = new Client({ urlPrefix: dbUrl });
+      const { databaseUrl } = await getDatabaseInstanceDetails(projectId, instance);
+      const client = new Client({ urlPrefix: databaseUrl });
       const response = await client.request<void, NodeJS.ReadableStream>({
         method: "GET",
         path: "/.settings/rules.json",
