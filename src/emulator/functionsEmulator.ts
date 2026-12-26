@@ -204,7 +204,10 @@ export function createIgnoredFilter(functionsDir: string, ignore?: string[]): ch
     /.+?[\\/]venv[\\/].+?/, // Ignore venv
   ];
   if (ignore) {
-    ignored.push(createIgnoreMatcher(functionsDir, ignore));
+    const isIgnored = createIgnoreMatcher(functionsDir, ignore);
+    // chokidar calls this once with stats and once without, so a path without stats may be a
+    // directory. The call with stats still ignores files.
+    ignored.push((p, stats) => isIgnored(p, stats ? stats.isDirectory() : true));
   }
   return ignored;
 }

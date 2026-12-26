@@ -1,5 +1,7 @@
 import { expect } from "chai";
 import * as chokidar from "chokidar";
+import * as fs from "fs";
+import * as os from "os";
 import * as path from "path";
 import { createIgnoredFilter } from "./functionsEmulator";
 import {
@@ -203,6 +205,11 @@ describe("FunctionsEmulatorUtils", () => {
     const functionsDir = path.join(path.sep, "project", "functions");
     const inFunctions = (p: string): string => path.join(functionsDir, p);
 
+    function matchesDir(filter: chokidar.Matcher[], dirPath: string): boolean {
+      const stats = { isDirectory: () => true } as fs.Stats;
+      return filter.some((matcher) => typeof matcher === "function" && matcher(dirPath, stats));
+    }
+
     it("should ignore hidden files and directories", () => {
       const filter = createIgnoredFilter(functionsDir);
       expect(matches(filter, ".git/config")).to.be.true;
@@ -247,6 +254,33 @@ describe("FunctionsEmulatorUtils", () => {
       const filter = createIgnoredFilter(functionsDir, ["!deployment/**"]);
       expect(matches(filter, inFunctions("deployment/a.json"))).to.be.false;
       expect(matches(filter, inFunctions("src/index.js"))).to.be.true;
+    });
+
+    it("does not ignore a folder that a negated path glob could match inside", () => {
+      const filter = createIgnoredFilter(functionsDir, ["!deployment/**"]);
+      expect(matchesDir(filter, inFunctions("deployment"))).to.be.false;
+      expect(matchesDir(filter, inFunctions("deployment/sub"))).to.be.false;
+      expect(matchesDir(filter, inFunctions("src"))).to.be.true;
+    });
+
+    it("lets a real watcher see files inside a folder kept by a negated path glob", async () => {
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ignore-"));
+      try {
+        for (const f of ["index.js", "deployment/a.json", "deployment/sub/b.json"]) {
+          fs.mkdirSync(path.dirname(path.join(dir, f)), { recursive: true });
+          fs.writeFileSync(path.join(dir, f), "");
+        }
+        const seen: string[] = [];
+        const watcher = chokidar.watch(dir, {
+          ignored: createIgnoredFilter(dir, ["!deployment/**"]),
+        });
+        watcher.on("add", (p) => seen.push(path.relative(dir, p).split(path.sep).join("/")));
+        await new Promise<void>((resolve) => watcher.on("ready", resolve));
+        await watcher.close();
+        expect(seen.sort()).to.deep.equal(["deployment/a.json", "deployment/sub/b.json"]);
+      } finally {
+        fs.rmSync(dir, { recursive: true });
+      }
     });
 
     it("never ignores the functions directory itself", () => {

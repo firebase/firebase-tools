@@ -1,3 +1,4 @@
+- Fixed negated `functions.ignore` patterns, such as `!deployment/**`, ignoring every file. Files inside a folder that a negated pattern can match are now kept, in both deploys and the Functions emulator. (#2677)
 - Improved the error shown when deploying Functions or Extensions to a Google Cloud project that does not have Firebase enabled. (#10379)
 - Fixed `.env` values written by the CLI for function params and extensions being truncated at `#`, trimmed, split across lines, or joined to the previous line when read back.
 - Fixed `firebase deploy --only` running `predeploy` and `postdeploy` hooks for all functions codebases when deploying multiple functions from the same codebase. (#11475)

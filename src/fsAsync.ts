@@ -77,7 +77,7 @@ function parentGitIgnores(root: string, dir: string): GitIgnoreState[] {
 
 async function readdirRecursiveHelper(options: {
   path: string;
-  filter: (p: string, gitIgnoreStack?: GitIgnoreState[]) => boolean;
+  filter: (p: string, isDir: boolean, gitIgnoreStack?: GitIgnoreState[]) => boolean;
   maxDepth: number;
   ignoreSymlinks: boolean;
   supportGitIgnore?: boolean;
@@ -92,10 +92,12 @@ async function readdirRecursiveHelper(options: {
       currentGitIgnoreStack = [...currentGitIgnoreStack, readGitIgnore(options.path)];
     }
   }
-  const fullPaths = dirContents
+  const filteredPaths = dirContents
     .filter((n) => !options.ignoreSymlinks || !n.isSymbolicLink())
+    .filter(
+      (n) => !options.filter(join(options.path, n.name), n.isDirectory(), currentGitIgnoreStack),
+    )
     .map((n) => join(options.path, n.name));
-  const filteredPaths = fullPaths.filter((p) => !options.filter(p, currentGitIgnoreStack));
   const filePromises: Array<Promise<ReaddirRecursiveFile | ReaddirRecursiveFile[]>> = [];
   for (const p of filteredPaths) {
     const fstat = statSync(p);
@@ -130,17 +132,30 @@ async function readdirRecursiveHelper(options: {
  * matches it relative to `baseDir` or as given, so globs naming folders above
  * `baseDir` keep matching.
  */
-export function createIgnoreMatcher(baseDir: string, globs: string[]): (p: string) => boolean {
+export function createIgnoreMatcher(
+  baseDir: string,
+  globs: string[],
+): (p: string, isDir?: boolean) => boolean {
   const mmopts = { matchBase: true, dot: true };
-  const rules = globs.map((glob) => new minimatch.Minimatch(glob, mmopts));
-  return (p: string) => {
+  // @types/minimatch leaves out match's `partial` argument, which minimatch 3 supports.
+  const rules = globs.map(
+    (glob) =>
+      new minimatch.Minimatch(glob, mmopts) as minimatch.IMinimatch & {
+        match(f: string, partial?: boolean): boolean;
+      },
+  );
+  return (p: string, isDir?: boolean) => {
     const relPath = relative(resolve(baseDir), resolve(p));
     // chokidar also tests the watched directory itself, which must never be ignored.
     if (!relPath) {
       return false;
     }
+    // Callers skip the contents of an ignored directory, so a negated glob only ignores a
+    // directory that nothing inside could match (minimatch's partial match).
     return rules.some((rule) =>
-      rule.negate ? rule.match(relPath) && rule.match(p) : rule.match(relPath) || rule.match(p),
+      rule.negate
+        ? rule.match(relPath, !!isDir) && rule.match(p, !!isDir)
+        : rule.match(relPath) || rule.match(p),
     );
   };
 }
@@ -154,7 +169,11 @@ export async function readdirRecursive(
   options: ReaddirRecursiveOpts,
 ): Promise<ReaddirRecursiveFile[]> {
   const isIgnored = createIgnoreMatcher(options.path, options.ignoreStrings || []);
-  const filter = (targetPath: string, gitIgnoreStack: GitIgnoreState[] = []): boolean => {
+  const filter = (
+    targetPath: string,
+    isDir: boolean,
+    gitIgnoreStack: GitIgnoreState[] = [],
+  ): boolean => {
     if (options.supportGitIgnore) {
       let ignored = false;
       // Loop in reverse (from deepest subdirectory to root) so that local subdirectory
@@ -174,7 +193,7 @@ export async function readdirRecursive(
       }
       return ignored;
     }
-    return isIgnored(targetPath);
+    return isIgnored(targetPath, isDir);
   };
 
   const initialGitIgnoreStack: GitIgnoreState[] = [];
