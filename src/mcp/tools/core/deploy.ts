@@ -70,7 +70,10 @@ export const deploy = tool(
       try {
         await requireHostingSite(options);
       } catch (err: unknown) {
-        if (err === errNoDefaultSite) {
+        if (
+          err === errNoDefaultSite ||
+          (err instanceof Error && err.message === errNoDefaultSite.message)
+        ) {
           throw new FirebaseError(
             `Unable to deploy to Hosting as there is no Hosting site. Use ${bold(
               "firebase hosting:sites:create",

@@ -16,6 +16,10 @@ describe("deploy tool", () => {
   let coreDeployStub: sinon.SinonStub;
   let server: FirebaseMcpServer;
 
+  const BACKGROUND_POLL_INTERVAL_MS = 5;
+  const BACKGROUND_POLL_ATTEMPTS = 100;
+  const BACKGROUND_FALLBACK_DELAY_MS = 50;
+
   beforeEach(() => {
     sandbox = sinon.createSandbox();
     coreDeployStub = sandbox.stub(deployModule, "deploy").resolves();
@@ -46,8 +50,21 @@ describe("deploy tool", () => {
     };
   };
 
-  const waitForBackgroundTask = (): Promise<unknown> =>
-    new Promise((resolve) => setTimeout(resolve, 50));
+  const waitForBackgroundTask = async (jobId?: string): Promise<void> => {
+    if (jobId) {
+      for (let i = 0; i < BACKGROUND_POLL_ATTEMPTS; i++) {
+        const job = jobTracker.getJob(jobId);
+        if (job && job.status !== "running") {
+          return;
+        }
+        await new Promise((resolve) => setTimeout(resolve, BACKGROUND_POLL_INTERVAL_MS));
+      }
+    }
+    await new Promise((resolve) => setTimeout(resolve, BACKGROUND_FALLBACK_DELAY_MS));
+  };
+
+  const backgroundJobId = (result: { structuredContent?: Record<string, unknown> }): string =>
+    (result.structuredContent as { jobId: string }).jobId;
 
   const expectRejection = async (promise: Promise<unknown>): Promise<Error> => {
     try {
@@ -79,7 +96,7 @@ describe("deploy tool", () => {
     );
 
     // Wait for the background task to execute
-    await waitForBackgroundTask();
+    await waitForBackgroundTask(backgroundJobId(result));
 
     expect(coreDeployStub.calledOnce).to.be.true;
     const [targets, options] = coreDeployStub.firstCall.args as [string[], Record<string, unknown>];
@@ -102,9 +119,9 @@ describe("deploy tool", () => {
       { firestore: { rules: "firestore.rules" }, storage: { rules: "storage.rules" } },
     );
 
-    await deploy.fn({}, ctx);
+    const result = await deploy.fn({}, ctx);
 
-    await waitForBackgroundTask();
+    await waitForBackgroundTask(backgroundJobId(result));
 
     expect(coreDeployStub.calledOnce).to.be.true;
     const [targets, options] = coreDeployStub.firstCall.args as [string[], Record<string, unknown>];
@@ -116,9 +133,9 @@ describe("deploy tool", () => {
     const assertEnabledStub = sandbox.stub(experiments, "assertEnabled");
     const ctx = mockContext({}, { ailogic: {}, run: {} });
 
-    await deploy.fn({}, ctx);
+    const result = await deploy.fn({}, ctx);
 
-    await waitForBackgroundTask();
+    await waitForBackgroundTask(backgroundJobId(result));
 
     expect(assertEnabledStub.calledOnceWith("directcloudrun", "deploy Cloud Run services")).to.be
       .true;
@@ -143,9 +160,9 @@ describe("deploy tool", () => {
   it("should pass colon filters in only through to coreDeploy", async () => {
     const ctx = mockContext({}, { functions: {} });
 
-    await deploy.fn({ only: "functions:group1.func1,functions:group2.func2" }, ctx);
+    const result = await deploy.fn({ only: "functions:group1.func1,functions:group2.func2" }, ctx);
 
-    await waitForBackgroundTask();
+    await waitForBackgroundTask(backgroundJobId(result));
 
     const [targets, options] = coreDeployStub.firstCall.args as [string[], Record<string, unknown>];
     expect(targets).to.deep.equal(["functions"]);
@@ -180,9 +197,9 @@ describe("deploy tool", () => {
       .resolves("test-project-site");
     const ctx = mockContext({}, { hosting: { public: "public" } });
 
-    await deploy.fn({}, ctx);
+    const result = await deploy.fn({}, ctx);
 
-    await waitForBackgroundTask();
+    await waitForBackgroundTask(backgroundJobId(result));
 
     expect(getDefaultSiteStub.calledOnce).to.be.true;
     expect(getDefaultSiteStub.firstCall.args[0]).to.include({
@@ -214,9 +231,9 @@ describe("deploy tool", () => {
     const ctx = mockContext({ site: "test-site" }, { hosting: {} });
 
     const result = await deploy.fn({ only: "hosting" }, ctx);
-    const jobId = (result.structuredContent as { jobId: string }).jobId;
+    const jobId = backgroundJobId(result);
 
-    await waitForBackgroundTask();
+    await waitForBackgroundTask(jobId);
 
     expect(updateJobSpy.calledWith(jobId, { status: "failed", error: "Deploy error" })).to.be.true;
   });
