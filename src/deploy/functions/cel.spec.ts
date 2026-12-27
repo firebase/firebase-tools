@@ -464,7 +464,7 @@ describe("CEL evaluation", () => {
         resolveExpression("boolean", "{{ params.FOO == params.BAR }}", {
           FOO: numberV(22),
         });
-      }).to.throw(ExprParseError);
+      }).to.throw(ExprParseError, /references missing param BAR$/);
     });
 
     it("raises when a literal is provided as the LHS", () => {
