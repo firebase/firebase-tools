@@ -196,6 +196,53 @@ describe("files", () => {
       });
     });
 
+    describe("#listObjects()", () => {
+      async function setUp(): Promise<StorageLayer> {
+        const storageLayer = getStorageLayer(ALWAYS_TRUE_RULES_VALIDATOR);
+        for (const objectId of ["dir/a/1", "dir/b", "dir/c/1", "dir/d"]) {
+          const upload = _uploadService.multipartUpload({
+            bucketId: "bucket",
+            objectId,
+            dataRaw: Buffer.from("hello world"),
+            metadata: {},
+          });
+          await storageLayer.uploadObject(upload);
+        }
+        return storageLayer;
+      }
+
+      it("counts prefixes toward maxResults", async () => {
+        const storageLayer = await setUp();
+
+        const res = await storageLayer.listObjects({
+          bucketId: "bucket",
+          prefix: "dir/",
+          delimiter: "/",
+          maxResults: 2,
+        });
+
+        expect(res.prefixes).to.deep.equal(["dir/a/"]);
+        expect(res.items?.map((i) => i.name)).to.deep.equal(["dir/b"]);
+        expect(res.nextPageToken).to.equal("dir/c/");
+      });
+
+      it("doesn't repeat prefixes from earlier pages", async () => {
+        const storageLayer = await setUp();
+
+        const res = await storageLayer.listObjects({
+          bucketId: "bucket",
+          prefix: "dir/",
+          delimiter: "/",
+          maxResults: 2,
+          pageToken: "dir/c/",
+        });
+
+        expect(res.prefixes).to.deep.equal(["dir/c/"]);
+        expect(res.items?.map((i) => i.name)).to.deep.equal(["dir/d"]);
+        expect(res.nextPageToken).to.be.undefined;
+      });
+    });
+
     const getStorageLayer = (rulesValidator: FirebaseRulesValidator) =>
       new StorageLayer(
         "project",
