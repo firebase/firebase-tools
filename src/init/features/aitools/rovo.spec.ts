@@ -20,8 +20,10 @@ describe("Rovo CLI setup", () => {
   });
 
   afterEach(() => {
-    confirm.restore();
-    fs.rmSync(projectDir, { recursive: true, force: true });
+    sinon.restore();
+    if (projectDir) {
+      fs.rmSync(projectDir, { recursive: true, force: true });
+    }
   });
 
   it("creates only AGENTS.md and skips an unchanged project on the next run", async () => {
