@@ -26,7 +26,7 @@ describe("appdistribution:distribute", () => {
   let uploadStub: sinon.SinonStub;
   let updateReleaseNotesStub: sinon.SinonStub;
   let distributeStub: sinon.SinonStub;
-  let createReleaseTestStub: sinon.SinonStub;
+  let createReleaseTestStub: sinon.SinonStubbedMember<AppDistributionClient["createReleaseTest"]>;
   let awaitTestResultsStub: sinon.SinonStub;
 
   beforeEach(() => {
@@ -175,22 +175,16 @@ describe("appdistribution:distribute", () => {
     let inFlight = 0;
     let maxInFlight = 0;
 
-    createReleaseTestStub.callsFake(
-      async (
-        _releaseName: string,
-        _devices: unknown,
-        opts?: { testCaseName?: string },
-      ): Promise<ReleaseTest> => {
-        inFlight++;
-        maxInFlight = Math.max(maxInFlight, inFlight);
-        await new Promise((resolve) => setTimeout(resolve, 10));
-        inFlight--;
-        return {
-          name: `test-runs/${opts?.testCaseName}`,
-          deviceExecutions: [],
-        };
-      },
-    );
+    createReleaseTestStub.callsFake(async (_releaseName, _devices, opts) => {
+      inFlight++;
+      maxInFlight = Math.max(maxInFlight, inFlight);
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      inFlight--;
+      return {
+        name: `test-runs/${opts?.testCaseName}`,
+        deviceExecutions: [],
+      };
+    });
 
     await command.runner()("app.apk", {
       app,
@@ -223,6 +217,65 @@ describe("appdistribution:distribute", () => {
         testCaseIds: "tc-1,tc-2,tc-3",
       }),
     ).to.be.rejectedWith("create test failed");
+    expect(awaitTestResultsStub).not.to.have.been.called;
+  });
+
+  it("does not start queued createReleaseTest requests after a failure", async () => {
+    const testCaseIds = Array.from({ length: 12 }, (_, i) => `tc-${i + 1}`);
+    const started: string[] = [];
+    const deferreds: Array<{
+      resolve: (value: ReleaseTest) => void;
+      reject: (err: Error) => void;
+    }> = [];
+    let notifyInitialBatchStarted!: () => void;
+    const initialBatchStarted = new Promise<void>((resolve) => {
+      notifyInitialBatchStarted = resolve;
+    });
+
+    createReleaseTestStub.callsFake((_releaseName, _devices, opts) => {
+      started.push(opts?.testCaseName ?? "");
+      return new Promise<ReleaseTest>((resolve, reject) => {
+        deferreds.push({ resolve, reject });
+        if (deferreds.length === CREATE_RELEASE_TEST_CONCURRENCY) {
+          notifyInitialBatchStarted();
+        }
+      });
+    });
+
+    const runPromise = command.runner()("app.apk", {
+      app,
+      token: "test-token",
+      json: true,
+      testDevices: "model=shiba,version=34,locale=en_US,orientation=portrait",
+      testCaseIds: testCaseIds.join(","),
+    });
+
+    await initialBatchStarted;
+    expect(createReleaseTestStub.callCount).to.equal(CREATE_RELEASE_TEST_CONCURRENCY);
+
+    deferreds[1].reject(new Error("create test failed"));
+    await expect(runPromise).to.be.rejectedWith("create test failed");
+
+    // Settle remaining in-flight requests (including a second failure) and verify
+    // queued test cases never start and no unhandled rejection occurs.
+    for (let i = 0; i < deferreds.length; i++) {
+      if (i === 1) {
+        continue;
+      }
+      if (i === 2) {
+        deferreds[i].reject(new Error("secondary failure"));
+      } else {
+        deferreds[i].resolve({ name: `test-runs/${started[i]}`, deviceExecutions: [] });
+      }
+    }
+    await new Promise((resolve) => setImmediate(resolve));
+
+    expect(createReleaseTestStub.callCount).to.equal(CREATE_RELEASE_TEST_CONCURRENCY);
+    expect(started).to.deep.equal(
+      testCaseIds
+        .slice(0, CREATE_RELEASE_TEST_CONCURRENCY)
+        .map((id) => `projects/123456789/apps/${app}/testCases/${id}`),
+    );
     expect(awaitTestResultsStub).not.to.have.been.called;
   });
 });

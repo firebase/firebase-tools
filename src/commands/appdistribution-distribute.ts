@@ -231,17 +231,27 @@ async function distribute(
       ];
     } else {
       const limit = utils.pLimit(CREATE_RELEASE_TEST_CONCURRENCY);
-      releaseTests = await Promise.all(
+      let aborted = false;
+      const results = await Promise.all(
         testCases.map((testCaseId) =>
-          limit(() =>
-            requests.createReleaseTest(release.name, testDevices, {
-              loginCredential,
-              testCaseName: `${appName}/testCases/${testCaseId}`,
-              resultsBucket,
-            }),
-          ),
+          limit(async (): Promise<ReleaseTest | undefined> => {
+            if (aborted) {
+              return undefined;
+            }
+            try {
+              return await requests.createReleaseTest(release.name, testDevices, {
+                loginCredential,
+                testCaseName: `${appName}/testCases/${testCaseId}`,
+                resultsBucket,
+              });
+            } catch (err: unknown) {
+              aborted = true;
+              throw err;
+            }
+          }),
         ),
       );
+      releaseTests = results.filter((t): t is ReleaseTest => t !== undefined);
     }
     utils.logSuccess(`${releaseTests.length} release test(s) started successfully`);
     if (!testNonBlocking) {
