@@ -229,23 +229,15 @@ export function createCloudEndpoints(
       throw err;
     }
 
-    // A completed upload answers any further request (typically a status
-    // check after a lost response) with the object's metadata.
+    // A completed upload answers any further request (typically a retry or status
+    // check after a lost response) with the metadata produced when it finished.
     if (upload.status === UploadStatus.FINISHED) {
-      try {
-        const { metadata } = await adminStorageLayer.getObject({
-          bucketId: upload.bucketId,
-          decodedObjectId: upload.objectId,
-        });
-        res.json(new CloudStorageObjectMetadata(metadata));
+      if (upload.responseMetadata) {
+        res.json(upload.responseMetadata);
         return;
-      } catch (err) {
-        if (err instanceof NotFoundError) {
-          res.sendStatus(404);
-          return;
-        }
-        throw err;
       }
+      res.sendStatus(upload.prevResponseCode ?? 404);
+      return;
     }
     if (upload.status !== UploadStatus.ACTIVE) {
       res.sendStatus(400);
@@ -255,7 +247,7 @@ export function createCloudEndpoints(
     let data = await reqBodyToBuffer(req);
     if (contentRange) {
       if (contentRange.start === undefined) {
-        // "bytes */total" or "bytes */*" is a status check or 0-byte finalize marker.
+        // "bytes */total", "bytes */*", or the empty-upload "bytes 0--1/0" marker.
         if (data.byteLength > 0) {
           res.sendStatus(400);
           return;
@@ -313,10 +305,6 @@ export function createCloudEndpoints(
     }
 
     try {
-      // Ensure an empty staging file exists on disk for 0-byte resumable uploads.
-      if (upload.size === 0) {
-        uploadService.continueResumableUpload(uploadId, Buffer.alloc(0));
-      }
       upload = uploadService.finalizeResumableUpload(uploadId);
     } catch (err) {
       if (err instanceof UploadNotActiveError) {
@@ -331,12 +319,15 @@ export function createCloudEndpoints(
       metadata = await adminStorageLayer.uploadObject(upload);
     } catch (err) {
       if (err instanceof ForbiddenError) {
+        uploadService.setResponseCode(uploadId, 403);
         res.sendStatus(403);
         return;
       }
       throw err;
     }
-    res.json(new CloudStorageObjectMetadata(metadata));
+    const responseMetadata = new CloudStorageObjectMetadata(metadata);
+    uploadService.setResponseMetadata(uploadId, responseMetadata);
+    res.json(responseMetadata);
   };
 
   gcloudStorageAPI.put(
@@ -700,6 +691,8 @@ export interface ContentRange {
 /**
  * Parses the Content-Range header of a resumable upload chunk, e.g.
  * "bytes 0-262143/*", "bytes 262144-786431/786432", "bytes 0-*\/786432", or "bytes *\/786432".
+ * Also normalizes the exact "bytes 0--1/0" header emitted by `@google-cloud/storage`
+ * for empty chunked resumable uploads to `{ hasRange: false, total: 0 }`.
  * Returns undefined when the header is absent and "invalid" when it is malformed.
  */
 export function parseContentRange(
@@ -708,7 +701,14 @@ export function parseContentRange(
   if (header === undefined) {
     return undefined;
   }
-  const match = CONTENT_RANGE_PATTERN.exec(header.trim());
+  const trimmed = header.trim();
+  // @google-cloud/storage with chunkSize set computes end = 0 + 0 - 1 for empty
+  // uploads and sends "bytes 0--1/0". Match only that exact marker so other
+  // negative ranges remain rejected.
+  if (trimmed === "bytes 0--1/0") {
+    return { hasRange: false, total: 0 };
+  }
+  const match = CONTENT_RANGE_PATTERN.exec(trimmed);
   if (!match) {
     return "invalid";
   }
@@ -716,20 +716,29 @@ export function parseContentRange(
     hasRange: match[1] !== undefined,
   };
   if (match[1] !== undefined) {
-    range.start = Number(match[1]);
+    const start = Number(match[1]);
+    if (!Number.isSafeInteger(start)) {
+      return "invalid";
+    }
+    range.start = start;
     if (match[2] !== "*") {
-      range.end = Number(match[2]);
-      if (range.end < range.start) {
+      const end = Number(match[2]);
+      if (!Number.isSafeInteger(end) || end < start) {
         return "invalid";
       }
+      range.end = end;
     }
   }
   if (match[3] !== "*") {
-    range.total = Number(match[3]);
-    if (range.end !== undefined && range.end >= range.total) {
+    const total = Number(match[3]);
+    if (!Number.isSafeInteger(total)) {
       return "invalid";
     }
-    if (range.start !== undefined && range.start > range.total) {
+    range.total = total;
+    if (range.end !== undefined && range.end >= total) {
+      return "invalid";
+    }
+    if (range.start !== undefined && range.start > total) {
       return "invalid";
     }
   }

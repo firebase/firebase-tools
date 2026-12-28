@@ -1,5 +1,5 @@
 import { Persistence } from "./persistence";
-import { IncomingMetadata } from "./metadata";
+import { CloudStorageObjectMetadata, IncomingMetadata } from "./metadata";
 import { randomUUID } from "crypto";
 import { NotFoundError } from "./errors";
 
@@ -17,6 +17,7 @@ export type Upload = {
   size: number;
   authorization?: string;
   prevResponseCode?: number;
+  responseMetadata?: CloudStorageObjectMetadata;
 };
 
 export enum UploadType {
@@ -235,6 +236,16 @@ export class UploadService {
     const upload = this._uploads.get(uploadId);
     if (upload) {
       upload.prevResponseCode = code;
+    }
+  }
+
+  /**
+   * Stores the response metadata returned when an upload completes.
+   */
+  public setResponseMetadata(uploadId: string, metadata: CloudStorageObjectMetadata): void {
+    const upload = this._uploads.get(uploadId);
+    if (upload) {
+      upload.responseMetadata = metadata;
     }
   }
 

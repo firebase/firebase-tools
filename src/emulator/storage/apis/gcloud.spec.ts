@@ -21,6 +21,9 @@ const OBJECT = "weather/gfs.grib";
 interface ObjectMetadataBody {
   name?: string;
   size?: string;
+  generation?: string;
+  md5Hash?: string;
+  crc32c?: string;
 }
 
 describe("parseContentRange", () => {
@@ -65,6 +68,10 @@ describe("parseContentRange", () => {
     expect(parseContentRange("bytes */*")).to.deep.equal({
       hasRange: false,
     });
+    expect(parseContentRange("bytes 0--1/0")).to.deep.equal({
+      hasRange: false,
+      total: 0,
+    });
   });
 
   for (const header of [
@@ -73,6 +80,16 @@ describe("parseContentRange", () => {
     "bytes 11-*/10",
     "0-10/20",
     "bytes 0-/*",
+    "bytes 0--2/0",
+    "bytes 1--1/0",
+    "bytes 0--1/*",
+    "bytes 0--1/1",
+    "bytes -1-0/1",
+    "bytes 0-0/9007199254740992",
+    "bytes 9007199254740992-9007199254740993/*",
+    "bytes 0-9007199254740992/*",
+    `bytes 0-0/${"9".repeat(400)}`,
+    `bytes */${"9".repeat(400)}`,
     "garbage",
   ]) {
     it(`rejects ${JSON.stringify(header)}`, () => {
@@ -274,6 +291,58 @@ describe("GCS resumable uploads", () => {
     expect(stored.data).to.deep.equal(Buffer.alloc(0));
   });
 
+  it("handles zero-byte chunked PUT uploads with bytes 0--1/0", async () => {
+    const uploadId = await startUpload();
+
+    const res = await supertest(app)
+      .put(`/upload/storage/v1/b/${BUCKET}/o`)
+      .query({ upload_id: uploadId })
+      .set("Content-Range", "bytes 0--1/0")
+      .set("Content-Length", "0")
+      .expect(200);
+    expect((res.body as ObjectMetadataBody).size).to.equal("0");
+
+    const stored = await adminStorageLayer.getObject({
+      bucketId: BUCKET,
+      decodedObjectId: OBJECT,
+    });
+    expect(stored.data).to.deep.equal(Buffer.alloc(0));
+  });
+
+  it("rejects bytes 0--1/0 on non-empty bodies or sessions and other negative ranges", async () => {
+    const uploadId = await startUpload();
+
+    await supertest(app)
+      .put(`/upload/storage/v1/b/${BUCKET}/o`)
+      .query({ upload_id: uploadId })
+      .set("Content-Range", "bytes 0--1/0")
+      .send(Buffer.from("x"))
+      .expect(400);
+
+    for (const header of ["bytes 0--2/0", "bytes 1--1/0", "bytes 0--1/1", "bytes 0--1/*"]) {
+      await supertest(app)
+        .put(`/upload/storage/v1/b/${BUCKET}/o`)
+        .query({ upload_id: uploadId })
+        .set("Content-Range", header)
+        .set("Content-Length", "0")
+        .expect(400);
+    }
+
+    await supertest(app)
+      .put(`/upload/storage/v1/b/${BUCKET}/o`)
+      .query({ upload_id: uploadId })
+      .set("Content-Range", "bytes 0-0/*")
+      .send(Buffer.from("a"))
+      .expect(308);
+
+    await supertest(app)
+      .put(`/upload/storage/v1/b/${BUCKET}/o`)
+      .query({ upload_id: uploadId })
+      .set("Content-Range", "bytes 0--1/0")
+      .set("Content-Length", "0")
+      .expect(400);
+  });
+
   it("skips already-received bytes when a chunk is resent", async () => {
     const uploadId = await startUpload();
     const chunk1 = Buffer.from("hello ");
@@ -339,6 +408,76 @@ describe("GCS resumable uploads", () => {
       .set("Content-Range", "bytes */*")
       .expect(200);
     expect((statusAfter.body as ObjectMetadataBody).size).to.equal(String(total));
+  });
+
+  it("returns the original upload's metadata when retrying after an overwrite", async () => {
+    let now = 1_700_000_000_000;
+    sinon.stub(Date, "now").callsFake(() => now);
+
+    const uploadA = await startUpload();
+    const chunkA1 = Buffer.from("hello ");
+    const chunkA2 = Buffer.from("world");
+    const totalA = chunkA1.length + chunkA2.length;
+
+    await supertest(app)
+      .post(`/upload/storage/v1/b/${BUCKET}/o`)
+      .query({ uploadType: "resumable", upload_id: uploadA })
+      .set("Content-Range", `bytes 0-${chunkA1.length - 1}/*`)
+      .set("X-GUploader-No-308", "yes")
+      .send(chunkA1)
+      .expect(200);
+
+    const resA = await supertest(app)
+      .post(`/upload/storage/v1/b/${BUCKET}/o`)
+      .query({ uploadType: "resumable", upload_id: uploadA })
+      .set("Content-Range", `bytes ${chunkA1.length}-${totalA - 1}/${totalA}`)
+      .set("X-GUploader-No-308", "yes")
+      .send(chunkA2)
+      .expect(200);
+    const bodyA = resA.body as ObjectMetadataBody;
+
+    now += 1_000;
+    const uploadB = await startUpload();
+    const payloadB = Buffer.from("replacement payload");
+    const resB = await supertest(app)
+      .post(`/upload/storage/v1/b/${BUCKET}/o`)
+      .query({ uploadType: "resumable", upload_id: uploadB })
+      .set("Content-Range", `bytes 0-${payloadB.length - 1}/${payloadB.length}`)
+      .set("X-GUploader-No-308", "yes")
+      .send(payloadB)
+      .expect(200);
+    const bodyB = resB.body as ObjectMetadataBody;
+
+    expect(bodyB.generation).to.not.equal(bodyA.generation);
+    expect(bodyB.size).to.not.equal(bodyA.size);
+    expect(bodyB.md5Hash).to.not.equal(bodyA.md5Hash);
+    expect(bodyB.crc32c).to.not.equal(bodyA.crc32c);
+
+    const getObjectSpy = sinon.spy(adminStorageLayer, "getObject");
+
+    const retryA = await supertest(app)
+      .post(`/upload/storage/v1/b/${BUCKET}/o`)
+      .query({ uploadType: "resumable", upload_id: uploadA })
+      .set("Content-Range", `bytes ${chunkA1.length}-${totalA - 1}/${totalA}`)
+      .set("X-GUploader-No-308", "yes")
+      .send(chunkA2)
+      .expect(200);
+    expect(retryA.body).to.deep.equal(bodyA);
+    expect(getObjectSpy.called).to.equal(false);
+
+    const statusA = await supertest(app)
+      .post(`/upload/storage/v1/b/${BUCKET}/o`)
+      .query({ uploadType: "resumable", upload_id: uploadA })
+      .set("Content-Range", "bytes */*")
+      .expect(200);
+    expect(statusA.body).to.deep.equal(bodyA);
+    expect(getObjectSpy.called).to.equal(false);
+
+    const stored = await adminStorageLayer.getObject({
+      bucketId: BUCKET,
+      decodedObjectId: OBJECT,
+    });
+    expect(stored.data).to.deep.equal(payloadB);
   });
 
   it("rejects gaps, length mismatches, malformed headers, and unknown upload IDs", async () => {
