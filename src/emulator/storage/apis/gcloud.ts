@@ -33,7 +33,18 @@ const METADATA_HEADER_MAP: Record<
   "content-language": "contentLanguage",
 };
 
-export function createCloudEndpoints(emulator: StorageEmulator): Router {
+const JSON_API_PATH_PATTERN =
+  /^\/(?:b|storage\/v1|upload\/storage\/v1|download\/storage\/v1)(?:\/|$)/i;
+
+/** Returns true if a request path starts with a recognized GCS JSON API prefix. */
+export function isJsonApiPath(path: string): boolean {
+  return JSON_API_PATH_PATTERN.test(path);
+}
+
+/** Creates the Express router implementing emulated GCS endpoints. */
+export function createCloudEndpoints(
+  emulator: Pick<StorageEmulator, "adminStorageLayer" | "uploadService">,
+): Router {
   // eslint-disable-next-line new-cap
   const gcloudStorageAPI = Router();
   // Use Admin StorageLayer to ensure Firebase Rules validation is skipped.
@@ -419,7 +430,11 @@ export function createCloudEndpoints(emulator: StorageEmulator): Router {
 
   gcloudStorageAPI.put(
     "/:bucketId/:objectId(**)",
-    asyncHandler(async (req, res) => {
+    asyncHandler(async (req, res, next) => {
+      if (isJsonApiPath(req.path)) {
+        next();
+        return;
+      }
       if (!req.params.objectId) {
         return res.sendStatus(400);
       }

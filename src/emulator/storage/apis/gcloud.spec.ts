@@ -1,4 +1,5 @@
 import { expect } from "chai";
+import { createHash } from "crypto";
 import * as express from "express";
 import { mkdtempSync, rmSync } from "fs";
 import { tmpdir } from "os";
@@ -11,10 +12,12 @@ import { FakeEmulator } from "../../testing/fakeEmulator";
 import { EmulatorRegistry } from "../../registry";
 import { Emulators } from "../../types";
 import { StorageCloudFunctions } from "../cloudFunctions";
+import { crc32c, crc32cToString } from "../crc";
 import { ForbiddenError } from "../errors";
 import { StorageLayer } from "../files";
 import { StorageEmulator } from "../index";
 import { Persistence } from "../persistence";
+import { createApp } from "../server";
 import { UploadService } from "../upload";
 import { createCloudEndpoints } from "./gcloud";
 
@@ -48,12 +51,8 @@ describe("Google Cloud Storage API", () => {
       new StorageCloudFunctions("project"),
     );
 
-    const emulator = {
-      adminStorageLayer,
-      uploadService,
-    } as unknown as StorageEmulator;
     app = express();
-    app.use("/", createCloudEndpoints(emulator));
+    app.use("/", createCloudEndpoints({ adminStorageLayer, uploadService }));
   });
 
   afterEach(() => {
@@ -211,5 +210,135 @@ describe("Google Cloud Storage API", () => {
         .send(Buffer.from("chunk"))
         .expect(400);
     });
+
+    it("should preserve 501 for unsupported JSON API PUT paths without writing unrelated objects", async () => {
+      await supertest(app)
+        .put("/photos/avatar.jpg")
+        .set("Content-Type", "image/jpeg")
+        .send(Buffer.from("original-avatar"))
+        .expect(200);
+
+      const unsupportedPaths = [
+        "/storage/v1/b/photos/o/avatar.jpg",
+        "/storage/v1/b/photos",
+        "/b/photos/o/avatar.jpg",
+        "/upload/storage/v1/b/photos/o/avatar.jpg",
+        "/download/storage/v1/b/photos/o/avatar.jpg",
+      ];
+      for (const reqPath of unsupportedPaths) {
+        await supertest(app)
+          .put(reqPath)
+          .set("Content-Type", "application/json")
+          .send('{"contentType":"text/plain"}')
+          .expect(501);
+      }
+
+      const bucketsRes = await supertest(app).get("/b").expect(200);
+      const bucketIds = bucketsRes.body.items.map((b: { id: string }) => b.id);
+      expect(bucketIds).to.deep.equal(["photos"]);
+
+      const storageObjects = await adminStorageLayer.listObjects({
+        bucketId: "storage",
+        prefix: "",
+        delimiter: "",
+      });
+      expect(storageObjects.items ?? []).to.deep.equal([]);
+
+      const avatarRes = await supertest(app).get("/photos/avatar.jpg").expect(200);
+      expect(avatarRes.body).to.deep.equal(Buffer.from("original-avatar"));
+    });
+
+    it("should still allow uploads to buckets named storage for non-JSON-API paths", async () => {
+      await supertest(app)
+        .put("/storage/hello.txt")
+        .set("Content-Type", "text/plain")
+        .send(Buffer.from("ordinary object"))
+        .expect(200);
+
+      const getRes = await supertest(app).get("/storage/hello.txt").expect(200);
+      expect(getRes.text).to.equal("ordinary object");
+
+      const encodedPath = `/storage/${encodeURIComponent("v1/b/photos")}`;
+      await supertest(app)
+        .put(encodedPath)
+        .set("Content-Type", "text/plain")
+        .send(Buffer.from("encoded object"))
+        .expect(200);
+
+      const encodedGetRes = await supertest(app).get(encodedPath).expect(200);
+      expect(encodedGetRes.text).to.equal("encoded object");
+    });
+
+    for (const contentType of [
+      "application/x-www-form-urlencoded",
+      "multipart/related; boundary=test-boundary",
+    ]) {
+      it(`should preserve gzip-compressed bytes for ${contentType} through the full server`, async () => {
+        const fullApp = await createApp("project", {
+          storageLayer: adminStorageLayer,
+          adminStorageLayer,
+          uploadService,
+        } as unknown as StorageEmulator);
+        const original = Buffer.from("compressed payload repeated compressed payload");
+        const gzipped = gzipSync(original);
+        expect(gzipped.byteLength).to.not.equal(original.byteLength);
+        const expectedMd5 = createHash("md5").update(gzipped).digest("base64");
+        const expectedCrc32c = crc32cToString(`${crc32c(gzipped)}`);
+        const binaryParser = (
+          res: supertest.Response,
+          callback: (err: Error | null, body: Buffer) => void,
+        ): void => {
+          const chunks: Buffer[] = [];
+          res.on("data", (chunk: Buffer) => chunks.push(chunk));
+          res.on("end", () => callback(null, Buffer.concat(chunks)));
+        };
+
+        // Use write() instead of send() so superagent transmits raw gzipped bytes
+        // without form-encoding Buffer indices for application/x-www-form-urlencoded.
+        const putReq = supertest(fullApp)
+          .put("/test-bucket/data.gz")
+          .set("Content-Type", contentType)
+          .set("Content-Encoding", "gzip")
+          .set("Content-Length", String(gzipped.byteLength));
+        void putReq.write(gzipped);
+        const putRes = await putReq.expect(200);
+
+        expect(putRes.header["x-goog-hash"]).to.equal(
+          `crc32c=${expectedCrc32c},md5=${expectedMd5}`,
+        );
+
+        const metaRes = await supertest(fullApp)
+          .get("/storage/v1/b/test-bucket/o/data.gz")
+          .expect(200);
+        expect(metaRes.body.size).to.equal(String(gzipped.byteLength));
+        expect(metaRes.body.md5Hash).to.equal(expectedMd5);
+        expect(metaRes.body.crc32c).to.equal(expectedCrc32c);
+        expect(metaRes.body.contentEncoding).to.equal("gzip");
+
+        const stored = await adminStorageLayer.getObject({
+          bucketId: "test-bucket",
+          decodedObjectId: "data.gz",
+        });
+        expect(stored.data).to.deep.equal(gzipped);
+
+        const getGzipRes = await supertest(fullApp)
+          .get("/test-bucket/data.gz")
+          .set("Accept-Encoding", "gzip")
+          .buffer(true)
+          .parse(binaryParser)
+          .expect(200);
+        expect(getGzipRes.header["content-encoding"]).to.equal("gzip");
+        expect(getGzipRes.body).to.deep.equal(original);
+
+        const getIdentityRes = await supertest(fullApp)
+          .get("/test-bucket/data.gz")
+          .set("Accept-Encoding", "identity")
+          .buffer(true)
+          .parse(binaryParser)
+          .expect(200);
+        expect(getIdentityRes.header["content-encoding"]).to.be.undefined;
+        expect(getIdentityRes.body).to.deep.equal(original);
+      });
+    }
   });
 });

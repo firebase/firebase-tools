@@ -3,7 +3,7 @@ import * as express from "express";
 import { EmulatorLogger } from "../emulatorLogger";
 import { Emulators } from "../types";
 import * as bodyParser from "body-parser";
-import { createCloudEndpoints } from "./apis/gcloud";
+import { createCloudEndpoints, isJsonApiPath } from "./apis/gcloud";
 import { RulesConfig, StorageEmulator } from "./index";
 import { createFirebaseEndpoints } from "./apis/firebase";
 import { InvalidArgumentError } from "../auth/errors";
@@ -59,8 +59,20 @@ export function createApp(
     }),
   );
 
-  app.use(bodyParser.raw({ limit: "130mb", type: "application/x-www-form-urlencoded" }));
-  app.use(bodyParser.raw({ limit: "130mb", type: "multipart/related" }));
+  const rawBodyParser = bodyParser.raw({
+    limit: "130mb",
+    type: ["application/x-www-form-urlencoded", "multipart/related"],
+  });
+  app.use((req, res, next) => {
+    // Skip body-parser for public-URL object PUTs so it does not inflate compressed bodies
+    // (such as curl's default application/x-www-form-urlencoded with Content-Encoding: gzip)
+    // before the route stores the raw bytes alongside Content-Encoding.
+    if (req.method === "PUT" && isPublicObjectPath(req.path)) {
+      next();
+      return;
+    }
+    rawBodyParser(req, res, next);
+  });
 
   app.post(
     "/internal/export",
@@ -180,6 +192,12 @@ export function createApp(
   app.use(jsonErrorHandler(Emulators.STORAGE));
 
   return Promise.resolve(app);
+}
+
+function isPublicObjectPath(path: string): boolean {
+  return (
+    /^\/[^/]+\//.test(path) && !/^\/(?:v0|internal)(?:\/|$)/i.test(path) && !isJsonApiPath(path)
+  );
 }
 
 interface RulesFile {
