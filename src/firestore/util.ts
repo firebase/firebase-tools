@@ -20,15 +20,15 @@ interface FieldName {
 }
 
 // projects/$PROJECT_ID/databases/$DATABASE_ID
-const DATABASE_NAME_REGEX = /projects\/([^\/]+?)\/databases\/([^\/]+)/;
+const DATABASE_NAME_REGEX = /projects\/([^/]+?)\/databases\/([^/]+)/;
 
 // projects/$PROJECT_ID/databases/$DATABASE_ID/collectionGroups/$COLLECTION_GROUP_ID/indexes/$INDEX_ID
 const INDEX_NAME_REGEX =
-  /projects\/([^\/]+?)\/databases\/([^\/]+?)\/collectionGroups\/([^\/]+?)\/indexes\/([^\/]*)/;
+  /projects\/([^/]+?)\/databases\/([^/]+?)\/collectionGroups\/([^/]+?)\/indexes\/([^/]*)/;
 
 // projects/$PROJECT_ID/databases/$DATABASE_ID/collectionGroups/$COLLECTION_GROUP_ID/fields/$FIELD_ID
 const FIELD_NAME_REGEX =
-  /projects\/([^\/]+?)\/databases\/([^\/]+?)\/collectionGroups\/([^\/]+?)\/fields\/([^\/]*)/;
+  /projects\/([^/]+?)\/databases\/([^/]+?)\/collectionGroups\/([^/]+?)\/fields\/([^/]*)/;
 
 /**
  * Parse a Database name into useful pieces.
@@ -99,7 +99,7 @@ export function booleanXOR(a: boolean, b: boolean): boolean {
  *
  * For some tasks, eg. database clone, this will be the most recent available snapshot time.
  *
- * @returns A Protobuf-friendly ISO string of the current time in the UTC timezone
+ * @return A Protobuf-friendly ISO string of the current time in the UTC timezone
  */
 export function getCurrentMinuteAsIsoString(): string {
   // Note that JS Dates support millisecond precision at max and that toISOString forces the UTC timezone, which will be represented by the (Protobuf-friendly) "Z"

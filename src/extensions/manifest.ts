@@ -1,12 +1,12 @@
 import * as path from "path";
-import * as fs from "fs-extra";
 
 import * as refs from "./refs";
 import { Config } from "../config";
 import { getExtensionSpec, ManifestInstanceSpec } from "../deploy/extensions/planner";
 import { logger } from "../logger";
-import { confirm, select } from "../prompt";
+import { select } from "../prompt";
 import { readEnvFile } from "./paramHelper";
+import { formatUserEnvForWrite } from "../functions/env";
 import { FirebaseError } from "../error";
 import { isLocalPath, logPrefix } from "./extensionsHelper";
 import { logLabeledBullet } from "../utils";
@@ -22,6 +22,7 @@ export const ENV_DIRECTORY = "extensions";
  *
  * @param specs a list of InstanceSpec to write to the manifest
  * @param config existing config in firebase.json
+ * @param options options for writing to the manifest
  * @param options.nonInteractive will try to do the job without asking for user input.
  * @param options.force only when this flag is true this will overwrite existing .env files
  * @param allowOverwrite allows overwriting the entire manifest with the new specs
@@ -30,7 +31,7 @@ export async function writeToManifest(
   specs: ManifestInstanceSpec[],
   config: Config,
   options: { nonInteractive: boolean; force: boolean },
-  allowOverwrite: boolean = false,
+  allowOverwrite = false,
 ): Promise<void> {
   if (
     config.has("extensions") &&
@@ -58,31 +59,6 @@ export async function writeToManifest(
   writeExtensionsToFirebaseJson(specs, config);
   await writeEnvFiles(specs, config, options.force);
   await writeLocalSecrets(specs, config, options.force);
-}
-
-export async function writeEmptyManifest(
-  config: Config,
-  options?: { nonInteractive: boolean; force: boolean },
-): Promise<void> {
-  if (!fs.existsSync(config.path("extensions"))) {
-    fs.mkdirSync(config.path("extensions"));
-  }
-  if (config.has("extensions") && Object.keys(config.get("extensions")).length) {
-    const currentExtensions = Object.entries(config.get("extensions"))
-      .map((i) => `${i[0]}: ${i[1]}`)
-      .join("\n\t");
-    if (
-      !(await confirm({
-        message: `firebase.json already contains extensions:\n${currentExtensions}\nWould you like to overwrite them?`,
-        nonInteractive: options?.nonInteractive,
-        force: options?.force,
-        default: false,
-      }))
-    ) {
-      return;
-    }
-  }
-  config.set("extensions", {});
 }
 
 /**
@@ -115,7 +91,7 @@ export async function writeLocalSecrets(
       .sort((a, b) => {
         return a[0].localeCompare(b[0]);
       })
-      .map((r) => `${r[0]}=${r[1]}`)
+      .map((r) => formatUserEnvForWrite(r[0], r[1]))
       .join("\n");
     if (content) {
       await config.askWriteProjectFile(
@@ -208,7 +184,7 @@ export function writeExtensionsToFirebaseJson(specs: ManifestInstanceSpec[], con
   for (const s of specs) {
     let target;
     if (s.ref) {
-      target = refs.toExtensionVersionRef(s.ref!);
+      target = refs.toExtensionVersionRef(s.ref);
     } else if (s.localPath) {
       target = s.localPath;
     } else {
@@ -234,7 +210,8 @@ async function writeEnvFiles(
       .sort((a, b) => {
         return a[0].localeCompare(b[0]);
       })
-      .map((r) => `${r[0]}=${r[1].baseValue}`)
+      // An unquoted default in extension.yaml, such as `default: 512`, parses as a number.
+      .map((r) => formatUserEnvForWrite(r[0], String(r[1].baseValue)))
       .join("\n");
     await config.askWriteProjectFile(`extensions/${spec.instanceId}.env`, content, force);
   }

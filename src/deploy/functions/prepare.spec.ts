@@ -1,8 +1,5 @@
 import { expect } from "chai";
 import * as sinon from "sinon";
-import * as fs from "fs";
-import * as os from "os";
-import * as path from "path";
 import * as build from "./build";
 import * as prepare from "./prepare";
 import * as params from "./params";
@@ -20,6 +17,7 @@ import * as serviceusage from "../../gcp/serviceusage";
 import * as prompt from "../../prompt";
 import * as iam from "../../gcp/iam";
 import * as resourcemanager from "../../gcp/resourceManager";
+import * as scheduler from "../../gcp/cloudscheduler";
 import { RuntimeDelegate } from "./runtimes";
 import { FirebaseError } from "../../error";
 import { Options } from "../../options";
@@ -30,6 +28,10 @@ import * as functionsEnv from "../../functions/env";
 import * as ensure from "./ensure";
 import * as functionsConfig from "../../functionsConfig";
 import * as args from "./args";
+import * as projectUtils from "../../projectUtils";
+import * as prepareFunctionsUpload from "./prepareFunctionsUpload";
+import * as prompts from "./prompts";
+import { DeployOptions } from "..";
 
 describe("partition env helper", () => {
   it("splits a Record into two based on which keys begin with FIREBASE_SECRET_REF", () => {
@@ -43,110 +45,52 @@ describe("partition env helper", () => {
   });
 });
 
-function writePackageConfig(sourceDir: string, languageVersion: string): void {
-  fs.mkdirSync(path.join(sourceDir, ".dart_tool"), { recursive: true });
-  fs.writeFileSync(
-    path.join(sourceDir, ".dart_tool", "package_config.json"),
-    JSON.stringify({
-      configVersion: 2,
-      packages: [{ name: "my_function", rootUri: "../", packageUri: "lib/", languageVersion }],
-    }),
-  );
-}
-
 describe("getExecutablePaths", () => {
-  let tmpDir: string;
-
-  beforeEach(() => {
-    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "prepare-executable-paths-"));
-  });
-
-  afterEach(() => {
-    fs.rmSync(tmpDir, { recursive: true, force: true });
-  });
-
-  it("returns the dart legacy executable path by default", async () => {
-    expect(await prepare.getExecutablePaths(latest("dart"), tmpDir)).to.deep.equal(["bin/server"]);
-  });
-
-  it("returns the dart bundle executable path when the project declares native assets support", async () => {
-    writePackageConfig(tmpDir, "3.13");
-    expect(await prepare.getExecutablePaths(latest("dart"), tmpDir)).to.deep.equal([
+  it("returns the dart bundle executable path for a dart runtime", () => {
+    expect(prepare.getExecutablePaths(latest("dart"))).to.deep.equal([
       "build/cli/linux_x64/bundle/bin/server",
     ]);
   });
 
-  it("returns no executable paths for a non-dart runtime", async () => {
-    expect(await prepare.getExecutablePaths(latest("nodejs"), tmpDir)).to.deep.equal([]);
+  it("returns no executable paths for a non-dart runtime", () => {
+    expect(prepare.getExecutablePaths(latest("nodejs"))).to.deep.equal([]);
   });
 
-  it("returns no executable paths when the runtime is undefined", async () => {
-    expect(await prepare.getExecutablePaths(undefined, tmpDir)).to.deep.equal([]);
+  it("returns no executable paths when the runtime is undefined", () => {
+    expect(prepare.getExecutablePaths(undefined)).to.deep.equal([]);
   });
 });
 
 describe("stripStaleDartBuildIgnore", () => {
-  let tmpDir: string;
-
-  beforeEach(() => {
-    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "prepare-strip-ignore-"));
-  });
-
-  afterEach(() => {
-    fs.rmSync(tmpDir, { recursive: true, force: true });
-  });
-
-  it("leaves a dart codebase's ignore list untouched by default (no native assets support declared)", async () => {
+  it("strips a stale 'build' entry from a dart codebase's ignore list", () => {
     const localCfg = { source: "functions", ignore: [".dart_tool", "build"] };
-    expect(await prepare.stripStaleDartBuildIgnore(latest("dart"), tmpDir, localCfg)).to.deep.equal(
-      localCfg,
-    );
+    expect(prepare.stripStaleDartBuildIgnore(latest("dart"), localCfg)).to.deep.equal({
+      source: "functions",
+      ignore: [".dart_tool"],
+    });
   });
 
-  it("strips a stale 'build' entry when the project declares native assets support", async () => {
-    writePackageConfig(tmpDir, "3.13");
-    const localCfg = { source: "functions", ignore: [".dart_tool", "build"] };
-    expect(await prepare.stripStaleDartBuildIgnore(latest("dart"), tmpDir, localCfg)).to.deep.equal(
-      {
-        source: "functions",
-        ignore: [".dart_tool"],
-      },
-    );
-  });
-
-  it("strips a stale 'build/' entry when the project declares native assets support", async () => {
-    writePackageConfig(tmpDir, "3.13");
+  it("strips a stale 'build/' entry from a dart codebase's ignore list", () => {
     const localCfg = { source: "functions", ignore: [".dart_tool", "build/"] };
-    expect(await prepare.stripStaleDartBuildIgnore(latest("dart"), tmpDir, localCfg)).to.deep.equal(
-      {
-        source: "functions",
-        ignore: [".dart_tool"],
-      },
-    );
+    expect(prepare.stripStaleDartBuildIgnore(latest("dart"), localCfg)).to.deep.equal({
+      source: "functions",
+      ignore: [".dart_tool"],
+    });
   });
 
-  it("leaves a dart codebase's ignore list untouched when it has no stale 'build' entry", async () => {
-    writePackageConfig(tmpDir, "3.13");
+  it("leaves a dart codebase's ignore list untouched when it has no stale 'build' entry", () => {
     const localCfg = { source: "functions", ignore: [".dart_tool"] };
-    expect(await prepare.stripStaleDartBuildIgnore(latest("dart"), tmpDir, localCfg)).to.deep.equal(
-      localCfg,
-    );
+    expect(prepare.stripStaleDartBuildIgnore(latest("dart"), localCfg)).to.deep.equal(localCfg);
   });
 
-  it("leaves a non-dart codebase's ignore list untouched", async () => {
-    writePackageConfig(tmpDir, "3.13");
+  it("leaves a non-dart codebase's ignore list untouched", () => {
     const localCfg = { source: "functions", ignore: ["node_modules", "build"] };
-    expect(
-      await prepare.stripStaleDartBuildIgnore(latest("nodejs"), tmpDir, localCfg),
-    ).to.deep.equal(localCfg);
+    expect(prepare.stripStaleDartBuildIgnore(latest("nodejs"), localCfg)).to.deep.equal(localCfg);
   });
 
-  it("leaves a codebase with no ignore list untouched", async () => {
-    writePackageConfig(tmpDir, "3.13");
+  it("leaves a codebase with no ignore list untouched", () => {
     const localCfg: { source: string; ignore?: string[] } = { source: "functions" };
-    expect(await prepare.stripStaleDartBuildIgnore(latest("dart"), tmpDir, localCfg)).to.deep.equal(
-      localCfg,
-    );
+    expect(prepare.stripStaleDartBuildIgnore(latest("dart"), localCfg)).to.deep.equal(localCfg);
   });
 });
 
@@ -198,24 +142,6 @@ describe("prepare", () => {
 
     afterEach(() => {
       sandbox.restore();
-    });
-
-    it("should apply the prefix to the function name", async () => {
-      const config: ValidatedConfig = [
-        { source: "source", codebase: "codebase", prefix: "my-prefix", runtime: "nodejs22" },
-      ];
-      const options = {
-        config: {
-          path: (p: string) => p,
-        },
-        projectId: "project",
-      } as unknown as Options;
-      const firebaseConfig = { projectId: "project" };
-      const runtimeConfig = {};
-
-      const builds = await prepare.loadCodebases(config, options, firebaseConfig, runtimeConfig);
-
-      expect(Object.keys(builds.codebase.endpoints)).to.deep.equal(["my-prefix-test"]);
     });
 
     it("should automatically apply the kit instance ID as the prefix for kit function builds", async () => {
@@ -1310,6 +1236,145 @@ describe("prepare", () => {
     });
   });
 
+  describe("ensureScheduleRegionsSupported", () => {
+    let listLocationsStub: sinon.SinonStub;
+
+    const scheduled = (
+      id: string,
+      region: string,
+      platform: backend.FunctionsPlatform = "gcfv2",
+    ): backend.Endpoint =>
+      ({
+        ...ENDPOINT_BASE,
+        id,
+        region,
+        platform,
+        scheduleTrigger: { schedule: "every 5 minutes" },
+      }) as backend.Endpoint;
+
+    beforeEach(() => {
+      listLocationsStub = sinon
+        .stub(scheduler, "listLocations")
+        .resolves(["us-central1", "europe-west9"]);
+    });
+
+    afterEach(() => {
+      listLocationsStub.restore();
+    });
+
+    it("rejects scheduled functions in regions without Cloud Scheduler", async () => {
+      const want = backend.of(
+        scheduled("ok", "europe-west9"),
+        scheduled("north", "europe-north1"),
+        scheduled("south", "us-east5"),
+      );
+
+      await expect(prepare.ensureScheduleRegionsSupported("project", want)).to.be.rejectedWith(
+        FirebaseError,
+        "Cloud Scheduler is not available in the region of these scheduled functions: " +
+          "north(europe-north1), south(us-east5). " +
+          "Deploy them to a region that supports Cloud Scheduler: europe-west9, us-central1.",
+      );
+      expect(listLocationsStub).to.have.been.calledOnceWithExactly("project");
+    });
+
+    it("allows scheduled functions in supported regions", async () => {
+      const want = backend.of(scheduled("ok", "europe-west9"), scheduled("ok2", "us-central1"));
+
+      await expect(prepare.ensureScheduleRegionsSupported("project", want)).to.be.fulfilled;
+    });
+
+    it("ignores 1st gen scheduled functions", async () => {
+      const want = backend.of(scheduled("v1", "europe-north1", "gcfv1"));
+
+      await expect(prepare.ensureScheduleRegionsSupported("project", want)).to.be.fulfilled;
+      expect(listLocationsStub).to.not.have.been.called;
+    });
+
+    it("does not list regions when there are no scheduled functions", async () => {
+      const want = backend.of({ ...ENDPOINT, region: "europe-north1" });
+
+      await expect(prepare.ensureScheduleRegionsSupported("project", want)).to.be.fulfilled;
+      expect(listLocationsStub).to.not.have.been.called;
+    });
+
+    it("allows the deploy when no regions are listed", async () => {
+      listLocationsStub.resolves([]);
+      const want = backend.of(scheduled("north", "europe-north1"));
+
+      await expect(prepare.ensureScheduleRegionsSupported("project", want)).to.be.fulfilled;
+    });
+
+    it("allows the deploy when the regions can't be listed", async () => {
+      listLocationsStub.rejects(new FirebaseError("Permission denied.", { status: 403 }));
+      const want = backend.of(scheduled("north", "europe-north1"));
+
+      await expect(prepare.ensureScheduleRegionsSupported("project", want)).to.be.fulfilled;
+    });
+
+    describe("prepare", () => {
+      let sandbox: sinon.SinonSandbox;
+      let promptForFailurePoliciesStub: sinon.SinonStub;
+
+      beforeEach(() => {
+        sandbox = sinon.createSandbox();
+        sandbox.stub(projectUtils, "needProjectNumber").resolves("123");
+        sandbox.stub(ensureApiEnabled, "ensure").resolves();
+        sandbox
+          .stub(ensureApiEnabled, "check")
+          .callsFake((_, apiOrigin) => Promise.resolve(!apiOrigin.includes("runtimeconfig")));
+        sandbox.stub(ensure, "cloudBuildEnabled").resolves();
+        sandbox.stub(functionsConfig, "getFirebaseConfig").resolves({ projectId: "project" });
+        sandbox.stub(serviceusage, "generateServiceIdentity").resolves();
+        sandbox.stub(backend, "existingBackend").resolves(backend.empty());
+        sandbox.stub(prepareFunctionsUpload, "prepareFunctionsUpload").resolves(undefined);
+        promptForFailurePoliciesStub = sandbox.stub(prompts, "promptForFailurePolicies").resolves();
+        sandbox.stub(runtimes, "getRuntimeDelegate").resolves({
+          language: "nodejs",
+          runtime: latest("nodejs"),
+          bin: "node",
+          validate: sandbox.stub().resolves(),
+          build: sandbox.stub().resolves(),
+          watch: sandbox.stub().resolves(() => Promise.resolve()),
+          discoverBuild: sandbox.stub().resolves(
+            build.of({
+              north: {
+                platform: "gcfv2",
+                region: ["europe-north1"],
+                entryPoint: "north",
+                project: "project",
+                runtime: latest("nodejs"),
+                scheduleTrigger: { schedule: "every 5 minutes" },
+              },
+            }),
+          ),
+        });
+      });
+
+      afterEach(() => {
+        sandbox.restore();
+      });
+
+      it("rejects a deploy of a scheduled function in a region without Cloud Scheduler", async () => {
+        const options = {
+          config: {
+            src: { functions: { source: "functions" } },
+            path: (p: string) => p,
+            projectDir: "/project",
+          },
+          projectId: "project",
+          nonInteractive: true,
+        } as unknown as DeployOptions;
+
+        await expect(
+          prepare.prepare({ projectId: "project" } as args.Context, options, {} as args.Payload),
+        ).to.be.rejectedWith(FirebaseError, "north(europe-north1)");
+        expect(listLocationsStub).to.have.been.calledOnceWithExactly("project");
+        expect(promptForFailurePoliciesStub).to.not.have.been.called;
+      });
+    });
+  });
+
   describe("warnIfNewGenkitFunctionIsMissingSecrets", () => {
     const nonGenkitEndpoint: backend.Endpoint = {
       id: "nonGenkit",
@@ -2027,6 +2092,83 @@ describe("prepare", () => {
       await prepare.prepare({} as args.Context, createDeployOptions(), {} as args.Payload);
 
       expect(writeResolvedSecretRefsStub).to.not.have.been.called;
+    });
+  });
+
+  describe("resolved param values", () => {
+    let sandbox: sinon.SinonSandbox;
+    let writeResolvedParamsStub: sinon.SinonStub;
+
+    beforeEach(() => {
+      sandbox = sinon.createSandbox();
+      sandbox.stub(ensureApiEnabled, "ensure").resolves();
+      sandbox.stub(ensureApiEnabled, "check").resolves(false);
+      sandbox.stub(ensure, "cloudBuildEnabled").resolves();
+      sandbox.stub(functionsConfig, "getFirebaseConfig").resolves({ projectId: "test-project" });
+      sandbox.stub(backend, "existingBackend").resolves(backend.empty());
+      sandbox.stub(backend, "checkAvailability").resolves();
+      sandbox.stub(runtimes, "getRuntimeDelegate").resolves({
+        language: "nodejs",
+        runtime: latest("nodejs"),
+        bin: "node",
+        validate: sandbox.stub().resolves(),
+        build: sandbox.stub().resolves(),
+        watch: sandbox.stub().resolves(() => Promise.resolve()),
+        discoverBuild: sandbox.stub().resolves(build.empty()),
+      });
+      sandbox.stub(functionsEnv, "loadUserEnvs").returns({});
+      writeResolvedParamsStub = sandbox.stub(functionsEnv, "writeResolvedParams");
+      sandbox.stub(functionsEnv, "hasUserEnvs").returns(false);
+      sandbox.stub(build, "resolveBackend").resolves({
+        backend: backend.empty(),
+        envs: {
+          GREETING: new params.ParamValue("hello", false, { string: true }),
+          MESSAGE: new params.ParamValue("", false, { string: true }),
+        },
+        secretRefs: {},
+      });
+    });
+
+    afterEach(() => {
+      sandbox.restore();
+    });
+
+    function createDeployOptions(nonInteractive: boolean): Options {
+      return {
+        project: "test-project",
+        projectNumber: "123456789",
+        nonInteractive,
+        config: {
+          src: {
+            functions: [{ source: "functions", codebase: "default" }],
+          },
+          path: (p: string) => `/mock/project/${p}`,
+          projectDir: "/mock/project",
+        },
+      } as unknown as Options;
+    }
+
+    it("writes resolved params to a dotenv file in interactive mode", async () => {
+      await prepare.prepare({} as args.Context, createDeployOptions(false), {} as args.Payload);
+
+      expect(writeResolvedParamsStub).to.have.been.calledOnce;
+    });
+
+    it("does not write resolved params to a dotenv file in non-interactive mode", async () => {
+      await prepare.prepare({} as args.Context, createDeployOptions(true), {} as args.Payload);
+
+      expect(writeResolvedParamsStub).to.not.have.been.called;
+    });
+
+    it("sets resolved params, including empty strings, as environment variables", async () => {
+      const payload = {} as args.Payload;
+
+      await prepare.prepare({} as args.Context, createDeployOptions(true), payload);
+
+      expect(payload.functions?.default.wantBackend.environmentVariables).to.include({
+        GREETING: "hello",
+        MESSAGE: "",
+      });
     });
   });
 });

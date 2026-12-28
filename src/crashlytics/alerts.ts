@@ -9,7 +9,7 @@ import {
 } from "../gcp/cloudmonitoring";
 import { logger } from "../logger";
 import { AlertType, GenerateAlertPolicyResponse } from "./types";
-import { CRASHLYTICS_API_CLIENT, TIMEOUT } from "./utils";
+import { crashlyticsRequest, TIMEOUT } from "./utils";
 
 /**
  * User label marking a notification channel as created by Firebase.
@@ -47,10 +47,10 @@ export async function generateAlertPolicy(
     `[crashlytics] generateAlertPolicy called with projectId: ${projectId}, appId: ${appId}, alertType: ${alertType}`,
   );
   try {
-    const response = await CRASHLYTICS_API_CLIENT.request<
+    const response = await crashlyticsRequest<
       { alertType: AlertType },
       GenerateAlertPolicyResponse
-    >({
+    >(projectId, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
@@ -189,7 +189,7 @@ export async function enableAlerts(
       exit: 1,
     });
   }
-  const results = await Promise.allSettled(
+  return await Promise.all(
     alertTypes.map(async (alertType) => {
       const { policy } = await enableAlert(projectId, appId, alertType, {
         channelName,
@@ -197,13 +197,4 @@ export async function enableAlerts(
       return policy;
     }),
   );
-  const policies: AlertPolicy[] = [];
-  for (const res of results) {
-    if (res.status === "fulfilled") {
-      policies.push(res.value);
-    } else {
-      logger.debug(`[crashlytics] Failed to enable alert: ${getErrMsg(res.reason)}`);
-    }
-  }
-  return policies;
 }

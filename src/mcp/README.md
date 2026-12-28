@@ -159,6 +159,8 @@ For more information, visit the [official Firebase MCP server documentation](htt
 
 The Firebase MCP server provides three types of capabilities: **Tools** (functions that perform actions), **Prompts** (reusable command templates), and **Resources** (documentation files for AI models).
 
+For guided workflows and best practices (including workflows previously provided via other MCP prompts), install [Firebase agent skills](https://github.com/firebase/agent-skills) (`npx skills add firebase/agent-skills`). See the [Firebase agent skills documentation](https://firebase.google.com/docs/ai-assistance/agent-skills) for more information.
+
 | Tool Name                        | Feature Group    | Description                                                                                                                                                            |
 | -------------------------------- | ---------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | apphosting_fetch_logs            | apphosting       | Fetch recent service or build logs for an App Hosting backend.                                                                                                         |
@@ -189,6 +191,7 @@ The Firebase MCP server provides three types of capabilities: **Tools** (functio
 | crashlytics_list_notes           | crashlytics      | List all notes attached to a Crashlytics issue for an Android or iOS app.                                                                                              |
 | crashlytics_get_report           | crashlytics      | Generate aggregated numerical reports for Crashlytics issues and events.                                                                                               |
 | crashlytics_update_issue         | crashlytics      | Update the state (OPEN or CLOSED) of a Crashlytics issue.                                                                                                              |
+| crashlytics_setup                | crashlytics      | Provide onboarding instructions and setup guides for integrating Firebase Crashlytics into web applications. Note: Only applies to Web apps.                           |
 | realtimedatabase_get_data        | realtimedatabase | Read data from a specified path in the Firebase Realtime Database.                                                                                                     |
 | realtimedatabase_set_data        | realtimedatabase | Write JSON data to a specified path in the Firebase Realtime Database.                                                                                                 |
 | dataconnect_build                | dataconnect      | Compile Firebase SQL Connect schemas, operations, and connectors to validate syntax and types.                                                                         |
@@ -205,13 +208,9 @@ The Firebase MCP server provides three types of capabilities: **Tools** (functio
 | remoteconfig_update_template     | remoteconfig     | Publish a new Firebase Remote Config template or rollback to a previous version.                                                                                       |
 | storage_get_object_download_url  | storage          | Retrieve the download URL for an object in a Cloud Storage bucket.                                                                                                     |
 
-| Prompt Name                       | Feature Group | Description                                                                                                                                                       |
-| --------------------------------- | ------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| firebase:deploy                   | core          | Use this command to deploy resources to Firebase. <br><br>Arguments: <br>&lt;prompt&gt; (optional): any specific instructions you wish to provide about deploying |
-| firebase:init                     | core          | Use this command to set up Firebase services, like backend and AI features.                                                                                       |
-| firestore:generate_security_rules | firestore     | Generate secure Firebase Firestore Security Rules and corresponding unit tests for your project.                                                                  |
-| storage:generate_security_rules   | storage       | Generate secure Firebase Storage Security Rules and corresponding unit tests for your project.                                                                    |
-| crashlytics:connect               | crashlytics   | Use this command to access a Firebase application's Crashlytics data.                                                                                             |
+| Prompt Name         | Feature Group | Description                                                           |
+| ------------------- | ------------- | --------------------------------------------------------------------- |
+| crashlytics:connect | crashlytics   | Use this command to access a Firebase application's Crashlytics data. |
 
 | Resource Name                    | Description                                                                                                                                                                                                                                 |
 | -------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

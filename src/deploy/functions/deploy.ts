@@ -5,16 +5,18 @@ import * as fs from "fs";
 import { checkHttpIam } from "./checkIam";
 import { logLabeledWarning, logLabeledSuccess, logWarning } from "../../utils";
 import { Options } from "../../options";
-import { configForCodebase } from "../../functions/projectConfig";
+import { configForCodebase, hasConfiguredRuntime } from "../../functions/projectConfig";
 import * as args from "./args";
 import * as gcs from "../../gcp/storage";
 import * as gcf from "../../gcp/cloudfunctions";
 import * as gcfv2 from "../../gcp/cloudfunctionsv2";
+import * as proto from "../../gcp/proto";
 import * as backend from "./backend";
 import * as experiments from "../../experiments";
 import * as supported from "./runtimes/supported";
 import { findEndpoint } from "./backend";
 import { deploy as extDeploy } from "../extensions";
+import { getErrMsg } from "../../error";
 import { getProjectNumber } from "../../getProjectNumber";
 import * as path from "path";
 
@@ -94,8 +96,15 @@ export async function uploadSourceV2(
       );
     }
     const res = await gcfv2.generateUploadUrl(projectId, region);
-    await gcs.upload(uploadOpts, res.uploadUrl, undefined, true /* ignoreQuotaProject */);
-    return res.storageSource;
+    const uploaded = await gcs.upload(
+      uploadOpts,
+      res.uploadUrl,
+      undefined,
+      true /* ignoreQuotaProject */,
+    );
+    const storageSource: gcfv2.StorageSource = { ...res.storageSource };
+    proto.copyIfPresent(storageSource, uploaded, "generation");
+    return storageSource;
   }
 
   // Future behavior: BYO bucket if we're using the Cloud Run API directly because it does not provide a source upload API.
@@ -123,16 +132,18 @@ export async function uploadSourceV2(
     },
   });
   const objectPath = `${source.functionsSourceV2Hash}${path.extname(source.functionsSourceV2!)}`;
-  await gcs.upload(
+  const uploaded = await gcs.upload(
     uploadOpts,
     `${bucketName}/${objectPath}`,
     undefined,
     true /* ignoreQuotaProject */,
   );
-  return {
+  const storageSource: gcfv2.StorageSource = {
     bucket: bucketName,
     object: objectPath,
   };
+  proto.copyIfPresent(storageSource, uploaded, "generation");
+  return storageSource;
 }
 
 async function uploadCodebase(
@@ -160,12 +171,12 @@ async function uploadCodebase(
     }
 
     const cfg = configForCodebase(context.config!, codebase);
-    const label = cfg.source ?? cfg.remoteSource?.dir ?? "remote";
+    const label = cfg.source;
     if (uploads.length) {
       logLabeledSuccess("functions", `${clc.bold(label)} source uploaded successfully`);
     }
-  } catch (err: any) {
-    logWarning(clc.yellow("functions:") + " Upload Error: " + err.message);
+  } catch (err: unknown) {
+    logWarning(`${clc.yellow("functions:")} Upload Error: ${getErrMsg(err)}`);
     throw err;
   }
 }
@@ -191,7 +202,8 @@ export async function deploy(
     await checkHttpIam(context, options, payload);
     const uploads: Promise<void>[] = [];
     for (const [codebase, { wantBackend, haveBackend }] of Object.entries(payload.functions)) {
-      if (shouldUploadBeSkipped(context, wantBackend, haveBackend)) {
+      const compareRuntime = hasConfiguredRuntime(context.config, codebase);
+      if (shouldUploadBeSkipped(context, wantBackend, haveBackend, compareRuntime)) {
         continue;
       }
       const projectNumber = options.projectNumber || (await getProjectNumber(context.projectId));
@@ -202,12 +214,14 @@ export async function deploy(
 }
 
 /**
+ * @param compareRuntime true if firebase.json sets the codebase's runtime, see backend.isUnchanged
  * @return True IFF wantBackend + haveBackend are the same
  */
 export function shouldUploadBeSkipped(
   context: args.Context,
   wantBackend: backend.Backend,
   haveBackend: backend.Backend,
+  compareRuntime = false,
 ): boolean {
   // If function targets are specified by --only flag, assume that function will be deployed
   // and go ahead and upload the source.
@@ -227,11 +241,6 @@ export function shouldUploadBeSkipped(
     if (!haveEndpoint) {
       return false;
     }
-    return (
-      haveEndpoint.hash &&
-      wantEndpoint.hash &&
-      haveEndpoint.hash === wantEndpoint.hash &&
-      haveEndpoint.state === "ACTIVE"
-    );
+    return backend.isUnchanged(wantEndpoint, haveEndpoint, compareRuntime);
   });
 }

@@ -1,6 +1,7 @@
 import { URL, URLSearchParams } from "url";
 import { Readable } from "stream";
 import { ProxyAgent, request } from "undici";
+import type { Dispatcher } from "undici";
 import * as retry from "retry";
 import * as http from "http";
 import * as https from "https";
@@ -56,7 +57,6 @@ interface BaseRequestOptions<T> extends VerbOptions {
   responseType?: "json" | "xml" | "stream" | "arraybuffer" | "blob" | "text" | "unknown";
   redirect?: "error" | "follow" | "manual";
   compress?: boolean;
-  ignoreQuotaProject?: boolean;
 }
 
 interface RequestOptionsWithSignal<T> extends BaseRequestOptions<T> {
@@ -94,12 +94,22 @@ interface ClientHandlingOptions {
   retryMinTimeout?: number;
   /** Maximum timeout between retries. Defaults to 5s. */
   retryMaxTimeout?: number;
+  /** Do not automatically attach the `x-goog-user-project` quota project header. */
+  ignoreQuotaProject?: boolean;
+  /**
+   * Per-request default quota project (`x-goog-user-project`) to use when
+   * `GOOGLE_CLOUD_QUOTA_PROJECT` and an explicit `x-goog-user-project` header
+   * are not set. Takes precedence over the global `defaultQuotaProject` and
+   * shares its `USER_PROJECT_DENIED` session fallback.
+   */
+  defaultQuotaProject?: string;
 }
 
 export type ClientRequestOptions<T> = RequestOptions<T> & ClientVerbOptions;
 
 interface BaseInternalClientRequestOptions {
   headers?: Headers;
+  usedDefaultQuotaProject?: string;
 }
 
 type InternalClientRequestOptions<T> = BaseInternalClientRequestOptions & ClientRequestOptions<T>;
@@ -114,6 +124,85 @@ export type ClientResponse<T> = {
 
 let accessToken = "";
 let refreshToken = "";
+let defaultQuotaProject = "";
+const deniedQuotaProjects = new Set<string>();
+
+/**
+ * Sets the default quota project (`x-goog-user-project` header) for authenticated
+ * API requests when `GOOGLE_CLOUD_QUOTA_PROJECT` is not set and the request does
+ * not specify its own header or `ignoreQuotaProject: true`.
+ * @param projectId project ID or project number. Pass `""` to clear.
+ */
+export function setDefaultQuotaProject(projectId = ""): void {
+  defaultQuotaProject = projectId;
+  if (!projectId) {
+    deniedQuotaProjects.clear();
+  }
+}
+
+/**
+ * Returns true if an HTTP 403 response indicates the caller lacks
+ * `serviceusage.services.use` on the `x-goog-user-project` quota project.
+ */
+export function isUserProjectDeniedError(status: number, body: unknown): boolean {
+  if (status !== 403 || !body) {
+    return false;
+  }
+  if (typeof body === "string") {
+    return body.includes("serviceusage.services.use") || body.includes("USER_PROJECT_DENIED");
+  }
+  if (typeof body !== "object") {
+    return false;
+  }
+  const record = body as Record<string, unknown>;
+  const errObj =
+    record.error && typeof record.error === "object"
+      ? (record.error as Record<string, unknown>)
+      : record;
+  if (Array.isArray(errObj.details)) {
+    for (const detail of errObj.details) {
+      if (
+        detail &&
+        typeof detail === "object" &&
+        (detail as Record<string, unknown>).reason === "USER_PROJECT_DENIED"
+      ) {
+        return true;
+      }
+    }
+  }
+  if (typeof errObj.message === "string") {
+    return (
+      errObj.message.includes("serviceusage.services.use") ||
+      errObj.message.includes("USER_PROJECT_DENIED")
+    );
+  }
+  return false;
+}
+
+/**
+ * Gets the default quota project currently configured for API requests.
+ */
+export function getDefaultQuotaProject(): string {
+  return defaultQuotaProject;
+}
+
+/**
+ * Returns true if the given quota project was previously rejected with
+ * `USER_PROJECT_DENIED` in this session.
+ */
+export function isQuotaProjectDenied(projectId: string): boolean {
+  return deniedQuotaProjects.has(projectId);
+}
+
+/**
+ * Records a quota project as rejected with `USER_PROJECT_DENIED` for the
+ * remainder of this session so subsequent requests omit `x-goog-user-project`.
+ */
+export function markQuotaProjectDenied(projectId: string): void {
+  if (projectId) {
+    deniedQuotaProjects.add(projectId);
+  }
+}
 
 /**
  * Sets the refresh token.
@@ -133,7 +222,7 @@ export function setAccessToken(token = ""): void {
 
 /**
  * Gets a singleton access token
- * @returns An access token
+ * @return An access token
  */
 export async function getAccessToken(): Promise<string> {
   const valid = auth.haveValidTokens(refreshToken, []);
@@ -159,6 +248,81 @@ function proxyURIFromEnv(): string | undefined {
   return uri;
 }
 
+const DEFAULT_PORTS: Readonly<Record<string, number>> = { "http:": 80, "https:": 443 };
+
+/** Removes the brackets around an IPv6 address, e.g. "[::1]" -> "::1". */
+function unbracket(host: string): string {
+  return host.startsWith("[") && host.endsWith("]") ? host.slice(1, -1) : host;
+}
+
+/**
+ * Whether NO_PROXY (or no_proxy) says requests to this URL should skip the
+ * proxy. Entries are separated by commas or whitespace and are matched the way
+ * undici's EnvHttpProxyAgent matches them:
+ *   - "*" bypasses the proxy for every host.
+ *   - "example.com" matches that host exactly.
+ *   - ".example.com" or "*.example.com" matches any subdomain of example.com,
+ *     but not example.com itself (unlike curl).
+ *   - A ":port" suffix limits the entry to that port. Entries with a malformed,
+ *     empty or zero port are ignored.
+ *   - IPv6 addresses may be written with or without brackets ("[::1]:8080", "::1").
+ */
+export function bypassesProxy(
+  url: URL,
+  noProxy = process.env.no_proxy ?? process.env.NO_PROXY,
+): boolean {
+  if (!noProxy) {
+    return false;
+  }
+  const hostname = unbracket(url.hostname.toLowerCase());
+  const port = Number(url.port) || DEFAULT_PORTS[url.protocol] || 0;
+
+  for (const raw of noProxy.split(/[,\s]+/)) {
+    let entry = raw.trim().toLowerCase();
+    if (!entry) {
+      continue;
+    }
+    if (entry === "*") {
+      return true;
+    }
+
+    let entryPort: string | undefined;
+    const bracketed = /^\[([^\]]+)\](?::(.*))?$/.exec(entry);
+    if (bracketed) {
+      entry = bracketed[1];
+      entryPort = bracketed[2];
+    } else if ((entry.match(/:/g) || []).length === 1) {
+      // A single colon separates a port. More than one means a bare IPv6 address.
+      [entry, entryPort] = entry.split(":");
+    }
+    if (entryPort !== undefined) {
+      // Skip entries with a malformed, empty or zero port rather than letting
+      // them match every port on the host.
+      if (!/^\d+$/.test(entryPort) || Number(entryPort) === 0) {
+        continue;
+      }
+      if (Number(entryPort) !== port) {
+        continue;
+      }
+    }
+
+    entry = entry.replace(/^\*/, "");
+    if (entry.startsWith(".") ? hostname.endsWith(entry) : hostname === entry) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/** The proxy to send a request for this URL through, if any. */
+function proxyURIForURL(url: URL): string | undefined {
+  const proxyURI = proxyURIFromEnv();
+  if (!proxyURI || bypassesProxy(url)) {
+    return undefined;
+  }
+  return proxyURI;
+}
+
 // Some networks (and recent Node.js security releases) interact badly with
 // node-fetch's keep-alive handling: a reused/closed keep-alive socket surfaces
 // as an "Invalid response body ...: Premature close" error while the response
@@ -170,6 +334,16 @@ const httpAgentNoKeepAlive = new http.Agent({ keepAlive: false });
 const httpsAgentNoKeepAlive = new https.Agent({ keepAlive: false });
 export function noKeepAliveAgent(parsedURL: URL): http.Agent | https.Agent {
   return parsedURL.protocol === "https:" ? httpsAgentNoKeepAlive : httpAgentNoKeepAlive;
+}
+
+/**
+ * The agent for the GoogleAuth transporter, which fetches OAuth tokens. When a
+ * proxy is set in the environment, this returns undefined so gaxios can route
+ * the request through the proxy: a custom agent makes gaxios skip its proxy
+ * handling, and Node.js does not apply NODE_USE_ENV_PROXY to custom agents.
+ */
+export function authTransporterAgent(): typeof noKeepAliveAgent | undefined {
+  return proxyURIFromEnv() ? undefined : noKeepAliveAgent;
 }
 
 function isPrematureCloseError(err: unknown): boolean {
@@ -196,6 +370,7 @@ export type ClientOptions = {
   urlPrefix: string;
   apiVersion?: string;
   auth?: boolean;
+  ignoreQuotaProject?: boolean;
 };
 
 interface FetchOptions extends RequestInit {
@@ -361,12 +536,21 @@ export class Client {
         reqOptions.headers.set("Content-Type", "application/json");
       }
     }
-    if (
-      !reqOptions.ignoreQuotaProject &&
-      process.env.GOOGLE_CLOUD_QUOTA_PROJECT &&
-      process.env.GOOGLE_CLOUD_QUOTA_PROJECT !== ""
-    ) {
-      reqOptions.headers.set(GOOG_USER_PROJECT_HEADER, process.env.GOOGLE_CLOUD_QUOTA_PROJECT);
+    const ignoreQuotaProject = reqOptions.ignoreQuotaProject ?? this.opts.ignoreQuotaProject;
+    if (!ignoreQuotaProject) {
+      const candidateQuotaProject = reqOptions.defaultQuotaProject || defaultQuotaProject;
+      if (process.env.GOOGLE_CLOUD_QUOTA_PROJECT && process.env.GOOGLE_CLOUD_QUOTA_PROJECT !== "") {
+        reqOptions.headers.set(GOOG_USER_PROJECT_HEADER, process.env.GOOGLE_CLOUD_QUOTA_PROJECT);
+      } else if (
+        this.opts.auth &&
+        !isLocalInsecureRequest(this.opts.urlPrefix) &&
+        candidateQuotaProject &&
+        !deniedQuotaProjects.has(candidateQuotaProject) &&
+        !reqOptions.headers.has(GOOG_USER_PROJECT_HEADER)
+      ) {
+        reqOptions.headers.set(GOOG_USER_PROJECT_HEADER, candidateQuotaProject);
+        reqOptions.usedDefaultQuotaProject = candidateQuotaProject;
+      }
     }
     return reqOptions;
   }
@@ -414,6 +598,7 @@ export class Client {
         fetchURL += `?${queryString}`;
       }
     }
+    const loggedURL = options.skipLog?.queryParams ? this.requestURL(options) : fetchURL;
 
     const fetchOptions: FetchOptions = {
       headers: options.headers,
@@ -421,7 +606,10 @@ export class Client {
       redirect: options.redirect,
     };
 
-    const proxyURI = proxyURIFromEnv();
+    // NO_PROXY is checked once, for the request URL: a redirect to another
+    // host reuses this choice. EnvHttpProxyAgent would check every hop, but
+    // undici 6 prints an "experimental" warning for it on each proxied run.
+    const proxyURI = proxyURIForURL(new URL(fetchURL));
     if (proxyURI) {
       fetchOptions.dispatcher = new ProxyAgent({ uri: proxyURI });
     }
@@ -522,16 +710,19 @@ export class Client {
                 : thrown instanceof Error
                   ? thrown
                   : new Error(thrown);
+            const loggedOptions = options.skipLog?.body
+              ? { ...fetchOptions, body: "[omitted]" }
+              : fetchOptions;
             logger.debug(
-              `*** [apiv2] error from fetch(${fetchURL}, ${JSON.stringify(fetchOptions)}): ${err}`,
+              `*** [apiv2] error from fetch(${loggedURL}, ${JSON.stringify(loggedOptions)}): ${err}`,
             );
             const isAbortError = err.name.includes("AbortError");
             if (isAbortError) {
-              throw new FirebaseError(`Timeout reached making request to ${fetchURL}`, {
+              throw new FirebaseError(`Timeout reached making request to ${loggedURL}`, {
                 original: err,
               });
             }
-            throw new FirebaseError(`Failed to make request to ${fetchURL}`, { original: err });
+            throw new FirebaseError(`Failed to make request to ${loggedURL}`, { original: err });
           } finally {
             // If we succeed or failed, clear the timeout.
             if (reqTimeout) {
@@ -577,12 +768,7 @@ export class Client {
         } catch (err: unknown) {
           // Work around a node-fetch/Node.js keep-alive bug that surfaces as a
           // "Premature close" error: retry the request once without keep-alive.
-          if (
-            !disabledKeepAlive &&
-            bodyReplayable &&
-            !proxyURIFromEnv() &&
-            isPrematureCloseError(err)
-          ) {
+          if (!disabledKeepAlive && bodyReplayable && !proxyURI && isPrematureCloseError(err)) {
             disabledKeepAlive = true;
             fetchOptions.agent = noKeepAliveAgent;
             // Use a fresh Headers instance so we don't mutate the shared options.
@@ -590,7 +776,7 @@ export class Client {
             closeHeaders.set("Connection", "close");
             fetchOptions.headers = closeHeaders;
             logger.debug(
-              `*** [apiv2] retrying ${fetchURL} without keep-alive after a premature close error`,
+              `*** [apiv2] retrying ${loggedURL} without keep-alive after a premature close error`,
             );
             if (operation.retry(err instanceof Error ? err : new Error(`${err}`))) {
               return;
@@ -602,6 +788,26 @@ export class Client {
         this.logResponse(res, body, options);
 
         if (res.status >= 400) {
+          if (options.usedDefaultQuotaProject && isUserProjectDeniedError(res.status, body)) {
+            const deniedProject = options.usedDefaultQuotaProject;
+            deniedQuotaProjects.add(deniedProject);
+            if (bodyReplayable) {
+              logger.debug(
+                `*** [apiv2] ${GOOG_USER_PROJECT_HEADER} (${deniedProject}) was denied ` +
+                  `(missing serviceusage.services.use); retrying without ${GOOG_USER_PROJECT_HEADER} ` +
+                  `and omitting it for subsequent requests in this session.`,
+              );
+              const retryHeaders = new Headers(options.headers);
+              retryHeaders.delete(GOOG_USER_PROJECT_HEADER);
+              return resolve(
+                this.doRequest<ReqT, ResT>({
+                  ...options,
+                  headers: retryHeaders,
+                  usedDefaultQuotaProject: undefined,
+                }),
+              );
+            }
+          }
           if (res.status === 401 && this.opts.auth) {
             // If we get a 401, access token is expired or otherwise invalid.
             // Throw it away and get a new one. We check for validity before using
@@ -613,13 +819,13 @@ export class Client {
             setAccessToken(await getAccessToken());
           }
           if (options.retryCodes?.includes(res.status)) {
-            const err = responseToError({ statusCode: res.status }, body, fetchURL) || undefined;
+            const err = responseToError({ statusCode: res.status }, body, loggedURL) || undefined;
             if (operation.retry(err)) {
               return;
             }
           }
           if (!options.resolveOnHTTPError) {
-            return reject(responseToError({ statusCode: res.status }, body, fetchURL));
+            return reject(responseToError({ statusCode: res.status }, body, loggedURL));
           }
         }
 
@@ -692,7 +898,7 @@ class UndiciResponseCompat {
   readonly body: any;
   readonly ok: boolean;
 
-  constructor(private undiciRes: any) {
+  constructor(undiciRes: Dispatcher.ResponseData) {
     this.status = undiciRes.statusCode;
     this.ok = undiciRes.statusCode >= 200 && undiciRes.statusCode < 300;
     this.headers = new Headers();

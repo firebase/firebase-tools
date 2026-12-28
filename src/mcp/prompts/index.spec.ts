@@ -42,27 +42,24 @@ describe("availablePrompts", () => {
     isBillingEnabled: true,
   };
 
-  it("should return core prompts by default", async () => {
+  it("should return no prompts by default when crashlytics is unavailable", async () => {
     const prompts = await availablePrompts(mockContext, [], []);
-    const corePrompt = prompts.find((p) => p.mcp._meta?.feature === "core");
-    expect(corePrompt).to.exist;
+    expect(prompts).to.be.empty;
   });
 
-  it("should include feature-specific prompts when activeFeatures is provided", async () => {
+  it("should include crashlytics:connect when activeFeatures includes crashlytics", async () => {
     const prompts = await availablePrompts(mockContext, ["crashlytics"]);
 
-    const features = [...new Set(prompts.map((p) => p.mcp._meta?.feature))];
-    expect(features).to.have.members(["core", "crashlytics"]);
+    expect(prompts.map((p) => p.mcp.name)).to.deep.equal(["crashlytics:connect"]);
 
     // getDefaultFeatureAvailabilityCheck execution is deferred/lazy-loaded in prompt.ts
     // Since activeFeatures bypasses checking .isAvailable on the prompt, the stub should NOT be called.
     expect(getDefaultFeatureAvailabilityCheckStub.called).to.be.false;
   });
 
-  it("should not include feature prompts if not in activeFeatures", async () => {
-    const prompts = await availablePrompts(mockContext, [], []);
-    const crashPrompt = prompts.find((p) => p.mcp._meta?.feature === "crashlytics");
-    expect(crashPrompt).to.not.exist;
+  it("should not include crashlytics prompts when activeFeatures excludes crashlytics", async () => {
+    const prompts = await availablePrompts(mockContext, ["core"]);
+    expect(prompts).to.be.empty;
   });
 
   it("should fallback to detectedFeatures if activeFeatures is empty", async () => {
@@ -70,8 +67,7 @@ describe("availablePrompts", () => {
     getDefaultFeatureAvailabilityCheckStub.withArgs("crashlytics").returns(async () => true);
 
     const prompts = await availablePrompts(mockContext, [], ["crashlytics"]);
-    const features = [...new Set(prompts.map((p) => p.mcp._meta?.feature))];
-    expect(features).to.have.members(["core", "crashlytics"]);
+    expect(prompts.map((p) => p.mcp.name)).to.deep.equal(["crashlytics:connect"]);
 
     // Fallback logic calls isAvailable(), which invokes our lazy check, calling getDefault...
     expect(getDefaultFeatureAvailabilityCheckStub.called).to.be.true;

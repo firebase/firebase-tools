@@ -87,13 +87,19 @@ export const RUNTIMES = runtimes({
     friendly: "Node.js 22",
     status: "GA",
     deprecationDate: "2027-04-30",
-    decommissionDate: "2028-10-31",
+    decommissionDate: "2027-10-31",
   },
   nodejs24: {
     friendly: "Node.js 24",
     status: "GA",
     deprecationDate: "2028-04-30",
     decommissionDate: "2028-10-31",
+  },
+  nodejs26: {
+    friendly: "Node.js 26",
+    status: "beta",
+    deprecationDate: "2029-04-30",
+    decommissionDate: "2029-10-31",
   },
   python310: {
     friendly: "Python 3.10",
@@ -124,6 +130,12 @@ export const RUNTIMES = runtimes({
     status: "GA",
     deprecationDate: "2030-10-10",
     decommissionDate: "2031-04-10",
+  },
+  python315: {
+    friendly: "Python 3.15",
+    status: "GA",
+    deprecationDate: "2031-10-10",
+    decommissionDate: "2032-04-10",
   },
   dart3: {
     friendly: "Dart 3",

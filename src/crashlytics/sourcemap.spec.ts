@@ -721,6 +721,85 @@ describe("crashlytics:sourcemap helpers", () => {
       });
     });
 
+    it("should register a source map using the specified location", async () => {
+      const request = mockUploadRequest({
+        mappingFile: "/mock-root/path/to/file.js.map",
+        obfuscatedFilePath: "path/to/file.js",
+        options: mockCommandOptions({
+          app: "1:12345:web:abc",
+          projectRoot: "/mock-root",
+          location: "us-central1",
+        }),
+      });
+
+      const result = await uploadMap(request);
+
+      const expectedUid = utils.murmurHashV3("path/to/file.js");
+      const expectedName = `projects/test-project/locations/us-central1/mappingFiles/${expectedUid}`;
+
+      expect(result).to.be.true;
+      expect(clientPatchStub.callCount).to.equal(1);
+      expect(clientPatchStub.firstCall.args[0]).to.equal(expectedName);
+      expect(clientPatchStub.firstCall.args[1] as unknown).to.deep.equal({
+        name: expectedName,
+        appId: "1:12345:web:abc",
+        version: "1.0.0",
+        obfuscatedFilePath: "/path/to/file.js",
+        fileUri: "gs://test-bucket/1:12345:web:abc-1.0.0-path-to-file.js.zip",
+      });
+    });
+
+    it("should use the specified location for list, delete, and retry on 400 already exists error", async () => {
+      const legacyName = "projects/test-project/locations/us-central1/mappingFiles/legacy-uid-999";
+      const clientGetStub = sandbox.stub(Client.prototype, "get").resolves({
+        status: 200,
+        response: {} as unknown as ClientResponse<unknown>["response"],
+        body: {
+          mappingFiles: [
+            {
+              name: legacyName,
+              obfuscatedFilePath: "/path/to/file.js",
+            },
+          ],
+        },
+      } as unknown as ClientResponse<unknown>);
+      const clientDeleteStub = sandbox.stub(Client.prototype, "delete").resolves({
+        status: 200,
+        response: {} as unknown as ClientResponse<unknown>["response"],
+        body: {},
+      } as unknown as ClientResponse<unknown>);
+
+      clientPatchStub.onFirstCall().rejects(
+        new FirebaseError("A mapping file with this file name already exists.", {
+          status: 400,
+        }),
+      );
+      clientPatchStub.onSecondCall().resolves({
+        status: 200,
+        response: {} as unknown as ClientResponse<unknown>["response"],
+        body: {},
+      } as unknown as ClientResponse<unknown>);
+
+      const request = mockUploadRequest({
+        options: mockCommandOptions({
+          app: "1:12345:web:abc",
+          location: "us-central1",
+        }),
+      });
+      const result = await uploadMap(request);
+
+      const expectedUid = utils.murmurHashV3("path/to/file.js");
+      const expectedName = `projects/test-project/locations/us-central1/mappingFiles/${expectedUid}`;
+
+      expect(result).to.be.true;
+      expect(clientGetStub.firstCall.args).to.deep.equal([
+        "projects/test-project/locations/us-central1/mappingFiles",
+        { queryParams: {} },
+      ]);
+      expect(clientDeleteStub.firstCall.args[0]).to.equal(legacyName);
+      expect(clientPatchStub.secondCall.args[0]).to.equal(expectedName);
+    });
+
     it("should generate the same mappingFile UID across different appVersions for the same obfuscatedPath", async () => {
       const requestV1 = mockUploadRequest({
         mappingFile: "/mock-root/path/to/file.js.map",
@@ -1222,7 +1301,7 @@ describe("crashlytics:sourcemap helpers", () => {
       expect(
         clientDeleteStub
           .getCalls()
-          .map((call) => call.args[0] as string)
+          .map((call) => call.args[0])
           .sort(),
       ).to.deep.equal([
         "projects/test-project/locations/global/mappingFiles/legacy-uid-1",
@@ -1295,6 +1374,104 @@ describe("crashlytics:sourcemap helpers", () => {
         "projects/test-project/locations/global/mappingFiles/legacy-uid-1",
       );
       expect(clientPatchStub.callCount).to.equal(3);
+    });
+
+    it("should delete successfully uploaded map files when clean option is true", async () => {
+      const map1 = tmp.fileSync({ postfix: ".js.map" });
+      const map2 = tmp.fileSync({ postfix: ".js.map" });
+      fs.writeFileSync(map1.name, "{}");
+      fs.writeFileSync(map2.name, "{}");
+      tempFiles.push(map1, map2);
+
+      const mappings = [
+        { mapFilePath: map1.name, obfuscatedFilePath: "file1.js" },
+        { mapFilePath: map2.name, obfuscatedFilePath: "file2.js" },
+      ];
+      const request = {
+        projectId: "test-project",
+        bucketName: "test-bucket",
+        appVersion: "1.0.0",
+        options: mockCommandOptions({
+          app: "1:12345:web:abc",
+          clean: true,
+        }),
+      };
+
+      const result = await uploadSourceMaps(mappings, request);
+
+      expect(result).to.deep.equal({
+        successCount: 2,
+        failedFiles: [],
+      });
+      expect(fs.existsSync(map1.name)).to.be.false;
+      expect(fs.existsSync(map2.name)).to.be.false;
+    });
+
+    it("should only delete successfully uploaded map files and preserve failed map files when clean option is true", async () => {
+      const map1 = tmp.fileSync({ postfix: ".js.map" });
+      const map2 = tmp.fileSync({ postfix: ".js.map" });
+      fs.writeFileSync(map1.name, "{}");
+      fs.writeFileSync(map2.name, "{}");
+      tempFiles.push(map1, map2);
+
+      const mappings = [
+        { mapFilePath: map1.name, obfuscatedFilePath: "file1.js" },
+        { mapFilePath: map2.name, obfuscatedFilePath: "file2.js" },
+      ];
+      const request = {
+        projectId: "test-project",
+        bucketName: "test-bucket",
+        appVersion: "1.0.0",
+        options: mockCommandOptions({
+          app: "1:12345:web:abc",
+          clean: true,
+          retryDelay: 1,
+        }),
+      };
+
+      uploadObjectStub.callsFake((source: { file: string }, bucketName: string) => {
+        if (source.file.includes("file2.js")) {
+          return Promise.reject(new Error("permanent upload error"));
+        }
+        return Promise.resolve({
+          bucket: bucketName,
+          object: source.file,
+          generation: "123",
+        });
+      });
+
+      const result = await uploadSourceMaps(mappings, request);
+
+      expect(result).to.deep.equal({
+        successCount: 1,
+        failedFiles: [map2.name],
+      });
+      expect(fs.existsSync(map1.name)).to.be.false;
+      expect(fs.existsSync(map2.name)).to.be.true;
+    });
+
+    it("should not delete uploaded map files when clean option is false or omitted", async () => {
+      const map1 = tmp.fileSync({ postfix: ".js.map" });
+      fs.writeFileSync(map1.name, "{}");
+      tempFiles.push(map1);
+
+      const mappings = [{ mapFilePath: map1.name, obfuscatedFilePath: "file1.js" }];
+      const request = {
+        projectId: "test-project",
+        bucketName: "test-bucket",
+        appVersion: "1.0.0",
+        options: mockCommandOptions({
+          app: "1:12345:web:abc",
+        }),
+      };
+
+      const result = await uploadSourceMaps(mappings, request);
+
+      expect(result).to.deep.equal({
+        successCount: 1,
+        failedFiles: [],
+      });
+      expect(fs.existsSync(map1.name)).to.be.true;
     });
   });
 });

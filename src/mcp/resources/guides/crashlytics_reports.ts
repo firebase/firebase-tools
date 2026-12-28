@@ -3,74 +3,36 @@ import { resource } from "../../resource";
 const RESOURCE_CONTENT = `
 ### Crashlytics Reports
 
-Aggregate metrics for all of the events sent to Crashlytics are available as reports. 
-The following reports are available for all Crashlytics applications.
+Aggregate metrics for all of the events sent to Crashlytics are available as reports.
 
-  - name: "topIssues"
-    display_name: "Top Issues"
-    usage: |
-      Counts events and distinct impacted users, grouped by issue.
-      Issue groups are sorted by event count, in descending order.
+### Useful Reports
 
-  - name: "topVersions"
-    display_name: "Top Versions"
-    usage: |
-      Counts events, grouped by app version.
-      Versions are sorted by event count, in descending order.
+  * The "appSummary" report provides overall app health metrics, including crash-free users and crash-free sessions percentages. 
+    Combine it with \`granularity\` (such as \`TIME_GRANULARITY_DAY\` or \`TIME_GRANULARITY_HOUR\`) to analyze stability trends over time.
+  
+  * The "releaseVersions" report groups metrics by the latest semantic release versions, making it ideal for comparing adoption and crash-free rates across recent releases.
+  
+  * The "topIssues" report is comparable to the default view on the Crashlytics web dashboard. 
+    Use this report to prioritize which issues are impacting the most users.
+    Apply appropriate filters for time interval based on the user's query. 
+    Report responses grouped by issue will include a sample event URI. 
+    Use the "crashlytics_batch_get_events" tool to fetch the complete record for any sample event.
+    When investigating an issue, use the appropriate top devices and top operating systems reports to understand what systems are impacted by the problem. 
+    Pass the "issueId" in the filter to narrow any report to a specific issue.
 
-  - name: "topOperatingSystems"
-    display_name: "Top Operating Systems"
-    usage: |
-      Counts events, grouped by device operating systems and their versions.
-      Operating systems are sorted by event count, in descending order.
-
-Mobile apps have the following report available:
-
-    - name: "topVariants"
-    display_name: "Top Variants"
-    usage: |
-      Counts events and distinct impacted users, grouped by issue variant.
-      Issue variant groups are sorted by event count, in descending order.
-    required: |
-      An issue filter including an issue id is required.
-
-Mobile apps also have one of the following reports available, depending on the platform.
-
-  - name: "topAndroidDevices"
-    display_name: "Top Android Devices"
-    usage: |
-      Counts events, grouped by android device.
-      Devices are sorted by event count, in descending order.
-
-  - name: "topAppleDevices"
-    display_name: "Top Apple Devices"
-    usage:
-      Counts events, grouped by operating system and Apple device.
-      Devices are sorted by event count, in descending order.
-
-Web apps have the following additional reports available.
-
-  - name: "topBrowsers"
-    display_name: "Top Browsers"
-    usage: |
-      Counts events, grouped by browser.
-      Browsers are sorted by event count, in descending order.
-    required: |
-      An issue filter including an issue id is required.
-
-  - name: "webMetrics"
-    display_name: "Web Metrics"
-    usage: |
-      Counts events and distinct impacted users, grouped by error type.
-      Error types are sorted by event count, in descending order.
+Agents can retrieve a full list of available reports by passing an empty report name.
 
 Report responses contain the following metrics:
 
   - eventsCount: the number of events matching
-  - impactedUsers: the number of distinct end users in all the matching events
-  - sessionsCount: the number of distinct sessions in all the matching events. Only available for web apps.
+  - impactedUsersCount: the number of distinct end users in all the matching events
+  - impactedSessionsCount: the number of distinct sessions in all the matching events
+  - totalUsersCount: the total number of distinct active users
+  - totalSessionsCount: the total number of distinct active sessions
+  - crashFreeUsersPercentage: percentage of crash-free users (mobile only)
+  - crashFreeSessionsPercentage: percentage of crash-free sessions (mobile only)
 
-Report responses are always grouped by one of the following dimensions:
+Report responses are grouped by one of the following dimensions (or cover the entire app for \`appSummary\`):
 
   - app version
   - issue
@@ -78,13 +40,22 @@ Report responses are always grouped by one of the following dimensions:
   - operating system
   - mobile device type (mobile only)
   - browser (web only)
-  - error type (web only)
+  - custom key (via \`topCustomKeys\`, web only)
+
+### Time Granularity
+
+The \`granularity\` parameter controls how metrics are bucketed over the requested time interval:
+
+  * \`TIME_GRANULARITY_NONE\`: Returns a single aggregated interval covering the entire requested time range (default when \`granularity\` is omitted).
+  * \`TIME_GRANULARITY_HOUR\`: Returns one metrics entry per hour across the requested time range.
+  * \`TIME_GRANULARITY_DAY\`: Returns one metrics entry per day across the requested time range.
 
 ### Filters
 
 When setting report filters adhere to the following instructions.
 
   * Issue Filtering:
+    * \`filter.issueId\` is required for the \`topVariants\`, \`topBrowsers\`, and \`topCustomKeys\` reports (as well as \`crashlytics_list_events\`), not supported for \`topIssues\`, and optional for all other reports.
     * For mobile apps, use the \`issueErrorTypes\` field to focus on events of different fatalities:
       * FATAL: native crashes, which caused the app to exit.
       * NON_FATAL: uncaught or manually reported exceptions, which did not crash the app.
@@ -102,13 +73,23 @@ When setting report filters adhere to the following instructions.
       * Operating System: 'os (version)'
       * App Version: 'version (build)'
 
-### Useful Reports
+### Custom Keys
 
-  * The "topIssues" report is comparable to the default view on the Crashlytics web dashboard. Use this report first to prioritize which issues are impacting the most users. Apply appropriate filters for time interval based on the user's query.
+  * **\`topCustomKeys\` Report (web only):**
+    * Groups event counts by custom key-value pairs (\`customAttribute.key\` and \`customAttribute.value\`) attached to events for an issue.
+    * Requires \`filter.issueId\` to be set to the target issue ID.
+    * On mobile apps, inspect custom keys on sample events via \`crashlytics_batch_get_events\` or \`crashlytics_list_events\` instead.
 
-  * Report responses grouped by issue will include a sample event URI. Use the "crashlytics_batch_get_events" tool to fetch the complete record for any sample event.
-  
-  * When investigating an issue, use the appropriate top devices and top operating systems reports to understand what systems are impacted by the problem. Pass the "issueId" in the filter to narrow any report to a specific issue.
+  * **Custom-Key Filtering (\`filterExpression\`):**
+    * Filter events by custom keys using AIP-160 syntax on \`custom_keys.<key>\`:
+      * Exact value match: \`custom_keys.env = "prod"\`
+      * Key presence (any value): \`custom_keys.experiment_id:*\`
+      * \`AND\` across different keys: \`custom_keys.env = "prod" AND custom_keys.role = "admin"\`
+      * \`OR\` within a single key: \`custom_keys.env = "prod" OR custom_keys.env = "staging"\` (\`OR\` is only supported between values of the same key)
+    * **Platform & Report Support:**
+      * For \`crashlytics_get_report\`, \`filterExpression\` is **only supported on web apps** (except \`topIssues\`, which does not support \`filterExpression\`); check the report's \`usage\` description to see whether a report supports \`filterExpression\`.
+      * For \`crashlytics_list_events\`, \`filterExpression\` is supported across platforms (and \`filter.issueId\` is always required).
+      * Web reports do not include crash-free percentage metrics (\`crashFreeUsersPercentage\` and \`crashFreeSessionsPercentage\` are mobile only).
 
 ### How to Display Issues
 

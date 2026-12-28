@@ -3,8 +3,7 @@ import { tool } from "../../tool";
 import { checkFeatureActive, mcpError, toContent } from "../../util";
 import { testRuleset } from "../../../gcp/rules";
 import { resolve } from "path";
-import { Client } from "../../../apiv2";
-import { updateRulesWithClient } from "../../../rtdb";
+import { updateRules } from "../../../rtdb";
 import { getErrMsg } from "../../../error";
 import { getDefaultDatabaseInstance } from "../../../getDefaultDatabaseInstance";
 import { McpContext } from "../../types";
@@ -129,12 +128,21 @@ export const validate_security_rules = tool(
     }
 
     if (type === "rtdb") {
-      const dbUrl = await getDefaultDatabaseInstance(projectId);
-      const client = new Client({ urlPrefix: dbUrl });
+      let instance: string;
       try {
-        await updateRulesWithClient(client, source, { dryRun: true });
+        instance = await getDefaultDatabaseInstance(projectId);
       } catch (e: unknown) {
-        host.logger.debug(`failed to validate rules at url ${dbUrl}`);
+        return mcpError(
+          `Failed to look up the default Realtime Database instance: ${getErrMsg(e)}`,
+        );
+      }
+      if (!instance) {
+        return mcpError(`No default Realtime Database instance found for project ${projectId}`);
+      }
+      try {
+        await updateRules(projectId, instance, rulesSourceContent, { dryRun: true });
+      } catch (e: unknown) {
+        host.logger.debug(`failed to validate rules for instance ${instance}`);
         // TODO: This really should only return an MCP error if we couldn't validate
         // If the rules are invalid, we should return that as content
         return mcpError(getErrMsg(e));

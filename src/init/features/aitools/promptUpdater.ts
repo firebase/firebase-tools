@@ -33,7 +33,7 @@ function calculateHash(content: string): string {
  * Generate Firebase prompt section with proper hash
  * @param enabledFeatures - Firebase features to include (functions, firestore, etc.)
  * @param options.customContent - Custom content to wrap instead of actual prompts (e.g., file references)
- * @returns Firebase section with hash and either actual prompts or custom content
+ * @return Firebase section with hash and either actual prompts or custom content
  */
 export function generatePromptSection(
   enabledFeatures: string[],
@@ -108,10 +108,11 @@ export async function updateFirebaseSection(
     finalContent = options?.header ? `${options.header}\n\n${newSection}` : newSection;
   } else if (match) {
     // Replace existing section
+    const start = match.index!;
     finalContent =
-      currentContent.substring(0, match.index!) +
+      currentContent.substring(0, start) +
       newSection +
-      currentContent.substring(match.index! + match[0].length);
+      currentContent.substring(start + match[0].length);
   } else {
     // Append to existing file
     const separator = currentContent.endsWith("\n") ? "\n" : "\n\n";

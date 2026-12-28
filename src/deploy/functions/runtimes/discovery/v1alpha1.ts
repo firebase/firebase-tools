@@ -97,7 +97,6 @@ export type WireLifecycleHook = {
     params?: unknown;
   };
   http?: {
-    url?: string;
     function?: string;
     method?: string;
     headers?: Record<string, string>;
@@ -164,26 +163,15 @@ export function buildFromV1Alpha1(
       if (!hook || typeof hook !== "object") {
         throw new FirebaseError(`Invalid lifecycle hook configuration for "${id}".`);
       }
-      if (hook.task) {
-        if (typeof hook.task.function !== "string" || !hook.task.function) {
-          throw new FirebaseError(
-            `Invalid target "${hook.task.function || ""}" for lifecycle hook "${id}"`,
-          );
-        }
-      } else if (hook.call) {
-        if (typeof hook.call.function !== "string" || !hook.call.function) {
-          throw new FirebaseError(
-            `Invalid target "${hook.call.function || ""}" for lifecycle hook "${id}"`,
-          );
-        }
-      } else if (hook.http) {
-        const target = hook.http.url || hook.http.function;
-        if (typeof target !== "string" || !target) {
-          throw new FirebaseError(`Invalid target "${target || ""}" for lifecycle hook "${id}"`);
-        }
-      } else {
+      const action = hook.task ?? hook.call ?? hook.http;
+      if (!action) {
         throw new FirebaseError(
           `No action (task, call, or http) specified for lifecycle hook "${id}"`,
+        );
+      }
+      if (typeof action.function !== "string" || !action.function) {
+        throw new FirebaseError(
+          `Invalid target "${action.function || ""}" for lifecycle hook "${id}"`,
         );
       }
 
@@ -194,7 +182,7 @@ export function buildFromV1Alpha1(
 }
 
 const ROLE_REGEX =
-  /^(roles\/[a-zA-Z0-9_\.\-]+|projects\/[a-zA-Z0-9\-]+\/roles\/[a-zA-Z0-9_\.\-]+|organizations\/[0-9]+\/roles\/[a-zA-Z0-9_\.\-]+)$/;
+  /^(roles\/[a-zA-Z0-9_.-]+|projects\/[a-zA-Z0-9-]+\/roles\/[a-zA-Z0-9_.-]+|organizations\/[0-9]+\/roles\/[a-zA-Z0-9_.-]+)$/;
 
 function parseRequiredRoles(manifest: WireManifest): string[] {
   const roles: string[] = manifest.requiredRoles || [];

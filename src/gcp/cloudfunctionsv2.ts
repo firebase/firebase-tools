@@ -47,23 +47,30 @@ export type RetryPolicy =
   | "RETRY_POLICY_DO_NOT_RETRY"
   | "RETRY_POLICY_RETRY";
 
+export interface SourceProvenance {
+  resolvedStorageSource?: StorageSource;
+  resolvedRepoSource?: RepoSource;
+  gitUri?: string;
+}
+
 /** Settings for building a container out of the customer source. */
 export interface BuildConfig {
   runtime?: supported.Runtime;
   entryPoint: string;
-  source: Source;
+  source?: Source;
   sourceToken?: string;
   environmentVariables: Record<string, string>;
 
   // Output only
   build?: string;
   workerPool?: string;
+  sourceProvenance?: SourceProvenance;
 }
 
 export interface StorageSource {
   bucket: string;
   object: string;
-  generation?: number;
+  generation?: string;
 }
 
 export interface RepoSource {
@@ -330,19 +337,6 @@ export async function createFunction(cloudFunction: InputCloudFunction): Promise
 }
 
 /**
- * Gets the definition of a Cloud Function
- */
-export async function getFunction(
-  projectId: string,
-  location: string,
-  functionId: string,
-): Promise<OutputCloudFunction> {
-  const name = `projects/${projectId}/locations/${location}/functions/${functionId}`;
-  const res = await client.get<OutputCloudFunction>(name);
-  return res.body;
-}
-
-/**
  *  List all functions in all regions
  *  Customers should generally use backend.existingBackend and backend.checkAvailability.
  */
@@ -399,13 +393,15 @@ export async function updateFunction(cloudFunction: InputCloudFunction): Promise
     LOG_EXECUTION_ID: "true",
   };
   // Keys in labels and environmentVariables and secretEnvironmentVariables are user defined, so we don't recurse
-  // for field masks.
+  // for field masks. Don't recurse into buildConfig.source so that storageSource (including generation) is
+  // replaced atomically rather than leaving a stale generation on the server.
   const fieldMasks = proto.fieldMasks(
     cloudFunction,
     /* doNotRecurseIn...=*/ "labels",
     "serviceConfig.environmentVariables",
     "serviceConfig.secretEnvironmentVariables",
     "buildConfig.environmentVariables",
+    "buildConfig.source",
   );
 
   try {
@@ -458,14 +454,17 @@ export function functionFromEndpoint(endpoint: backend.Endpoint): InputCloudFunc
     buildConfig: {
       runtime: endpoint.runtime || undefined,
       entryPoint: endpoint.entryPoint,
-      source: {
-        storageSource: endpoint.source?.storageSource,
-      },
       // We don't use build environment variables,
       environmentVariables: {},
     },
     serviceConfig: {},
   };
+
+  // Avoid proto.copyIfPresent here: endpointFromFunction() can leave { source: undefined } as an own
+  // property, which proto.fieldMasks would treat as an explicit clear of buildConfig.source.
+  if (endpoint.source) {
+    gcfFunction.buildConfig.source = endpoint.source;
+  }
 
   proto.copyIfPresent(gcfFunction, endpoint, "labels");
   proto.copyIfPresent(
@@ -724,6 +723,26 @@ export function endpointFromFunction(gcfFunction: OutputCloudFunction): backend.
     logger.debug("GCFv2 function has a deprecated runtime:", JSON.stringify(gcfFunction, null, 2));
   }
 
+  let source = gcfFunction.buildConfig?.source;
+  const storageSource = source?.storageSource;
+  const resolvedStorageSource = gcfFunction.buildConfig?.sourceProvenance?.resolvedStorageSource;
+  if (
+    storageSource &&
+    (!storageSource.generation || storageSource.generation === "0") &&
+    resolvedStorageSource?.generation &&
+    resolvedStorageSource.generation !== "0" &&
+    resolvedStorageSource.bucket === storageSource.bucket &&
+    resolvedStorageSource.object === storageSource.object
+  ) {
+    source = {
+      ...source,
+      storageSource: {
+        ...storageSource,
+        generation: resolvedStorageSource.generation,
+      },
+    };
+  }
+
   const endpoint: backend.Endpoint = {
     platform: "gcfv2",
     id,
@@ -732,7 +751,7 @@ export function endpointFromFunction(gcfFunction: OutputCloudFunction): backend.
     ...trigger,
     entryPoint: gcfFunction.buildConfig?.entryPoint || "",
     runtime: gcfFunction.buildConfig?.runtime || undefined,
-    source: gcfFunction.buildConfig?.source,
+    source,
   };
   if (gcfFunction.serviceConfig) {
     proto.copyIfPresent(

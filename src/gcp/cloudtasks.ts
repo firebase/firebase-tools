@@ -34,10 +34,6 @@ export interface RetryConfig {
   maxDoublings?: number | null;
 }
 
-export interface StackdriverLoggingConfig {
-  samplingRatio: number;
-}
-
 export type State = "RUNNING" | "PAUSED" | "DISABLED";
 
 export interface Queue {
@@ -156,11 +152,6 @@ export async function purgeQueue(name: string): Promise<void> {
   await client.post(`${name}:purge`);
 }
 
-/** Deletes a queue with a given name. */
-export async function deleteQueue(name: string): Promise<void> {
-  await client.delete(name);
-}
-
 export interface Task {
   httpRequest: {
     url: string;
@@ -241,6 +232,17 @@ export async function setEnqueuer(
       throw err;
     }
   }
+}
+
+const QUEUE_ID_REGEX = /^[a-zA-Z0-9-]{1,100}$/;
+
+/**
+ * Whether a string is a legal Cloud Tasks queue ID.
+ * Notably narrower than a Cloud Functions function name, which also permits underscores.
+ * https://cloud.google.com/tasks/docs/reference/rest/v2/projects.locations.queues#Queue
+ */
+export function isValidQueueId(id: string): boolean {
+  return QUEUE_ID_REGEX.test(id);
 }
 
 /** The name of the Task Queue we will use for this endpoint. */

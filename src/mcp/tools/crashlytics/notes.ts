@@ -58,7 +58,8 @@ export const list_notes = tool(
     if (!appId) return mcpError(`Must specify 'appId' parameter.`);
     if (!issueId) return mcpError(`Must specify 'issueId' parameter.`);
 
-    return toContent(await listNotes(appId, issueId, pageSize));
+    const response = await listNotes(appId, issueId, pageSize);
+    return toContent(response.notes || []);
   },
 );
 

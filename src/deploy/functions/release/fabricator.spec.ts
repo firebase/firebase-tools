@@ -59,6 +59,7 @@ describe("Fabricator", () => {
     scheduler.jobFromEndpoint.restore();
     tasks.queueFromEndpoint.restore();
     tasks.queueNameForEndpoint.restore();
+    tasks.isValidQueueId.restore();
     runv2.serviceFromEndpoint.restore();
     gcf.createFunction.rejects(new Error("unexpected gcf.createFunction"));
     gcf.updateFunction.rejects(new Error("unexpected gcf.updateFunction"));
@@ -94,7 +95,6 @@ describe("Fabricator", () => {
     tasks.createQueue.rejects(new Error("unexpected tasks.createQueue"));
     tasks.updateQueue.rejects(new Error("unexpected tasks.updateQueue"));
     tasks.disableQueue.rejects(new Error("unexpected tasks.disableQueue"));
-    tasks.deleteQueue.rejects(new Error("unexpected tasks.deleteQueue"));
     tasks.setEnqueuer.rejects(new Error("unexpected tasks.setEnqueuer"));
     tasks.setIamPolicy.rejects(new Error("unexpected tasks.setIamPolicy"));
     tasks.getIamPolicy.rejects(new Error("unexpected tasks.getIamPolicy"));
@@ -114,7 +114,7 @@ describe("Fabricator", () => {
   const storage: gcfNSV2.StorageSource = {
     bucket: "bucket",
     object: "object",
-    generation: 42,
+    generation: "42",
   };
   const ctorArgs: fabricator.FabricatorArgs = {
     executor: new executor.InlineExecutor(),
@@ -950,6 +950,13 @@ describe("Fabricator", () => {
 
       await fab.createV2Function(ep, new scraper.SourceTokenScraper());
       expect(run.setInvokerCreate).to.not.have.been.called;
+      expect(gcfv2.createFunction).to.have.been.calledWithMatch({
+        buildConfig: {
+          source: {
+            storageSource: storage,
+          },
+        },
+      });
     });
   });
 
@@ -1072,6 +1079,48 @@ describe("Fabricator", () => {
 
       await fab.updateV2Function(ep, new scraper.SourceTokenScraper());
       expect(run.setInvokerUpdate).to.not.have.been.called;
+      expect(gcfv2.updateFunction).to.have.been.calledWithMatch({
+        buildConfig: {
+          source: {
+            storageSource: storage,
+          },
+        },
+      });
+    });
+
+    it("sets the create-time public invoker when finishing a failed create", async () => {
+      gcfv2.updateFunction.resolves({ name: "op", done: false });
+      poller.pollOperation.resolves({ serviceConfig: { service: "service" } });
+      run.setInvokerCreate.resolves();
+      const ep = endpoint({ httpsTrigger: {} }, { platform: "gcfv2" });
+
+      await fab.updateV2Function(ep, new scraper.SourceTokenScraper(), true);
+      expect(run.setInvokerCreate).to.have.been.calledOnceWithExactly(ep.project, "service", [
+        "public",
+      ]);
+      expect(run.setInvokerUpdate).to.not.have.been.called;
+    });
+
+    it("leaves a private function private when finishing a failed create", async () => {
+      gcfv2.updateFunction.resolves({ name: "op", done: false });
+      poller.pollOperation.resolves({ serviceConfig: { service: "service" } });
+      const ep = endpoint({ httpsTrigger: { invoker: ["private"] } }, { platform: "gcfv2" });
+
+      await fab.updateV2Function(ep, new scraper.SourceTokenScraper(), true);
+      expect(run.setInvokerCreate).to.not.have.been.called;
+      expect(run.setInvokerUpdate).to.not.have.been.called;
+    });
+
+    it("makes a callable public when finishing a failed create", async () => {
+      gcfv2.updateFunction.resolves({ name: "op", done: false });
+      poller.pollOperation.resolves({ serviceConfig: { service: "service" } });
+      run.setInvokerCreate.resolves();
+      const ep = endpoint({ callableTrigger: {} }, { platform: "gcfv2" });
+
+      await fab.updateV2Function(ep, new scraper.SourceTokenScraper(), true);
+      expect(run.setInvokerCreate).to.have.been.calledOnceWithExactly(ep.project, "service", [
+        "public",
+      ]);
     });
 
     it("updates invoker to public on Node updates when explicitly null", async () => {
@@ -1095,6 +1144,13 @@ describe("Fabricator", () => {
 
       await fab.updateV2Function(ep, new scraper.SourceTokenScraper());
       expect(run.setInvokerUpdate).to.not.have.been.called;
+      expect(gcfv2.updateFunction).to.have.been.calledWithMatch({
+        buildConfig: {
+          source: {
+            storageSource: storage,
+          },
+        },
+      });
     });
 
     it("tries to grab new token on abort", async () => {
@@ -1285,6 +1341,59 @@ describe("Fabricator", () => {
         "delete schedule",
       );
     });
+
+    describe("when Cloud Scheduler rejects the region", () => {
+      const northEp = { ...ep, project: "project", region: "europe-north1" };
+      const invalidLocation = new FirebaseError(
+        "Location 'europe-north1' is not a valid location. Use ListLocations to list valid locations.",
+        { status: 400 },
+      );
+
+      it("ignores the 400 when Cloud Scheduler does not support the region", async () => {
+        scheduler.deleteJob.rejects(invalidLocation);
+        scheduler.listLocations.resolves(["us-central1", "europe-west9"]);
+
+        await expect(fab.deleteScheduleV2(northEp)).to.eventually.be.fulfilled;
+        expect(scheduler.listLocations).to.have.been.calledOnceWithExactly("project");
+      });
+
+      it("wraps the 400 when Cloud Scheduler supports the region", async () => {
+        scheduler.deleteJob.rejects(invalidLocation);
+        scheduler.listLocations.resolves(["us-central1", "europe-north1"]);
+
+        await expect(fab.deleteScheduleV2(northEp)).to.eventually.be.rejectedWith(
+          reporter.DeploymentError,
+          "delete schedule",
+        );
+      });
+
+      it("wraps the 400 when the regions can't be listed", async () => {
+        scheduler.deleteJob.rejects(invalidLocation);
+        scheduler.listLocations.rejects(new FirebaseError("Permission denied.", { status: 403 }));
+
+        await expect(fab.deleteScheduleV2(northEp)).to.eventually.be.rejectedWith(
+          reporter.DeploymentError,
+          "delete schedule",
+        );
+      });
+
+      it("wraps the 400 when no regions are listed", async () => {
+        scheduler.deleteJob.rejects(invalidLocation);
+        scheduler.listLocations.resolves([]);
+
+        await expect(fab.deleteScheduleV2(northEp)).to.eventually.be.rejectedWith(
+          reporter.DeploymentError,
+          "delete schedule",
+        );
+      });
+
+      it("does not list regions for errors other than 400", async () => {
+        scheduler.deleteJob.rejects(new FirebaseError("Permission denied.", { status: 403 }));
+
+        await expect(fab.deleteScheduleV2(northEp)).to.eventually.be.rejected;
+        expect(scheduler.listLocations).to.not.have.been.called;
+      });
+    });
   });
 
   describe("upsertTaskQueue", () => {
@@ -1342,6 +1451,13 @@ describe("Fabricator", () => {
       tasks.disableQueue.resolves();
       await fab.disableTaskQueue(ep);
       expect(tasks.disableQueue).to.have.been.calledWith(tasks.queueNameForEndpoint(ep));
+    });
+
+    it("skips ids that cannot be queue ids", async () => {
+      const ep = endpoint({ taskQueueTrigger: {} }, { id: "dummy_function" }) as backend.Endpoint &
+        backend.TaskQueueTriggered;
+      await fab.disableTaskQueue(ep);
+      expect(tasks.disableQueue).to.not.have.been.called;
     });
 
     it("wraps errors", async () => {
@@ -1601,6 +1717,21 @@ describe("Fabricator", () => {
       expect(updateV2Function).is.calledOnce;
       expect(setTrigger).is.calledOnce;
       expect(setTrigger).is.calledAfter(updateV2Function);
+    });
+
+    it("tells updateV2Function when it is finishing a failed create", async () => {
+      const ep = endpoint({ httpsTrigger: {} }, { platform: "gcfv2" });
+      sinon.stub(fab, "setTrigger").resolves();
+      const updateV2Function = sinon.stub(fab, "updateV2Function");
+      updateV2Function.resolves();
+      const scraperV2 = new scraper.SourceTokenScraper();
+
+      await fab.updateEndpoint(
+        { endpoint: ep, failedCreate: true },
+        new scraper.SourceTokenScraper(),
+        scraperV2,
+      );
+      expect(updateV2Function).to.have.been.calledOnceWithExactly(ep, scraperV2, true);
     });
 
     it("aborts for failures midway", async () => {
@@ -2174,6 +2305,32 @@ describe("Fabricator", () => {
 
       expect(run.setInvokerCreate).to.not.have.been.called;
     });
+
+    it("omits generation from cloudStorageSource when absent", async () => {
+      runv2.createService.resolves({ uri: "https://service", name: "service" } as any);
+      run.setInvokerCreate.resolves();
+      const fabWithoutGeneration = new fabricator.Fabricator({
+        ...ctorArgs,
+        sources: {
+          default: {
+            sourceUrl: "https://example.com",
+            storage: { bucket: "bucket", object: "object" },
+          },
+        },
+      });
+
+      const ep = endpoint({ httpsTrigger: {} }, { platform: "run" });
+      await fabWithoutGeneration.createRunFunction(ep);
+
+      const serviceArg = runv2.createService.firstCall.args[3];
+      const cloudStorageSource =
+        serviceArg.template.containers?.[0]?.sourceCode?.cloudStorageSource;
+      expect(cloudStorageSource).to.deep.equal({
+        bucket: "bucket",
+        object: "object",
+      });
+      expect(cloudStorageSource).to.not.have.property("generation");
+    });
   });
 
   describe("updateRunFunction", () => {
@@ -2202,6 +2359,13 @@ describe("Fabricator", () => {
             containers: [
               sinon.match({
                 baseImageUri: "gcr.io/base-v2",
+                sourceCode: {
+                  cloudStorageSource: {
+                    bucket: "bucket",
+                    object: "object",
+                    generation: "42",
+                  },
+                },
               }),
             ],
           },
@@ -2259,6 +2423,32 @@ describe("Fabricator", () => {
       expect(run.setInvokerUpdate).to.have.been.calledWith(ep.project, sinon.match.string, [
         "private",
       ]);
+    });
+
+    it("omits generation from cloudStorageSource when absent", async () => {
+      runv2.updateService.resolves({ uri: "https://service", name: "service" } as any);
+      run.setInvokerUpdate.resolves();
+      const fabWithoutGeneration = new fabricator.Fabricator({
+        ...ctorArgs,
+        sources: {
+          default: {
+            sourceUrl: "https://example.com",
+            storage: { bucket: "bucket", object: "object" },
+          },
+        },
+      });
+
+      const ep = endpoint({ httpsTrigger: {} }, { platform: "run" });
+      await fabWithoutGeneration.updateRunFunction({ endpoint: ep });
+
+      const serviceArg = runv2.updateService.firstCall.args[0];
+      const cloudStorageSource =
+        serviceArg.template.containers?.[0]?.sourceCode?.cloudStorageSource;
+      expect(cloudStorageSource).to.deep.equal({
+        bucket: "bucket",
+        object: "object",
+      });
+      expect(cloudStorageSource).to.not.have.property("generation");
     });
   });
 

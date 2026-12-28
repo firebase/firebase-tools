@@ -89,12 +89,10 @@ describe("Project management", () => {
   beforeEach(() => {
     sandbox = sinon.createSandbox();
     pollOperationStub = sandbox.stub(pollUtils, "pollOperation").throws("Unexpected poll call");
-    nock.disableNetConnect();
   });
 
   afterEach(() => {
     sandbox.restore();
-    nock.enableNetConnect();
   });
 
   describe("Interactive flows", () => {
@@ -289,6 +287,7 @@ describe("Project management", () => {
           apiOrigin: api.resourceManagerOrigin(),
           apiVersion: "v1",
           operationResourceName: OPERATION_RESOURCE_NAME_1,
+          ignoreQuotaProject: true,
         });
       });
 
@@ -340,6 +339,7 @@ describe("Project management", () => {
           apiOrigin: api.resourceManagerOrigin(),
           apiVersion: "v1",
           operationResourceName: OPERATION_RESOURCE_NAME_1,
+          ignoreQuotaProject: true,
         });
       });
     });
@@ -363,6 +363,7 @@ describe("Project management", () => {
           apiOrigin: api.firebaseApiOrigin(),
           apiVersion: "v1beta1",
           operationResourceName: OPERATION_RESOURCE_NAME_2,
+          ignoreQuotaProject: true,
         });
       });
 
@@ -410,6 +411,7 @@ describe("Project management", () => {
           apiOrigin: api.firebaseApiOrigin(),
           apiVersion: "v1beta1",
           operationResourceName: OPERATION_RESOURCE_NAME_2,
+          ignoreQuotaProject: true,
         });
       });
 

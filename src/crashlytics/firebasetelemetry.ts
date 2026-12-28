@@ -3,11 +3,11 @@ import { Client } from "../apiv2";
 import { FirebaseError } from "../error";
 
 const API_VERSION = "v1alpha";
+export const DEFAULT_LOCATION = "global";
 
 export interface TelemetryConfig {
   name: string;
   appId: string;
-  logBucket: string;
   samplingRate: number;
   enablementState?: string;
 }
@@ -19,22 +19,22 @@ export interface TelemetryConfig {
 export async function createOrUpdateTelemetryConfig(
   projectId: string,
   appId: string,
-  logBucket: string,
   samplingRate = 1,
+  location = DEFAULT_LOCATION,
 ): Promise<TelemetryConfig> {
   const client = new Client({ urlPrefix: firebaseTelemetryAdminOrigin(), apiVersion: API_VERSION });
   const configId = appId.replace(/[:.]/g, "-");
-  const configName = `projects/${projectId}/locations/global/configs/${configId}`;
+  const resolvedLocation = (location.trim() || DEFAULT_LOCATION).toLowerCase();
+  const configName = `projects/${projectId}/locations/${resolvedLocation}/configs/${configId}`;
   const configBody: TelemetryConfig = {
     name: configName,
     appId,
-    logBucket,
     samplingRate,
   };
 
   try {
     const res = await client.post<TelemetryConfig, TelemetryConfig>(
-      `/projects/${projectId}/locations/global/configs?configId=${configId}`,
+      `/projects/${projectId}/locations/${resolvedLocation}/configs?configId=${configId}`,
       configBody,
     );
     return res.body;
@@ -42,7 +42,7 @@ export async function createOrUpdateTelemetryConfig(
     if (err.status === 409) {
       try {
         const patchRes = await client.patch<TelemetryConfig, TelemetryConfig>(
-          `/projects/${projectId}/locations/global/configs/${configId}?updateMask=logBucket,samplingRate`,
+          `/projects/${projectId}/locations/${resolvedLocation}/configs/${configId}?updateMask=samplingRate`,
           configBody,
         );
         return patchRes.body;
@@ -53,6 +53,11 @@ export async function createOrUpdateTelemetryConfig(
           { original: patchErr },
         );
       }
+    } else if (err.status === 503) {
+      throw new FirebaseError(
+        "Sorry, Crashlytics is busy right now and can't finish setup. Please try again in a little while.",
+        { original: err },
+      );
     }
     const msg = err.message || JSON.stringify(err.body) || err;
     throw new FirebaseError(

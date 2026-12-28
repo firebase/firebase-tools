@@ -79,6 +79,7 @@ export function validateChecksum(
   return new Promise((resolve, reject) => {
     const hash = crypto.createHash(algorithm);
     const stream = fs.createReadStream(filepath);
+    stream.on("error", reject);
     stream.on("data", (data: Buffer | string) => hash.update(data));
     stream.on("end", () => {
       const checksum = hash.digest("hex");
@@ -86,7 +87,7 @@ export function validateChecksum(
         ? resolve()
         : reject(
             new FirebaseError(
-              `download failed, expected checksum ${expectedChecksum} but got ${checksum}`,
+              `download failed, expected ${algorithm} checksum ${expectedChecksum} but got ${checksum}`,
               { exit: 1 },
             ),
           );
