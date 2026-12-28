@@ -20,11 +20,11 @@ interface RequestWithRawBody extends express.Request {
 }
 
 interface GcpMetadataModule {
-  setGCPResidency?: (value?: boolean | null) => void;
+  setGCPResidency?: (value: boolean) => void;
 }
 
 interface NodeModuleStatic {
-  _load: (request: string, parent: NodeModule | undefined, isMain: boolean) => unknown;
+  _load: (this: unknown, request: string, ...args: unknown[]) => unknown;
 }
 
 const GCP_METADATA_MODULE_RE = /(?:^|[\\/])gcp-metadata(?:[\\/]|$)/;
@@ -422,12 +422,8 @@ export function initializeGcpMetadataStubs(): (() => void) | undefined {
 
   const nodeModule = Module as unknown as NodeModuleStatic;
   const originalLoad = nodeModule._load;
-  nodeModule._load = function (
-    request: string,
-    parent: NodeModule | undefined,
-    isMain: boolean,
-  ): unknown {
-    const loaded = originalLoad.call(this, request, parent, isMain);
+  nodeModule._load = function (this: unknown, request: string, ...args: unknown[]): unknown {
+    const loaded = originalLoad.call(this, request, ...args);
     if (GCP_METADATA_MODULE_RE.test(request)) {
       applyResidencyOverride(loaded);
     }
