@@ -266,13 +266,13 @@ By default, the Firebase CLI runs commands in **non-interactive mode** whenever 
 - Standard input is not a TTY (`!process.stdin.isTTY`), which is common in CI environments and piped scripts.
 - An AI coding agent environment is detected (via `AI_AGENT` or supported agent environment variables).
 
-In non-interactive mode:
+In non-interactive mode, the standard behavior is:
 
-- Interactive prompts with a default value automatically use their default instead of waiting for user input.
-- Interactive prompts without a default value (and commands that require interactive input) immediately error out.
+- Prompts with a configured default normally use that default instead of waiting for user input, though individual commands may require explicit confirmation or fail instead.
+- Prompts without a default (and commands that require interactive input) normally error out immediately, though not every command enforces this and some may still prompt when stdin is a TTY.
 - Supported confirmation prompts can be auto-accepted with `-f` / `--force`.
 
-Pass `--non-interactive` explicitly in CI scripts if you want to guarantee non-interactive behavior even if a runner allocates a TTY. To override automatic detection and force prompts to be displayed, pass `-i` / `--interactive`.
+Pass `--non-interactive` explicitly in CI scripts to enable non-interactive mode regardless of stdin (for example, when a runner allocates a TTY). To override non-interactive mode and display prompts, pass `-i` / `--interactive`; it takes precedence over automatic detection as well as explicit `--non-interactive` or `--json` flags.
 
 ## Using as a Module
 
