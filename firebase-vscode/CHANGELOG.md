@@ -1,5 +1,8 @@
 ## NEXT
 
+- [Fixed] Read the installed Firebase CLI version correctly instead of a year from the CLI's debug log, so the outdated CLI warning can show again (#11363).
+- Fixed a bug where SQL Connect could start with a nested `firebase.json` instead of the one at the workspace root. (#11465)
+
 ## 2.4.8
 
 - Update internal `firebase-tools` dependency to 15.40.0
