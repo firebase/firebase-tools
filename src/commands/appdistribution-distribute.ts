@@ -28,6 +28,8 @@ import {
 import { AppDistributionClient } from "../appdistribution/client";
 import * as utils from "../utils";
 
+export const CREATE_RELEASE_TEST_CONCURRENCY = 5;
+
 function getReleaseNotes(releaseNotes: string, releaseNotesFile: string): string {
   if (releaseNotes) {
     // Un-escape new lines from argument string
@@ -218,27 +220,29 @@ async function distribute(
   // Run automated tests
   if (testDevices.length) {
     utils.logBullet("starting automated test (note: this feature is in beta)");
-    const releaseTestPromises: Promise<ReleaseTest>[] = [];
+    let releaseTests: ReleaseTest[];
     if (!testCases.length) {
       // fallback to basic automated test
-      releaseTestPromises.push(
-        requests.createReleaseTest(release.name, testDevices, {
+      releaseTests = [
+        await requests.createReleaseTest(release.name, testDevices, {
           loginCredential,
           resultsBucket,
         }),
-      );
+      ];
     } else {
-      for (const testCaseId of testCases) {
-        releaseTestPromises.push(
-          requests.createReleaseTest(release.name, testDevices, {
-            loginCredential,
-            testCaseName: `${appName}/testCases/${testCaseId}`,
-            resultsBucket,
-          }),
-        );
-      }
+      const limit = utils.pLimit(CREATE_RELEASE_TEST_CONCURRENCY);
+      releaseTests = await Promise.all(
+        testCases.map((testCaseId) =>
+          limit(() =>
+            requests.createReleaseTest(release.name, testDevices, {
+              loginCredential,
+              testCaseName: `${appName}/testCases/${testCaseId}`,
+              resultsBucket,
+            }),
+          ),
+        ),
+      );
     }
-    const releaseTests = await Promise.all(releaseTestPromises);
     utils.logSuccess(`${releaseTests.length} release test(s) started successfully`);
     if (!testNonBlocking) {
       await awaitTestResults(releaseTests, requests);
