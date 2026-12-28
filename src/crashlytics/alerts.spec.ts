@@ -1,8 +1,10 @@
 import * as chai from "chai";
+import * as sinon from "sinon";
 import * as chaiAsPromised from "chai-as-promised";
 import nock from "../test/helpers/nock";
 
 import { cloudMonitoringOrigin, crashlyticsApiOrigin } from "../api";
+import * as ensureApiEnabled from "../ensureApiEnabled";
 import { FirebaseError } from "../error";
 import {
   addChannelToPolicy,
@@ -39,7 +41,12 @@ describe("crashlytics alerts", () => {
     userLabels: { [FIREBASE_CHANNEL_LABEL]: "true" },
   };
 
+  beforeEach(() => {
+    sinon.stub(ensureApiEnabled, "ensure").resolves();
+  });
+
   afterEach(() => {
+    sinon.restore();
     nock.cleanAll();
   });
 

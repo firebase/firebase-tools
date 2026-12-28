@@ -9,10 +9,18 @@ import { RESOURCE_CONTENT as forceAppIdGuide } from "../../resources/guides/app_
 
 const DUMP_OPTIONS: DumpOptions = { lineWidth: 200 };
 
-function toText(response: Report, filters: EventFilter): string {
+function toText(response: Report, filters: EventFilter, filterExpression?: string): string {
   const { name, ...rest } = response;
   // So name and filters are first in the output.
-  return dump({ name: name || "", filters, ...rest }, DUMP_OPTIONS);
+  return dump(
+    {
+      name: name || "",
+      filters,
+      ...(filterExpression ? { filterExpression } : {}),
+      ...rest,
+    },
+    DUMP_OPTIONS,
+  );
 }
 
 // Generates the tool call fn for requesting a Crashlytics report
@@ -22,7 +30,7 @@ export const get_report = tool(
   {
     name: "get_report",
     description:
-      `Use this to request numerical reports from Crashlytics. The result aggregates the sum of events and impacted users, grouped by a dimension appropriate for that report. Agents must read the [Firebase Crashlytics Reports Guide](firebase://guides/crashlytics/reports) using the \`firebase_read_resources\` tool before calling to understand critical prerequisites for requesting reports and how to interpret the results.
+      `Use this to request numerical reports from Crashlytics. The result aggregates the sum of events and impacted users, grouped by a dimension appropriate for that report. For web apps, use the \`topCustomKeys\` report for custom key-value pairs on an issue, and filter reports by custom keys using \`filterExpression\`; check the report's \`usage\` to see whether it supports \`filterExpression\` and which other filters apply. Agents must read the [Firebase Crashlytics Reports Guide](firebase://guides/crashlytics/reports) using the \`firebase_read_resources\` tool before calling to understand critical prerequisites for requesting reports and how to interpret the results.
     `.trim(),
     humanReadableDescription:
       "Generate aggregated numerical reports for Crashlytics issues and events.",
@@ -68,7 +76,7 @@ export const get_report = tool(
         content: [
           {
             type: "text",
-            text: toText(reportResponse, filter),
+            text: toText(reportResponse, filter, filterExpression),
           },
         ],
       };

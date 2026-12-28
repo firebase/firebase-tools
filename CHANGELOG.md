@@ -1,2 +1,7 @@
-- Fixed `functions:secrets:set` and `functions:secrets:prune` not destroying unused versions of secrets created with v13.6.1 or later. In non-interactive mode, `functions:secrets:prune` now exits with an error when there are unused versions, unless `--force` is passed. (#11066)
+- Improved the error shown when deploying Functions or Extensions to a Google Cloud project that does not have Firebase enabled. (#10379)
+- Fixed `.env` values written by the CLI for function params and extensions being truncated at `#`, trimmed, split across lines, or joined to the previous line when read back.
+- Fixed `firebase deploy --only` running `predeploy` and `postdeploy` hooks for all functions codebases when deploying multiple functions from the same codebase. (#11475)
+- Fixed an issue where clearing SQL Connect emulator data hung forever when `FIREBASE_DATACONNECT_POSTGRESQL_STRING` was set. (#10821)
+- Fixed `firebase deploy --non-interactive` failing for Functions params that have a default; non-interactive deploys now use the default. (#11523)
+- Fixed the Eventarc emulator to honor `eventFilterPathPatterns` (wildcard path patterns) when matching custom event triggers.
 - Web frameworks deploys now warn when the SSR function is not publicly invokable, which makes server-rendered requests through Hosting return 403. (#10690)

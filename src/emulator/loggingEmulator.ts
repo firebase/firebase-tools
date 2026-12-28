@@ -34,7 +34,6 @@ export interface LogData {
 export type LogDataOrUndefined = LogData | undefined;
 
 export class LoggingEmulator implements EmulatorInstance {
-  static LOGGING_EMULATOR_ENV = "FIREBASE_LOGGING_EMULATOR_HOST";
   private transport?: WebSocketTransport;
 
   constructor(private args: LoggingEmulatorArgs) {}

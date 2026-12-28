@@ -33,7 +33,9 @@ export const EventFilterSchema = z
     issueVariantId: z
       .string()
       .optional()
-      .describe(`Count events for the given issue variant. Only supported for mobile apps.`),
+      .describe(
+        `Count events for the given issue variant. Only supported for mobile apps. Must be paired with the parent issueId when calling list_events.`,
+      ),
     issueErrorTypes: z
       .array(z.enum(["FATAL", "NON_FATAL", "ANR"]))
       .optional()
@@ -79,7 +81,7 @@ export const FilterExpressionSchema = z
   .string()
   .optional()
   .describe(
-    `An AIP-160 filter expression for custom keys (e.g. 'custom_keys.env = "prod"', 'custom_keys.experiment_id:*', or combined with 'AND' across different keys and 'OR' across values of one key). For reports, only supported on web apps; check the report's usage to see whether it supports filter_expression.`,
+    `An AIP-160 filter expression for custom keys (e.g. 'custom_keys.env = "prod"', 'custom_keys.experiment_id:*', or combined with 'AND' across different keys and 'OR' across values of one key). Supported across all platforms for list_events; for reports, only supported on web apps (except topIssues) — check the report's usage to see whether it supports filterExpression.`,
   );
 
 // Most models seem to understand the flattened, camelCase representation better.

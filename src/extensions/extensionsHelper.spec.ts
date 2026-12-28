@@ -491,7 +491,7 @@ describe("extensionsHelper", () => {
       source: "/some/path",
       stream: new Readable(),
     };
-    const testUploadedArchive: { bucket: string; object: string; generation: string | null } = {
+    const testUploadedArchive: { bucket: string; object: string; generation?: string } = {
       bucket: extensionsHelper.EXTENSIONS_BUCKET_NAME,
       object: "object.zip",
       generation: "1",

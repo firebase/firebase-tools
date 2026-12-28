@@ -302,6 +302,7 @@ const Commands: { [s in DownloadableEmulators]: DownloadableEmulatorCommand } = 
       "config_dir",
       "enable_output_schema_extensions",
       "enable_output_generated_sdk",
+      "eventarc_emulator",
       // Additional flags that CLI shouldn't pass:
       // rpc_retry_count,
       // resolvers_emulator,
@@ -534,7 +535,8 @@ async function _runBinary(
             `softwareupdate --install-rosetta`,
         );
       }
-      _fatal(emulator.name, e);
+      // _fatal never rejects because its finally block calls process.exit(1)
+      void _fatal(emulator.name, e);
     }
 
     const description = Constants.description(emulator.name);

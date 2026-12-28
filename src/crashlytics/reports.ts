@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { cloneDeep } from "lodash";
 import { logger } from "../logger";
-import { CRASHLYTICS_API_CLIENT, parseProjectNumber, TIMEOUT } from "./utils";
+import { crashlyticsRequest, parseProjectNumber, TIMEOUT } from "./utils";
 import { ListReportsResponse, Report, TimeGranularity } from "./types";
 import {
   ApplicationIdSchema,
@@ -193,7 +193,7 @@ export function simplifyReport(report: Report): Report {
 export async function listReports(appId: string): Promise<ListReportsResponse> {
   const requestProjectNumber = parseProjectNumber(appId);
   logger.debug(`[crashlytics] listReports called with appId: ${appId}`);
-  const response = await CRASHLYTICS_API_CLIENT.request<void, ListReportsResponse>({
+  const response = await crashlyticsRequest<void, ListReportsResponse>(requestProjectNumber, {
     method: "GET",
     headers: {
       "Content-Type": "application/json",
@@ -253,7 +253,7 @@ export async function getReport(
   logger.debug(
     `[crashlytics] report ${reportName} called with appId: ${appId} filter: ${queryParams.toString()}, page_size: ${pageSize}`,
   );
-  const response = await CRASHLYTICS_API_CLIENT.request<void, Report>({
+  const response = await crashlyticsRequest<void, Report>(requestProjectNumber, {
     method: "GET",
     headers: {
       "Content-Type": "application/json",

@@ -106,7 +106,6 @@ const featuresList: Feature[] = [
     actuate: features.storageActuate,
   },
   { name: "emulators", doSetup: features.emulators },
-  { name: "extensions", doSetup: features.extensions },
   { name: "project", doSetup: features.project }, // always runs, sets up .firebaserc
   { name: "remoteconfig", doSetup: features.remoteconfig },
   { name: "hosting:github", doSetup: features.hostingGithub },

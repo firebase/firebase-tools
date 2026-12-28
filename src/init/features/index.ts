@@ -21,7 +21,6 @@ export {
   actuate as storageActuate,
 } from "./storage";
 export { doSetup as emulators } from "./emulators";
-export { doSetup as extensions } from "./extensions";
 // always runs, sets up .firebaserc
 export { doSetup as project } from "./project";
 export { doSetup as remoteconfig } from "./remoteconfig";

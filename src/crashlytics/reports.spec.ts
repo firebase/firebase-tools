@@ -1,4 +1,5 @@
 import * as chai from "chai";
+import * as sinon from "sinon";
 import nock from "../test/helpers/nock";
 import * as chaiAsPromised from "chai-as-promised";
 
@@ -11,6 +12,7 @@ import {
   simplifyReport,
   suggestReportName,
 } from "./reports";
+import * as ensureApiEnabled from "../ensureApiEnabled";
 import { FirebaseError } from "../error";
 import { crashlyticsApiOrigin } from "../api";
 import { Report, TimeGranularity } from "./types";
@@ -165,7 +167,12 @@ describe("getReport", () => {
       .reply(200, mockListReportsResponse);
   }
 
+  beforeEach(() => {
+    sinon.stub(ensureApiEnabled, "ensure").resolves();
+  });
+
   afterEach(() => {
+    sinon.restore();
     reportsCache.clear();
     nock.cleanAll();
   });
@@ -441,7 +448,12 @@ describe("listReports", () => {
   const appId = "1:1234567890:android:abcdef1234567890";
   const requestProjectNumber = "1234567890";
 
+  beforeEach(() => {
+    sinon.stub(ensureApiEnabled, "ensure").resolves();
+  });
+
   afterEach(() => {
+    sinon.restore();
     nock.cleanAll();
   });
 

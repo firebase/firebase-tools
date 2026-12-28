@@ -371,6 +371,26 @@ describe("crashlytics:sourcemap:upload", () => {
     ).to.deep.equal({ allowMissing: "true" });
   });
 
+  it("should register the source map using the specified --location option", async () => {
+    await command.runner()(DIR_PATH, {
+      app: "test-app",
+      location: "us-east5",
+    });
+    expect(clientPatchStub).to.be.calledTwice;
+    const payloads = clientPatchStub
+      .getCalls()
+      .map((call) => ({
+        path: call.args[0] as string,
+        body: call.args[1] as SourceMap,
+      }))
+      .sort((a, b) => a.body.obfuscatedFilePath.localeCompare(b.body.obfuscatedFilePath));
+    const expectedUid = utils.murmurHashV3("mock_mapping.js.map");
+    const expectedName = `projects/test-project/locations/us-east5/mappingFiles/${expectedUid}`;
+    expect(payloads[0].path).to.equal(expectedName);
+    expect(payloads[0].body.name).to.equal(expectedName);
+    expect(gcsMock.upsertBucket.firstCall.args[0].req.location).to.equal("US-CENTRAL1");
+  });
+
   it("should warn if registration fails", async () => {
     clientPatchStub.rejects(new Error("Registration failed"));
     await command.runner()(DIR_PATH, {
