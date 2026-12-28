@@ -377,6 +377,68 @@ describeAuthEmulator("sign-in with credential", ({ authApi, getClock }) => {
     expect(googleRes.body).not.to.have.property("lastName");
   });
 
+  it("should trim Apple user name fields and ignore whitespace-only values", async () => {
+    const trimmedToken = JSON.stringify(fakeClaims({ sub: "apple-user-trimmed" }));
+    const trimmedUser = JSON.stringify({
+      name: { firstName: "  Ada  ", lastName: "  Lovelace  " },
+    });
+    const trimmedRes = await authApi()
+      .post("/identitytoolkit.googleapis.com/v1/accounts:signInWithIdp")
+      .query({ key: "fake-api-key" })
+      .send({
+        postBody: `providerId=apple.com&id_token=${encodeURIComponent(
+          trimmedToken,
+        )}&user=${encodeURIComponent(trimmedUser)}`,
+        requestUri: "http://localhost",
+        returnSecureToken: true,
+      });
+
+    expectStatusCode(200, trimmedRes);
+    expect(trimmedRes.body.displayName).to.equal("Ada Lovelace");
+    expect(trimmedRes.body.firstName).to.equal("Ada");
+    expect(trimmedRes.body.lastName).to.equal("Lovelace");
+
+    const blankFirstToken = JSON.stringify(fakeClaims({ sub: "apple-user-blank-first" }));
+    const blankFirstUser = JSON.stringify({
+      name: { firstName: "   ", lastName: "Lovelace" },
+    });
+    const blankFirstRes = await authApi()
+      .post("/identitytoolkit.googleapis.com/v1/accounts:signInWithIdp")
+      .query({ key: "fake-api-key" })
+      .send({
+        postBody: `providerId=apple.com&id_token=${encodeURIComponent(
+          blankFirstToken,
+        )}&user=${encodeURIComponent(blankFirstUser)}`,
+        requestUri: "http://localhost",
+        returnSecureToken: true,
+      });
+
+    expectStatusCode(200, blankFirstRes);
+    expect(blankFirstRes.body.displayName).to.equal("Lovelace");
+    expect(blankFirstRes.body.lastName).to.equal("Lovelace");
+    expect(blankFirstRes.body).not.to.have.property("firstName");
+
+    const blankBothToken = JSON.stringify(fakeClaims({ sub: "apple-user-blank-both" }));
+    const blankBothUser = JSON.stringify({
+      name: { firstName: "   ", lastName: "\t  \n" },
+    });
+    const blankBothRes = await authApi()
+      .post("/identitytoolkit.googleapis.com/v1/accounts:signInWithIdp")
+      .query({ key: "fake-api-key" })
+      .send({
+        postBody: `providerId=apple.com&id_token=${encodeURIComponent(
+          blankBothToken,
+        )}&user=${encodeURIComponent(blankBothUser)}`,
+        requestUri: "http://localhost",
+        returnSecureToken: true,
+      });
+
+    expectStatusCode(200, blankBothRes);
+    expect(blankBothRes.body).not.to.have.property("displayName");
+    expect(blankBothRes.body).not.to.have.property("firstName");
+    expect(blankBothRes.body).not.to.have.property("lastName");
+  });
+
   it("should allow duplicate emails if set in project config", async () => {
     await updateProjectConfig(authApi(), { signIn: { allowDuplicateEmails: true } });
 

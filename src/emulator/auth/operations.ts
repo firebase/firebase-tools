@@ -2836,12 +2836,12 @@ function parseAppleUserName(
       return undefined;
     }
     const firstName =
-      typeof parsed.name.firstName === "string" && parsed.name.firstName.length > 0
-        ? parsed.name.firstName
+      typeof parsed.name.firstName === "string"
+        ? parsed.name.firstName.trim() || undefined
         : undefined;
     const lastName =
-      typeof parsed.name.lastName === "string" && parsed.name.lastName.length > 0
-        ? parsed.name.lastName
+      typeof parsed.name.lastName === "string"
+        ? parsed.name.lastName.trim() || undefined
         : undefined;
     if (!firstName && !lastName) {
       return undefined;
