@@ -106,7 +106,8 @@ EOF
 
   if [[ -d "/workspace" ]]; then
     echo "Packing cleaned firebase-tools tarball to /workspace/firebase-tools.tgz..."
-    rm -f "${clean_dir}/npm-shrinkwrap.json" /workspace/firebase-tools*.tgz
+    rm -f /workspace/firebase-tools*.tgz /workspace/npm-shrinkwrap.json
+    cp "${clean_dir}/npm-shrinkwrap.json" /workspace/npm-shrinkwrap.json
     (cd "${clean_dir}" && npm pack --ignore-scripts --pack-destination /workspace)
     mv /workspace/firebase-tools-*.tgz /workspace/firebase-tools.tgz
   fi
@@ -150,7 +151,9 @@ pack_clean_tarball_for_workspace() {
     --without-publish \
     --temp-dir "${clean_dir}" \
     --fields publishConfig
-  rm -f "${clean_dir}/npm-shrinkwrap.json" /workspace/firebase-tools*.tgz
+  ./scripts/clean-shrinkwrap.sh "${clean_dir}"
+  rm -f /workspace/firebase-tools*.tgz /workspace/npm-shrinkwrap.json
+  cp "${clean_dir}/npm-shrinkwrap.json" /workspace/npm-shrinkwrap.json
   (cd "${clean_dir}" && npm pack --ignore-scripts --pack-destination /workspace)
   mv /workspace/firebase-tools-*.tgz /workspace/firebase-tools.tgz
 

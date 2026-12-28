@@ -35,7 +35,7 @@ steps:
 
   # Grab the highest stable semver version from Airlock npm (avoiding stale dist-tags.latest).
   - id: "Read New Version Number from npm"
-    name: "us-docker.pkg.dev/artifact-foundry-prod/docker-3p-trusted/node:24-trixie-slim"
+    name: "us-docker.pkg.dev/artifact-foundry-prod/docker-3p-trusted/node:24.22.2-trixie-slim"
     entrypoint: "sh"
     args:
       - "-c"

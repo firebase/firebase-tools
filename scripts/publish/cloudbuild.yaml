@@ -273,7 +273,7 @@ steps:
       - "-c"
       - |
         set -e
-        trap 'rm -f /airlock-secrets/.airlock_token ./firebase-docker-image/firebase-tools.tgz' EXIT
+        trap 'rm -f /airlock-secrets/.airlock_token ./firebase-docker-image/firebase-tools.tgz ./firebase-docker-image/npm-shrinkwrap.json' EXIT
         VERSION_NUM="$$(cat /workspace/version_number.txt)"
         STAGING_REPO="us-docker.pkg.dev/${_ARTIFACT_REGISTRY_PROJECT}/staging/firebase"
         RANDOM_HASH="$$(LC_ALL=C tr -dc 'a-f0-9' < /dev/urandom | head -c 16)"
@@ -282,6 +282,9 @@ steps:
         if [ -f /workspace/firebase-tools.tgz ]; then
           cp /workspace/firebase-tools.tgz ./firebase-docker-image/firebase-tools.tgz
           BUILD_ARGS+=(--build-arg "FIREBASE_TOOLS_TARBALL=firebase-tools.tgz")
+        fi
+        if [ -f /workspace/npm-shrinkwrap.json ]; then
+          cp /workspace/npm-shrinkwrap.json ./firebase-docker-image/npm-shrinkwrap.json
         fi
         echo "Building Docker image for version $${VERSION_NUM}..."
         docker build \
