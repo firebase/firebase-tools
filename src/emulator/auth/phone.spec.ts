@@ -1,6 +1,8 @@
 import { expect } from "chai";
+import * as sinon from "sinon";
 import nock from "../../test/helpers/nock";
 import { decode as decodeJwt, JwtHeader } from "jsonwebtoken";
+import * as authUtils from "./utils";
 import { FirebaseJwtPayload } from "./operations";
 import { describeAuthEmulator, PROJECT_ID } from "./testing/setup";
 import {
@@ -424,67 +426,142 @@ describeAuthEmulator("phone auth sign-in", ({ authApi }) => {
 
   it("should use static verification code for configured testPhoneNumbers", async () => {
     const testCode = "654321";
-    await updateConfig(
-      authApi(),
-      PROJECT_ID,
-      {
-        signIn: {
-          phoneNumber: {
-            testPhoneNumbers: {
-              [TEST_PHONE_NUMBER]: testCode,
+    const randomCode = "987654";
+    const randomDigitsStub = sinon.stub(authUtils, "randomDigits").returns(randomCode);
+    try {
+      await updateConfig(
+        authApi(),
+        PROJECT_ID,
+        {
+          signIn: {
+            phoneNumber: {
+              testPhoneNumbers: {
+                [TEST_PHONE_NUMBER]: testCode,
+              },
             },
           },
         },
-      },
-      "signIn.phoneNumber.testPhoneNumbers",
-    );
+        "signIn.phoneNumber.testPhoneNumbers",
+      );
 
-    const sessionInfo = await authApi()
-      .post("/identitytoolkit.googleapis.com/v1/accounts:sendVerificationCode")
-      .query({ key: "fake-api-key" })
-      .send({ phoneNumber: TEST_PHONE_NUMBER, recaptchaToken: "ignored" })
-      .then((res) => {
-        expectStatusCode(200, res);
-        return res.body.sessionInfo as string;
-      });
+      const sessionInfo = await authApi()
+        .post("/identitytoolkit.googleapis.com/v1/accounts:sendVerificationCode")
+        .query({ key: "fake-api-key" })
+        .send({ phoneNumber: TEST_PHONE_NUMBER, recaptchaToken: "ignored" })
+        .then((res) => {
+          expectStatusCode(200, res);
+          return res.body.sessionInfo as string;
+        });
 
-    const codes = await inspectVerificationCodes(authApi());
-    expect(codes).to.have.length(1);
-    expect(codes[0].code).to.equal(testCode);
+      const codes = await inspectVerificationCodes(authApi());
+      expect(codes).to.have.length(1);
+      expect(codes[0].code).to.equal(testCode);
+      expect(randomDigitsStub.called).to.be.false;
 
-    // Wrong code should still fail
-    await authApi()
-      .post("/identitytoolkit.googleapis.com/v1/accounts:signInWithPhoneNumber")
-      .query({ key: "fake-api-key" })
-      .send({ sessionInfo, code: "000000" })
-      .then((res) => {
-        expectStatusCode(400, res);
-        expect(res.body.error).to.have.property("message").equals("INVALID_CODE");
-      });
+      // Wrong code should still fail
+      await authApi()
+        .post("/identitytoolkit.googleapis.com/v1/accounts:signInWithPhoneNumber")
+        .query({ key: "fake-api-key" })
+        .send({ sessionInfo, code: "000000" })
+        .then((res) => {
+          expectStatusCode(400, res);
+          expect(res.body.error).to.have.property("message").equals("INVALID_CODE");
+        });
 
-    // Configured static code should succeed
-    await authApi()
-      .post("/identitytoolkit.googleapis.com/v1/accounts:signInWithPhoneNumber")
-      .query({ key: "fake-api-key" })
-      .send({ sessionInfo, code: testCode })
-      .then((res) => {
-        expectStatusCode(200, res);
-        expect(res.body).to.have.property("phoneNumber").equals(TEST_PHONE_NUMBER);
-      });
+      // Configured static code should succeed and consume the session
+      await authApi()
+        .post("/identitytoolkit.googleapis.com/v1/accounts:signInWithPhoneNumber")
+        .query({ key: "fake-api-key" })
+        .send({ sessionInfo, code: testCode })
+        .then((res) => {
+          expectStatusCode(200, res);
+          expect(res.body).to.have.property("phoneNumber").equals(TEST_PHONE_NUMBER);
+        });
 
-    // Unconfigured phone numbers still get a random 6-digit code
-    const unconfiguredSessionInfo = await authApi()
-      .post("/identitytoolkit.googleapis.com/v1/accounts:sendVerificationCode")
-      .query({ key: "fake-api-key" })
-      .send({ phoneNumber: TEST_PHONE_NUMBER_2, recaptchaToken: "ignored" })
-      .then((res) => {
-        expectStatusCode(200, res);
-        return res.body.sessionInfo as string;
-      });
-    const unconfiguredCodes = await inspectVerificationCodes(authApi());
-    expect(unconfiguredCodes).to.have.length(1);
-    expect(unconfiguredCodes[0].sessionInfo).to.equal(unconfiguredSessionInfo);
-    expect(unconfiguredCodes[0].code).to.match(/^\d{6}$/);
+      // Subsequent request creates a fresh session with the same static code
+      const secondSessionInfo = await authApi()
+        .post("/identitytoolkit.googleapis.com/v1/accounts:sendVerificationCode")
+        .query({ key: "fake-api-key" })
+        .send({ phoneNumber: TEST_PHONE_NUMBER, recaptchaToken: "ignored" })
+        .then((res) => {
+          expectStatusCode(200, res);
+          return res.body.sessionInfo as string;
+        });
+      expect(secondSessionInfo).to.not.equal(sessionInfo);
+      const secondCodes = await inspectVerificationCodes(authApi());
+      expect(secondCodes).to.have.length(1);
+      expect(secondCodes[0].sessionInfo).to.equal(secondSessionInfo);
+      expect(secondCodes[0].code).to.equal(testCode);
+      expect(randomDigitsStub.called).to.be.false;
+
+      // Unconfigured phone numbers fall back to random 6-digit code generation
+      const unconfiguredSessionInfo = await authApi()
+        .post("/identitytoolkit.googleapis.com/v1/accounts:sendVerificationCode")
+        .query({ key: "fake-api-key" })
+        .send({ phoneNumber: TEST_PHONE_NUMBER_2, recaptchaToken: "ignored" })
+        .then((res) => {
+          expectStatusCode(200, res);
+          return res.body.sessionInfo as string;
+        });
+      const unconfiguredCodes = await inspectVerificationCodes(authApi());
+      expect(unconfiguredCodes).to.have.length(2);
+      const unconfiguredEntry = unconfiguredCodes.find(
+        (c) => c.sessionInfo === unconfiguredSessionInfo,
+      );
+      expect(unconfiguredEntry?.code).to.equal(randomCode);
+      expect(randomDigitsStub.calledOnceWithExactly(6)).to.be.true;
+    } finally {
+      randomDigitsStub.restore();
+    }
+  });
+
+  it("should match testPhoneNumbers keys by exact string without normalizing formatting", async () => {
+    const testCode = "654321";
+    const randomCode = "987654";
+    const formattedNumber = "+1 650-555-3434";
+    const compactNumber = "+16505553434";
+    const randomDigitsStub = sinon.stub(authUtils, "randomDigits").returns(randomCode);
+    try {
+      await updateConfig(
+        authApi(),
+        PROJECT_ID,
+        {
+          signIn: {
+            phoneNumber: {
+              testPhoneNumbers: {
+                [formattedNumber]: testCode,
+              },
+            },
+          },
+        },
+        "signIn.phoneNumber.testPhoneNumbers",
+      );
+
+      const compactSessionInfo = await authApi()
+        .post("/identitytoolkit.googleapis.com/v1/accounts:sendVerificationCode")
+        .query({ key: "fake-api-key" })
+        .send({ phoneNumber: compactNumber, recaptchaToken: "ignored" })
+        .then((res) => {
+          expectStatusCode(200, res);
+          return res.body.sessionInfo as string;
+        });
+
+      const formattedSessionInfo = await authApi()
+        .post("/identitytoolkit.googleapis.com/v1/accounts:sendVerificationCode")
+        .query({ key: "fake-api-key" })
+        .send({ phoneNumber: formattedNumber, recaptchaToken: "ignored" })
+        .then((res) => {
+          expectStatusCode(200, res);
+          return res.body.sessionInfo as string;
+        });
+
+      const codes = await inspectVerificationCodes(authApi());
+      expect(codes.find((c) => c.sessionInfo === compactSessionInfo)?.code).to.equal(randomCode);
+      expect(codes.find((c) => c.sessionInfo === formattedSessionInfo)?.code).to.equal(testCode);
+      expect(randomDigitsStub.calledOnceWithExactly(6)).to.be.true;
+    } finally {
+      randomDigitsStub.restore();
+    }
   });
 
   describe("when blocking functions are present", () => {

@@ -2403,11 +2403,23 @@ function getConfig(state: ProjectState): Schemas["GoogleCloudIdentitytoolkitAdmi
   return state.config;
 }
 
-function validateTestPhoneNumbers(testPhoneNumbers: Record<string, string> | undefined): void {
+const TENANT_TEST_PHONE_NUMBERS_MAX_COUNT = 10;
+
+function validateTestPhoneNumbers(
+  testPhoneNumbers: Record<string, string> | undefined,
+  maxEntries?: number,
+): void {
   if (!testPhoneNumbers) {
     return;
   }
-  for (const [phoneNumber, code] of Object.entries(testPhoneNumbers)) {
+  const entries = Object.entries(testPhoneNumbers);
+  if (maxEntries !== undefined) {
+    assert(
+      entries.length <= maxEntries,
+      `INVALID_ARGUMENT : ((A maximum of ${maxEntries} testPhoneNumbers entries can be added.))`,
+    );
+  }
+  for (const [phoneNumber, code] of entries) {
     assert(isValidPhoneNumber(phoneNumber), "INVALID_PHONE_NUMBER : Invalid format.");
     assert(
       /^\d{6}$/.test(code),
@@ -3164,7 +3176,7 @@ function createTenant(
   if (!("enabledProviders" in mfaConfig)) {
     mfaConfig.enabledProviders = [];
   }
-  validateTestPhoneNumbers(reqBody.testPhoneNumbers);
+  validateTestPhoneNumbers(reqBody.testPhoneNumbers, TENANT_TEST_PHONE_NUMBERS_MAX_COUNT);
 
   // Default to production settings if unset
   const tenant = {
@@ -3221,7 +3233,7 @@ function updateTenant(
   ctx: ExegesisContext,
 ): Schemas["GoogleCloudIdentitytoolkitAdminV2Tenant"] {
   assert(state instanceof TenantProjectState, "((Can only update tenant on tenant projects.))");
-  validateTestPhoneNumbers(reqBody.testPhoneNumbers);
+  validateTestPhoneNumbers(reqBody.testPhoneNumbers, TENANT_TEST_PHONE_NUMBERS_MAX_COUNT);
   return state.updateTenant(reqBody, ctx.params.query.updateMask);
 }
 

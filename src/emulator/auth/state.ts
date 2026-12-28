@@ -489,6 +489,8 @@ export abstract class ProjectState {
 
   createVerificationCode(phoneNumber: string): PhoneVerificationRecord {
     const sessionInfo = randomBase64UrlStr(226);
+    // Match raw phoneNumber strings exactly, consistent with localIdForPhoneNumber.
+    // Callers should use E.164 format in both testPhoneNumbers and verification requests.
     const testNumbers = this.testPhoneNumbers;
     const code =
       testNumbers && Object.prototype.hasOwnProperty.call(testNumbers, phoneNumber)

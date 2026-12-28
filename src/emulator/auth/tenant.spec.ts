@@ -4,6 +4,14 @@ import { expectStatusCode, registerTenant } from "./testing/helpers";
 import { describeAuthEmulator } from "./testing/setup";
 
 describeAuthEmulator("tenant management", ({ authApi }) => {
+  function makeTestPhoneNumbers(count: number, start = 0): Record<string, string> {
+    const numbers: Record<string, string> = {};
+    for (let i = start; i < start + count; i++) {
+      numbers[`+155555501${String(i).padStart(2, "0")}`] = String(100000 + i);
+    }
+    return numbers;
+  }
+
   describe("createTenant", () => {
     it("should create tenants", async () => {
       await authApi()
@@ -55,6 +63,33 @@ describeAuthEmulator("tenant management", ({ authApi }) => {
             state: "DISABLED",
             enabledProviders: [],
           });
+        });
+    });
+
+    it("should allow up to 10 testPhoneNumbers and reject 11", async () => {
+      const projectId = "project-id";
+      const tenNumbers = makeTestPhoneNumbers(10);
+      const tenant = await registerTenant(authApi(), projectId, {
+        testPhoneNumbers: tenNumbers,
+      });
+      expect(tenant.testPhoneNumbers).to.eql(tenNumbers);
+
+      await authApi()
+        .post(`/identitytoolkit.googleapis.com/v2/projects/${projectId}/tenants`)
+        .set("Authorization", "Bearer owner")
+        .send({ testPhoneNumbers: makeTestPhoneNumbers(11) })
+        .then((res) => {
+          expectStatusCode(400, res);
+          expect(res.body.error).to.have.property("message").contains("INVALID_ARGUMENT");
+        });
+
+      await authApi()
+        .get(`/identitytoolkit.googleapis.com/v2/projects/${projectId}/tenants`)
+        .set("Authorization", "Bearer owner")
+        .then((res) => {
+          expectStatusCode(200, res);
+          expect(res.body.tenants).to.have.length(1);
+          expect(res.body.tenants[0].tenantId).to.equal(tenant.tenantId);
         });
     });
   });
@@ -354,7 +389,10 @@ describeAuthEmulator("tenant management", ({ authApi }) => {
 
     it("performs a full update with production defaults if the update mask is empty", async () => {
       const projectId = "project-id";
-      const tenant = await registerTenant(authApi(), projectId, {});
+      const tenant = await registerTenant(authApi(), projectId, {
+        testPhoneNumbers: { "+15555550100": "123456" },
+      });
+      expect(tenant.testPhoneNumbers).to.eql({ "+15555550100": "123456" });
 
       await authApi()
         .patch(
@@ -409,6 +447,63 @@ describeAuthEmulator("tenant management", ({ authApi }) => {
         .then((res) => {
           expectStatusCode(400, res);
           expect(res.body.error).to.have.property("message").contains("INVALID_ARGUMENT");
+        });
+    });
+
+    it("allows up to 10 testPhoneNumbers and preserves prior map when 11 are rejected", async () => {
+      const projectId = "project-id";
+      const tenant = await registerTenant(authApi(), projectId, {
+        displayName: "initial",
+        testPhoneNumbers: { "+15555550100": "123456" },
+      });
+      const tenNumbers = makeTestPhoneNumbers(10, 10);
+
+      await authApi()
+        .patch(
+          `/identitytoolkit.googleapis.com/v2/projects/${projectId}/tenants/${tenant.tenantId}`,
+        )
+        .set("Authorization", "Bearer owner")
+        .query({ updateMask: "testPhoneNumbers" })
+        .send({ testPhoneNumbers: tenNumbers })
+        .then((res) => {
+          expectStatusCode(200, res);
+          expect(res.body.testPhoneNumbers).to.eql(tenNumbers);
+        });
+
+      const elevenNumbers = makeTestPhoneNumbers(11, 30);
+
+      // Masked PATCH exceeding limit fails without mutating existing map
+      await authApi()
+        .patch(
+          `/identitytoolkit.googleapis.com/v2/projects/${projectId}/tenants/${tenant.tenantId}`,
+        )
+        .set("Authorization", "Bearer owner")
+        .query({ updateMask: "testPhoneNumbers" })
+        .send({ testPhoneNumbers: elevenNumbers })
+        .then((res) => {
+          expectStatusCode(400, res);
+          expect(res.body.error).to.have.property("message").contains("INVALID_ARGUMENT");
+        });
+
+      // Full PATCH exceeding limit also fails without mutating existing map or other fields
+      await authApi()
+        .patch(
+          `/identitytoolkit.googleapis.com/v2/projects/${projectId}/tenants/${tenant.tenantId}`,
+        )
+        .set("Authorization", "Bearer owner")
+        .send({ displayName: "should-not-apply", testPhoneNumbers: elevenNumbers })
+        .then((res) => {
+          expectStatusCode(400, res);
+          expect(res.body.error).to.have.property("message").contains("INVALID_ARGUMENT");
+        });
+
+      await authApi()
+        .get(`/identitytoolkit.googleapis.com/v2/projects/${projectId}/tenants/${tenant.tenantId}`)
+        .set("Authorization", "Bearer owner")
+        .then((res) => {
+          expectStatusCode(200, res);
+          expect(res.body.displayName).to.equal("initial");
+          expect(res.body.testPhoneNumbers).to.eql(tenNumbers);
         });
     });
   });
