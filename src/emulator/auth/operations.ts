@@ -1237,8 +1237,6 @@ export function setAccountInfoImpl(
     }
 
     if (reqBody.deleteProvider?.includes(PROVIDER_PASSWORD)) {
-      updates.email = undefined;
-      updates.emailVerified = undefined;
       updates.emailLinkSignin = undefined;
       updates.passwordHash = undefined;
       updates.salt = undefined;
@@ -1578,6 +1576,7 @@ async function signInWithIdp(
   );
   const oauthIdToken = normalizedUri.searchParams.get("id_token") || undefined;
   const oauthAccessToken = normalizedUri.searchParams.get("access_token") || undefined;
+  const oauthTokenSecret = normalizedUri.searchParams.get("oauth_token_secret") || undefined;
 
   const claims = parseClaims(oauthIdToken) || parseClaims(oauthAccessToken);
   if (!claims) {
@@ -1623,14 +1622,23 @@ async function signInWithIdp(
     );
   }
 
-  let { response, rawId } = fakeFetchUserInfoFromIdp(providerId, claims, samlResponse);
+  const appleUserParam = normalizedUri.searchParams.get("user") || undefined;
+  let { response, rawId } = fakeFetchUserInfoFromIdp(providerId, claims, {
+    samlResponse,
+    appleUserParam,
+  });
 
-  // Always return an access token, so that clients depending on it sorta work.
-  // e.g. JS SDK creates credentials from accessTokens for most providers:
+  // Always return an access token (and token secret for OAuth 1.0a providers like Twitter),
+  // so that clients depending on them work.
+  // e.g. JS SDK creates credentials from accessTokens (and oauthTokenSecret for Twitter):
   // https://github.com/firebase/firebase-js-sdk/blob/6d640284ef6fd228bd7defdcb2d85a9f88239ad8/packages/auth/src/authcredential.js#L1515
   response.oauthAccessToken =
     oauthAccessToken || `FirebaseAuthEmulatorFakeAccessToken_${providerId}`;
   response.oauthIdToken = oauthIdToken;
+  if (providerId === "twitter.com") {
+    response.oauthTokenSecret =
+      oauthTokenSecret || `FirebaseAuthEmulatorFakeTokenSecret_${providerId}`;
+  }
   // What about response.refreshToken?
 
   const userFromIdToken = reqBody.idToken ? parseIdToken(state, reqBody.idToken).user : undefined;
@@ -1685,10 +1693,10 @@ async function signInWithIdp(
   const oauthTokens = {
     oauthIdToken: response.oauthIdToken,
     oauthAccessToken: response.oauthAccessToken,
+    oauthTokenSecret: response.oauthTokenSecret,
 
     // The below are not set by our fake IdP fetch currently
     oauthRefreshToken: response.oauthRefreshToken,
-    oauthTokenSecret: response.oauthTokenSecret,
     oauthExpiresIn: coercePrimitiveToString(response.oauthExpireIn),
   };
   if (response.isNewUser) {
@@ -2812,14 +2820,54 @@ function parseClaims(idTokenOrJsonClaims: string | undefined): IdpJwtPayload | u
   return claims;
 }
 
+function isPlainObject(val: unknown): val is Record<string, unknown> {
+  return typeof val === "object" && val !== null && !Array.isArray(val);
+}
+
+/**
+ * Extracts optional first/last name from Apple's `user` query/postBody JSON parameter:
+ * `{"name":{"firstName":"...","lastName":"..."}}`.
+ */
+function parseAppleUserName(
+  userParam: string | undefined,
+): { firstName?: string; lastName?: string } | undefined {
+  if (!userParam) {
+    return undefined;
+  }
+  try {
+    const parsed: unknown = JSON.parse(userParam);
+    if (!isPlainObject(parsed) || !isPlainObject(parsed.name)) {
+      return undefined;
+    }
+    const firstName =
+      typeof parsed.name.firstName === "string"
+        ? parsed.name.firstName.trim() || undefined
+        : undefined;
+    const lastName =
+      typeof parsed.name.lastName === "string"
+        ? parsed.name.lastName.trim() || undefined
+        : undefined;
+    if (!firstName && !lastName) {
+      return undefined;
+    }
+    return { firstName, lastName };
+  } catch {
+    return undefined;
+  }
+}
+
 function fakeFetchUserInfoFromIdp(
   providerId: string,
   claims: IdpJwtPayload,
-  samlResponse?: SamlResponse,
+  options: {
+    samlResponse?: SamlResponse;
+    appleUserParam?: string;
+  } = {},
 ): {
   response: SignInWithIdpResponse;
   rawId: string;
 } {
+  const { samlResponse, appleUserParam } = options;
   const rawId = claims.sub;
 
   // Some common fields found in many IDPs.
@@ -2862,6 +2910,26 @@ function fakeFetchUserInfoFromIdp(
         email,
         picture: photoUrl,
       });
+      break;
+    }
+    case "apple.com": {
+      const appleName = parseAppleUserName(appleUserParam);
+      const firstName = claims.given_name || appleName?.firstName;
+      const lastName = claims.family_name || appleName?.lastName;
+      if (firstName) {
+        response.firstName = firstName;
+      }
+      if (lastName) {
+        response.lastName = lastName;
+      }
+      if (!response.displayName) {
+        if (firstName && lastName) {
+          response.displayName = `${firstName} ${lastName}`;
+        } else if (firstName || lastName) {
+          response.displayName = firstName || lastName;
+        }
+      }
+      response.rawUserInfo = JSON.stringify(claims);
       break;
     }
     case /^saml\./.exec(providerId)?.input: {
