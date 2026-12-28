@@ -99,12 +99,12 @@ export const TARGET_PERMISSIONS: Record<(typeof VALID_DEPLOY_TARGETS)[number], s
   extensions: [],
   auth: ["firebase.projects.update", "firebaseauth.configs.update"],
   ailogic: [
-    // Deploy reads the remote state (get), creates/updates (update), and deletes
-    // templates whose files were removed; preflight all three so a partial
-    // deploy cannot start with permissions that only cover part of the plan.
-    "firebasevertexai.templates.update",
-    "firebasevertexai.templates.get",
-    "firebasevertexai.templates.delete",
+    // Deploy lists remote state (list), creates/updates via PATCH allowMissing
+    // (update), and deletes templates whose files were removed; preflight all
+    // three so a partial deploy cannot start with partial permissions.
+    "firebasevertexai.promptTemplates.update",
+    "firebasevertexai.promptTemplates.list",
+    "firebasevertexai.promptTemplates.delete",
     // ensureAILogicApiEnabled reads API enablement state via Service Usage.
     "serviceusage.services.get",
   ],

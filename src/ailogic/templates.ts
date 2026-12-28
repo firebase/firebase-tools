@@ -64,8 +64,9 @@ export interface LocalTemplates {
  * All problems are collected (not fail-fast) so the caller can report them in a
  * single pass.
  *
- * Template ids must be a single URL segment, so a nested file's relative path
- * flattens into its id with `/` becoming `.`: agents/support.prompt -> agents.support.
+ * Template ids must be a single URL segment matching the backend validator, so
+ * a nested file's relative path flattens into its id with `/` becoming `-`:
+ * agents/support.prompt -> agents-support.
  */
 export function readPromptDirectory(dir: string): LocalTemplates {
   const templates = new Map<string, string>();
@@ -93,12 +94,12 @@ export function readPromptDirectory(dir: string): LocalTemplates {
       if (!hasPromptExt) {
         continue;
       }
-      const templateId = file.slice(0, -PROMPT_FILE_EXT.length).replace(/\//g, ".");
+      const templateId = file.slice(0, -PROMPT_FILE_EXT.length).replace(/\//g, "-");
       if (!TEMPLATE_ID_REGEX.test(templateId)) {
         errors.push({
           file,
           error:
-            "File path does not form a valid template id (letters, digits, '.', '_', and '-' only).",
+            "File path does not form a valid template id (lowercase letters, numbers, and hyphens only; must start with a lowercase letter, end with a lowercase letter or number, and be at most 63 characters).",
         });
         continue;
       }

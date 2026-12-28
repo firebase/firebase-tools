@@ -99,14 +99,16 @@ describe("ailogic templates", () => {
       expect(result.errors[0].error).to.match(/valid template id/);
     });
 
-    it("matches the extension case-insensitively, preserving the id's case", () => {
-      makeDir({ "Upper.PROMPT": "body" });
+    it("matches the extension case-insensitively and rejects uppercase ids", () => {
+      makeDir({ "welcome.PROMPT": "body", "Upper.prompt": "body" });
       const result = readPromptDirectory(dir);
-      expect([...result.templates.keys()]).to.deep.equal(["Upper"]);
-      expect(result.errors).to.deep.equal([]);
+      expect([...result.templates.keys()]).to.deep.equal(["welcome"]);
+      expect(result.errors).to.have.length(1);
+      expect(result.errors[0].file).to.equal("Upper.prompt");
+      expect(result.errors[0].error).to.match(/valid template id/);
     });
 
-    it("reads subfolders recursively, flattening paths into dotted ids", () => {
+    it("reads subfolders recursively, flattening paths into hyphenated ids", () => {
       makeDir({
         "welcome.prompt": "hi",
         "agents/support.prompt": "support body",
@@ -116,17 +118,17 @@ describe("ailogic templates", () => {
       const result = readPromptDirectory(dir);
 
       expect([...result.templates.keys()].sort()).to.deep.equal([
-        "agents.deep.triage",
-        "agents.support",
+        "agents-deep-triage",
+        "agents-support",
         "welcome",
       ]);
       expect(result.errors).to.deep.equal([]);
     });
 
-    it("reports a nested file colliding with a dotted flat file, naming both", () => {
+    it("reports a nested file colliding with a hyphenated flat file, naming both", () => {
       makeDir({
         "agents/support.prompt": "nested",
-        "agents.support.prompt": "flat",
+        "agents-support.prompt": "flat",
       });
 
       const result = readPromptDirectory(dir);
@@ -134,7 +136,7 @@ describe("ailogic templates", () => {
       expect(result.templates.size).to.equal(1);
       expect(result.errors).to.have.length(1);
       expect(result.errors[0].error).to.match(
-        /Duplicate template id 'agents\.support' \(also from /,
+        /Duplicate template id 'agents-support' \(also from /,
       );
     });
   });

@@ -258,16 +258,17 @@ export function templateIdFromName(name: string): string {
   return name.split("/").pop() ?? "";
 }
 
-// Template ids are spliced into REST resource paths, so restrict them to URL-safe
-// characters: an unvalidated id like "welcome#old" or ".." would silently address a
-// DIFFERENT template once the URL is parsed. (The server may impose stricter rules.)
-export const TEMPLATE_ID_REGEX = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
+// Matches the backend CreatePromptTemplate validator (also ensures ids are
+// URL-safe single path segments): lowercase letters, digits, and hyphens only,
+// starting with a lowercase letter, ending with a lowercase letter or digit,
+// at most 63 characters.
+export const TEMPLATE_ID_REGEX = /^[a-z]([a-z0-9-]{0,61}[a-z0-9])?$/;
 
-/** Validates a template id, throwing a FirebaseError when it is not URL-safe. */
+/** Validates a template id against the backend prompt template id rules. */
 export function assertValidTemplateId(templateId: string): void {
   if (!TEMPLATE_ID_REGEX.test(templateId)) {
     throw new FirebaseError(
-      `Invalid template id: ${bold(templateId)}. Template ids must start with a letter or digit and contain only letters, digits, '.', '_', and '-'.`,
+      `Invalid template id: ${bold(templateId)}. Template ids must contain only lowercase letters, numbers, and hyphens, start with a lowercase letter, end with a lowercase letter or number, and be at most 63 characters.`,
     );
   }
 }

@@ -1,3 +1,4 @@
+- Fixed Firebase AI Logic CLI commands and deploy to check the real `firebasevertexai.configs.*` and `firebasevertexai.promptTemplates.*` IAM permissions, and aligned prompt template ID validation and nested path flattening (`/` to `-`) with backend rules.
 - Migrated the Firebase CLI Docker image base OS from Alpine (`musl`/`apk`) to Debian Trixie (`glibc`/`apt`, Node 24.22.2). (#11581)
 - Improved the error shown when deploying Functions or Extensions to a Google Cloud project that does not have Firebase enabled. (#10379)
 - Fixed `.env` values written by the CLI for function params and extensions being truncated at `#`, trimmed, split across lines, or joined to the previous line when read back.

@@ -24,7 +24,7 @@ For example:
   firebase ailogic:providers:disable gemini-developer-api`,
   )
   .option("-f, --force", "bypass confirmation prompt")
-  .before(requirePermissions, ["serviceusage.services.disable", "firebasevertexai.config.update"])
+  .before(requirePermissions, ["serviceusage.services.disable", "firebasevertexai.configs.update"])
   .action(async (providerType: string, options: Options) => {
     const projectId = needProjectId(options);
     const provider = ailogic.parseProviderType(providerType);
