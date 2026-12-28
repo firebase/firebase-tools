@@ -104,6 +104,14 @@ EOF
   echo "Publishing ${package_name}@${NEW_VERSION} to OSS Exit Gate Artifact Registry..."
   (cd "${clean_dir}" && npm publish "${npm_publish_args[@]}")
 
+  if [[ -d "/workspace" ]]; then
+    echo "Packing cleaned firebase-tools tarball to /workspace/firebase-tools.tgz..."
+    rm -f /workspace/firebase-tools*.tgz /workspace/npm-shrinkwrap.json
+    cp "${clean_dir}/npm-shrinkwrap.json" /workspace/npm-shrinkwrap.json
+    (cd "${clean_dir}" && npm pack --ignore-scripts --pack-destination /workspace)
+    mv /workspace/firebase-tools-*.tgz /workspace/firebase-tools.tgz
+  fi
+
   local manifest_path="${WDIR}/manifest.json"
   if [[ -d "/workspace" ]]; then
     manifest_path="/workspace/manifest.json"
@@ -125,6 +133,31 @@ EOF
   echo "Wrote OSS Exit Gate manifest to ${manifest_path}"
 
   rm -rf "${ar_npmrc}" "${clean_dir_abs}"
+  trap - EXIT
+}
+
+pack_clean_tarball_for_workspace() {
+  if [[ ! -d "/workspace" ]]; then
+    return 0
+  fi
+
+  local clean_dir="tmp-clean-pack-$$"
+  local clean_dir_abs="$(pwd)/${clean_dir}"
+  trap "rm -rf '${clean_dir_abs}'" EXIT
+
+  echo "Preparing cleaned firebase-tools tarball for /workspace/firebase-tools.tgz..."
+  npm run build:publish
+  npx --yes --registry=https://registry.npmjs.org/ clean-publish@5.0.0 \
+    --without-publish \
+    --temp-dir "${clean_dir}" \
+    --fields publishConfig
+  ./scripts/clean-shrinkwrap.sh "${clean_dir}"
+  rm -f /workspace/firebase-tools*.tgz /workspace/npm-shrinkwrap.json
+  cp "${clean_dir}/npm-shrinkwrap.json" /workspace/npm-shrinkwrap.json
+  (cd "${clean_dir}" && npm pack --ignore-scripts --pack-destination /workspace)
+  mv /workspace/firebase-tools-*.tgz /workspace/firebase-tools.tgz
+
+  rm -rf "${clean_dir_abs}"
   trap - EXIT
 }
 
@@ -237,6 +270,7 @@ if [[ $VERSION != "preview" ]]; then
     echo "Publishing to npm..."
     npx clean-publish@5.0.0 --before-script ./scripts/clean-shrinkwrap.sh
     echo "Published to npm."
+    pack_clean_tarball_for_workspace
   fi
 
   echo "Updating package-lock.json for Docker image..."
@@ -268,5 +302,6 @@ else
     echo "Publishing preview version to npm..."
     npx clean-publish@5.0.0 --before-script ./scripts/clean-shrinkwrap.sh -- --tag preview
     echo "Published preview version to npm."
+    pack_clean_tarball_for_workspace
   fi
 fi
