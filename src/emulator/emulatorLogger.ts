@@ -39,7 +39,9 @@ export type ExtensionLogInfo = {
   instanceId?: string;
 };
 
-const CLOUD_LOGGING_SEVERITY_TO_LEVEL: Record<string, string> = {
+type UserLogLevel = "debug" | "info" | "warn" | "error";
+
+const CLOUD_LOGGING_SEVERITY_TO_LEVEL: Readonly<Record<string, UserLogLevel>> = {
   DEFAULT: "info",
   DEBUG: "debug",
   INFO: "info",
@@ -56,8 +58,21 @@ const CLOUD_LOGGING_METADATA_PREFIX = "logging.googleapis.com/";
 interface ParsedUserLog {
   consoleText: string;
   user?: unknown;
-  level?: string;
+  level?: UserLogLevel;
   metadataMessage: string;
+}
+
+function formatUserConsoleText(text: string, level: UserLogLevel): string {
+  let marker: string | undefined;
+  if (level === "warn") {
+    marker = clc.yellow(clc.bold("[WARN]"));
+  } else if (level === "error") {
+    marker = clc.red(clc.bold("[ERROR]"));
+  }
+  if (!marker) {
+    return text;
+  }
+  return text ? `${marker} ${text}` : marker;
 }
 
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
@@ -97,20 +112,13 @@ function parseUserLog(rawText: string): ParsedUserLog {
   }
 
   const hasExtra = Object.keys(extra).length > 0;
-  if (message === undefined && !hasExtra) {
+  if (!hasExtra) {
+    // firebase-functions omits `message` when logging an empty string.
+    const text = message ?? "";
     return {
-      consoleText: rawText,
-      user: parsed,
+      consoleText: formatUserConsoleText(text, mappedLevel),
       level: mappedLevel,
-      metadataMessage: rawText,
-    };
-  }
-
-  if (!hasExtra && message !== undefined) {
-    return {
-      consoleText: message,
-      level: mappedLevel,
-      metadataMessage: message,
+      metadataMessage: text,
     };
   }
 
@@ -119,7 +127,7 @@ function parseUserLog(rawText: string): ParsedUserLog {
   const userData = message ? { message, ...extra } : extra;
 
   return {
-    consoleText: formatted,
+    consoleText: formatUserConsoleText(formatted, mappedLevel),
     user: userData,
     level: mappedLevel,
     metadataMessage: formatted,
@@ -134,6 +142,10 @@ export class EmulatorLogger {
     public readonly name: string,
     private data: LogData = {},
   ) {}
+
+  static getVerbosity(): Verbosity {
+    return EmulatorLogger.verbosity;
+  }
 
   static setVerbosity(verbosity: Verbosity) {
     EmulatorLogger.verbosity = verbosity;

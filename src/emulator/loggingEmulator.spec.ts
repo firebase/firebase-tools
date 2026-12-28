@@ -31,9 +31,15 @@ function nextMessages(ws: WebSocket, count: number): Promise<LogEntry[]> {
 describe("LoggingEmulator", () => {
   let emulator: LoggingEmulator;
   let client: WebSocket | undefined;
+  let previousVerbosity: Verbosity;
   const port = 4501;
 
+  beforeEach(() => {
+    previousVerbosity = EmulatorLogger.getVerbosity();
+  });
+
   afterEach(async () => {
+    EmulatorLogger.setVerbosity(previousVerbosity);
     if (client) {
       client.close();
       client = undefined;
@@ -71,7 +77,7 @@ describe("LoggingEmulator", () => {
     const ws = new WebSocket(`ws://127.0.0.1:${port}`);
     client = ws;
 
-    const messagesPromise = nextMessages(ws, 3);
+    const messagesPromise = nextMessages(ws, 4);
 
     await new Promise<void>((resolve, reject) => {
       ws.on("open", () => resolve());
@@ -81,6 +87,14 @@ describe("LoggingEmulator", () => {
     const emuLogger = EmulatorLogger.forFunction("loggerTest");
     emuLogger.handleRuntimeLog(
       new EmulatorLog("USER", "function-log", JSON.stringify({ severity: "INFO", message: "" })),
+    );
+    emuLogger.handleRuntimeLog(
+      EmulatorLog.fromJSON(
+        JSON.stringify({
+          "logging.googleapis.com/trace": "projects/demo/traces/abc",
+          severity: "INFO",
+        }),
+      ),
     );
     emuLogger.handleRuntimeLog(
       new EmulatorLog(
@@ -101,9 +115,14 @@ describe("LoggingEmulator", () => {
       ),
     );
 
-    const [emptyMsg, warnMsg, structuredMsg] = await messagesPromise;
+    const [emptyMsg, omittedMsg, warnMsg, structuredMsg] = await messagesPromise;
     expect(emptyMsg.message).to.equal("");
     expect(emptyMsg.level).to.equal("info");
+    expect((emptyMsg as { data?: { user?: unknown } }).data?.user).to.be.undefined;
+
+    expect(omittedMsg.message).to.equal("");
+    expect(omittedMsg.level).to.equal("info");
+    expect((omittedMsg as { data?: { user?: unknown } }).data?.user).to.be.undefined;
 
     expect(warnMsg.message).to.equal("careful");
     expect(warnMsg.level).to.equal("warn");
