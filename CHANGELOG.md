@@ -5,3 +5,4 @@
 - Fixed an issue where clearing SQL Connect emulator data hung forever when `FIREBASE_DATACONNECT_POSTGRESQL_STRING` was set. (#10821)
 - Fixed `firebase deploy --non-interactive` failing for Functions params that have a default; non-interactive deploys now use the default. (#11523)
 - Fixed the Eventarc emulator to honor `eventFilterPathPatterns` (wildcard path patterns) when matching custom event triggers.
+- Fixed Auth Emulator 1st Gen Cloud Functions triggers emitting `rawId` and extra provider fields in `user.providerData` instead of `uid`. (#4880)
