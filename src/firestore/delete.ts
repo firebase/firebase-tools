@@ -503,13 +503,10 @@ export class FirestoreDelete {
       const doc = { name: this.root + "/" + this.path };
       initialDelete = firestore.deleteDocument(doc, this.urlPrefix).catch((err) => {
         logger.debug("deletePath:initialDelete:error", err);
-        if (this.allDescendants) {
-          // On a recursive delete, we are insensitive to
-          // failures of the initial delete
-          return Promise.resolve();
+        // A missing document can still have subcollections.
+        if (this.allDescendants && err.status === 404) {
+          return;
         }
-
-        // For a shallow delete, this error is fatal.
         return utils.reject("Unable to delete " + clc.cyan(this.path));
       });
     } else {
