@@ -750,13 +750,14 @@ async function promptNumericParam(
   }
   const label = param.label || param.name;
   const convertNumber = (res: string): number | retryInput => {
-    if (res.trim() === "" || !Number.isFinite(+res)) {
+    const value = Number(res);
+    if (res.trim() === "" || !Number.isFinite(value)) {
       return { message: `"${res}" could not be converted to a number.` };
     }
-    if (param.type === "int" && res.includes(".")) {
+    if (param.type === "int" && !Number.isInteger(value)) {
       return { message: `${res} is not an integer value.` };
     }
-    return +res;
+    return value;
   };
 
   if (isSelectInput(param.input)) {

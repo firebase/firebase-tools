@@ -1,8 +1,13 @@
+import * as fs from "fs";
+import * as os from "os";
+import * as path from "path";
 import * as chai from "chai";
 import * as sinon from "sinon";
 
 import * as prompt from "../../prompt";
+import * as build from "./build";
 import * as params from "./params";
+import * as functionsEnv from "../../functions/env";
 import * as secretManager from "../../gcp/secretManager";
 import { FirebaseError } from "../../error";
 import * as utils from "../../utils";
@@ -508,6 +513,51 @@ describe("resolveParams", () => {
     }
   });
 
+  it("prompts for an int param via text input and validates parsed integer values", async () => {
+    const loggerErrorStub = sinon.stub(logger, "error");
+    try {
+      input.onCall(0).resolves("   ");
+      input.onCall(1).resolves("Infinity");
+      input.onCall(2).resolves("1e-1");
+      input.onCall(3).resolves("1.5");
+      input.onCall(4).resolves("1.5e1");
+      input.onCall(5).resolves("1.0");
+
+      const resolved = await params.resolveParams({
+        params: [
+          { name: "COUNT", type: "int" },
+          { name: "RETRIES", type: "int" },
+        ],
+        firebaseConfig: fakeConfig,
+        userEnvs: {},
+        codebase: "default",
+      });
+
+      expect(input.callCount).to.equal(6);
+      expect(input.firstCall.args[0]).to.deep.equal({
+        default: undefined,
+        message: "Enter an integer value for COUNT:",
+      });
+      expect(loggerErrorStub.callCount).to.equal(4);
+      expect(loggerErrorStub.getCall(0).args[0]).to.equal(
+        '"   " could not be converted to a number.',
+      );
+      expect(loggerErrorStub.getCall(1).args[0]).to.equal(
+        '"Infinity" could not be converted to a number.',
+      );
+      expect(loggerErrorStub.getCall(2).args[0]).to.equal("1e-1 is not an integer value.");
+      expect(loggerErrorStub.getCall(3).args[0]).to.equal("1.5 is not an integer value.");
+      expect(resolved.paramValues.COUNT).to.deep.equal(
+        new params.ParamValue("15", false, { number: true }),
+      );
+      expect(resolved.paramValues.RETRIES).to.deep.equal(
+        new params.ParamValue("1", false, { number: true }),
+      );
+    } finally {
+      loggerErrorStub.restore();
+    }
+  });
+
   it("prompts for a float param via text input and retries invalid values", async () => {
     const loggerErrorStub = sinon.stub(logger, "error");
     try {
@@ -541,6 +591,60 @@ describe("resolveParams", () => {
       );
     } finally {
       loggerErrorStub.restore();
+    }
+  });
+
+  it("prompts for a defaultless float param in emulator mode, saves to .env.local, and reloads without reprompting", async () => {
+    const projectDir = fs.mkdtempSync(path.join(os.tmpdir(), "firebase-float-param-"));
+    const functionsSource = path.join(projectDir, "functions");
+    fs.mkdirSync(functionsSource);
+    const userEnvOpt: functionsEnv.UserEnvsOpts = {
+      projectId: fakeConfig.projectId,
+      projectDir,
+      functionsSource,
+      isEmulator: true,
+    };
+    const paramsToResolve: params.Param[] = [{ name: "RANDOM_FLOAT", type: "float" }];
+    try {
+      input.resolves("0.25");
+      const firstUserEnvs = functionsEnv.loadUserEnvs(userEnvOpt);
+      expect(firstUserEnvs).to.deep.equal({});
+
+      const first = await params.resolveParams({
+        params: paramsToResolve,
+        firebaseConfig: fakeConfig,
+        userEnvs: build.envWithTypes(paramsToResolve, firstUserEnvs),
+        codebase: "default",
+        isEmulator: true,
+      });
+
+      expect(input).to.have.been.calledOnce;
+      expect(input.firstCall.args[0]).to.deep.equal({
+        default: undefined,
+        message: "Enter a float value for RANDOM_FLOAT:",
+      });
+      expect(first.paramValues.RANDOM_FLOAT).to.deep.equal(
+        new params.ParamValue("0.25", false, { number: true }),
+      );
+
+      functionsEnv.writeResolvedParams(first.paramValues, firstUserEnvs, userEnvOpt);
+      const envLocal = fs.readFileSync(path.join(functionsSource, ".env.local"), "utf-8");
+      expect(envLocal).to.include("RANDOM_FLOAT=0.25");
+
+      const reloadedUserEnvs = functionsEnv.loadUserEnvs(userEnvOpt);
+      const second = await params.resolveParams({
+        params: paramsToResolve,
+        firebaseConfig: fakeConfig,
+        userEnvs: build.envWithTypes(paramsToResolve, reloadedUserEnvs),
+        codebase: "default",
+        isEmulator: true,
+      });
+
+      expect(input).to.have.been.calledOnce;
+      expect(second.paramValues.RANDOM_FLOAT.asNumber()).to.equal(0.25);
+      expect(second.paramValues.RANDOM_FLOAT.legalNumber).to.be.true;
+    } finally {
+      fs.rmSync(projectDir, { recursive: true, force: true });
     }
   });
 
