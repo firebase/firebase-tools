@@ -54,13 +54,10 @@ describe("firestore", () => {
         )
         .reply(200, [{ document: sampleDoc }, { readTime: "2026-01-01T00:00:00Z" }]);
 
-      const result = await queryCollection(
-        projectId,
-        structuredQuery,
-        "custom-db",
-        undefined,
-        "trips/trip1",
-      );
+      const result = await queryCollection(projectId, structuredQuery, {
+        databaseId: "custom-db",
+        parentDocumentPath: "trips/trip1",
+      });
 
       expect(scope.isDone()).to.be.true;
       expect(result.documents).to.deep.equal([sampleDoc]);
@@ -72,16 +69,53 @@ describe("firestore", () => {
         .post(`/v1/projects/${projectId}/databases/(default)/documents/trips/trip1:runQuery`)
         .reply(200, [{ document: sampleDoc }]);
 
-      const result = await queryCollection(
-        projectId,
-        structuredQuery,
-        undefined,
+      const result = await queryCollection(projectId, structuredQuery, {
         emulatorUrl,
-        "/trips/trip1/",
-      );
+        parentDocumentPath: "/trips/trip1/",
+      });
 
       expect(scope.isDone()).to.be.true;
       expect(result.documents).to.deep.equal([sampleDoc]);
+    });
+
+    it("percent-encodes # in parentDocumentPath segments and keeps raw leaf collectionId in the body", async () => {
+      const queryWithSpecialLeaf: StructuredQuery = {
+        from: [{ collectionId: "transactions#1", allDescendants: false }],
+        limit: 10,
+      };
+      let requestBody: { structuredQuery?: StructuredQuery } | undefined;
+      const scope = nock(firestoreOrigin())
+        .post(
+          `/v1/projects/${projectId}/databases/(default)/documents/trips/trip%231:runQuery`,
+          (body: { structuredQuery?: StructuredQuery }) => {
+            requestBody = body;
+            return true;
+          },
+        )
+        .reply(200, [{ document: sampleDoc }]);
+
+      const result = await queryCollection(projectId, queryWithSpecialLeaf, {
+        parentDocumentPath: "trips/trip#1",
+      });
+
+      expect(scope.isDone()).to.be.true;
+      expect(requestBody?.structuredQuery).to.deep.equal(queryWithSpecialLeaf);
+      expect(result.documents).to.deep.equal([sampleDoc]);
+    });
+
+    it("percent-encodes ?, literal %, colons, and spaces in parentDocumentPath segments while preserving slashes", async () => {
+      const scope = nock(firestoreOrigin())
+        .post(
+          `/v1/projects/${projectId}/databases/(default)/documents/trips%20/doc%3Fa%3D1%26b%3D100%2525%3A2:runQuery`,
+        )
+        .reply(200, []);
+
+      const result = await queryCollection(projectId, structuredQuery, {
+        parentDocumentPath: "trips /doc?a=1&b=100%25:2",
+      });
+
+      expect(scope.isDone()).to.be.true;
+      expect(result.documents).to.deep.equal([]);
     });
   });
 });

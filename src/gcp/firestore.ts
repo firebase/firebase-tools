@@ -214,26 +214,35 @@ export async function getDocuments(
   return out;
 }
 
+export interface QueryCollectionOptions {
+  databaseId?: string;
+  emulatorUrl?: string;
+  parentDocumentPath?: string;
+}
+
 /**
  * Get documents based on a simple query to a collection.
  * @param {string} project the Google Cloud project ID.
  * @param {StructuredQuery} structuredQuery The structured query of the request including filters and ordering.
- * @param {string} databaseId the Firestore database ID.
- * @param {string} emulatorUrl optional Firestore emulator URL.
- * @param {string} parentDocumentPath optional document path relative to `documents/` for querying a subcollection.
+ * @param {QueryCollectionOptions} options optional database ID, emulator URL, and parent document path relative to `documents/`.
  * @return {Promise<{ documents: FirestoreDocument[] }>} a promise for an array of retrieved firestore documents.
  */
 export async function queryCollection(
   project: string,
   structuredQuery: StructuredQuery,
-  databaseId = "(default)",
-  emulatorUrl?: string,
-  parentDocumentPath?: string,
+  options: QueryCollectionOptions = {},
 ): Promise<{ documents: FirestoreDocument[] }> {
+  const { databaseId = "(default)", emulatorUrl, parentDocumentPath } = options;
   const apiClient = getClient(emulatorUrl);
   const basePath = `projects/${project}/databases/${databaseId}/documents`;
   const normalizedParent = parentDocumentPath?.replace(/^\/+|\/+$/g, "");
-  const parentPath = normalizedParent ? `${basePath}/${normalizedParent}` : basePath;
+  const encodedParent = normalizedParent
+    ? normalizedParent
+        .split("/")
+        .map((segment) => encodeURIComponent(segment))
+        .join("/")
+    : undefined;
+  const parentPath = encodedParent ? `${basePath}/${encodedParent}` : basePath;
   const url = `${parentPath}:runQuery`;
   try {
     const res = await apiClient.post<

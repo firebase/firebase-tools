@@ -10,7 +10,7 @@ type ParsedCollectionPath =
   | { ok: false; error: string };
 
 function parseCollectionPath(collectionPath: string): ParsedCollectionPath {
-  const normalizedPath = collectionPath.trim().replace(/^\/+|\/+$/g, "");
+  const normalizedPath = collectionPath.replace(/^\/+|\/+$/g, "");
   if (!normalizedPath) {
     return { ok: false, error: "Must supply at least one collection path." };
   }
@@ -123,10 +123,6 @@ export const query_collection = tool(
   ) => {
     // database ??= "(default)";
 
-    if (!collection_path || !collection_path.length) {
-      return mcpError("Must supply at least one collection path.");
-    }
-
     const parsedPath = parseCollectionPath(collection_path);
     if (!parsedPath.ok) {
       return mcpError(parsedPath.error);
@@ -135,7 +131,7 @@ export const query_collection = tool(
     const structuredQuery: StructuredQuery = {
       from: [{ collectionId: parsedPath.collectionId, allDescendants: false }],
     };
-    if (filters) {
+    if (filters.length > 0) {
       structuredQuery.where = {
         compositeFilter: {
           op: "AND",
@@ -178,13 +174,11 @@ export const query_collection = tool(
       emulatorUrl = await host.getEmulatorUrl(Emulators.FIRESTORE);
     }
 
-    const { documents } = await queryCollection(
-      projectId,
-      structuredQuery,
-      database,
+    const { documents } = await queryCollection(projectId, structuredQuery, {
+      databaseId: database,
       emulatorUrl,
-      parsedPath.parentPath,
-    );
+      parentDocumentPath: parsedPath.parentPath,
+    });
 
     const docs = documents.map(firestoreDocumentToJson);
 
