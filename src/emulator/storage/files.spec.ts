@@ -206,7 +206,7 @@ describe("files", () => {
         bucketId: string,
         objectId: string,
         data: string,
-      ) {
+      ): Promise<void> {
         const upload = _uploadService.multipartUpload({
           bucketId,
           objectId,
@@ -216,7 +216,7 @@ describe("files", () => {
         await storageLayer.uploadObject(upload);
       }
 
-      async function readData(storageLayer: StorageLayer, objectId: string) {
+      async function readData(storageLayer: StorageLayer, objectId: string): Promise<string> {
         const { data } = await storageLayer.getObject({
           bucketId: "bucket",
           decodedObjectId: objectId,
