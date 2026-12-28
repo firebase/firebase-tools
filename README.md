@@ -211,7 +211,7 @@ By default `firebase login` sets a single global account for use on all projects
 If you have multiple Google accounts which you use for Firebase projects you can
 authorize multiple accounts and use them on a per-project or per-command basis.
 
-To authorize an additonal account for use with the CLI, run `firebase login:add`.
+To authorize an additional account for use with the CLI, run `firebase login:add`.
 You can view the list of authorized accounts with `firebase login:list`.
 
 To set the default account for a specific Firebase project directory, run
