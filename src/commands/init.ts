@@ -200,7 +200,7 @@ function parseOnlyFeatures(only: string): string[] {
  * @param options Command options
  */
 export async function initAction(feature: string | undefined, options: Options): Promise<void> {
-  if (feature && options.only) {
+  if (feature && options.only !== undefined) {
     throw new FirebaseError(
       "Cannot specify both a positional feature argument and --only. Use either 'firebase init [feature]' or 'firebase init --only <features>'.",
       { exit: 1 },
@@ -211,7 +211,7 @@ export async function initAction(feature: string | undefined, options: Options):
     assertValidFeatures([feature]);
   }
 
-  const onlyFeatures = options.only ? parseOnlyFeatures(options.only) : undefined;
+  const onlyFeatures = options.only !== undefined ? parseOnlyFeatures(options.only) : undefined;
 
   const cwd = options.cwd || process.cwd();
 

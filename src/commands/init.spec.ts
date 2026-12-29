@@ -17,9 +17,12 @@ import { command, initAction } from "./init";
 describe("init command", () => {
   let initStub: sinon.SinonStub;
   let checkboxStub: sinon.SinonStub;
+  let confirmStub: sinon.SinonStub;
   let writeProjectFileStub: sinon.SinonStub;
+  let originalNonInteractive: boolean;
 
   beforeEach(() => {
+    originalNonInteractive = prompt.isNonInteractive();
     sinon.stub(Config, "load").returns(null);
     sinon.stub(Config.prototype, "readProjectFile").returns({});
     writeProjectFileStub = sinon.stub(Config.prototype, "writeProjectFile");
@@ -30,10 +33,12 @@ describe("init command", () => {
     sinon.stub(utils, "logSuccess");
     sinon.stub(utils, "logBullet");
     checkboxStub = sinon.stub(prompt, "checkbox").resolves(["hosting"]);
+    confirmStub = sinon.stub(prompt, "confirm").resolves(true);
     initStub = sinon.stub(initModule, "init").resolves();
   });
 
   afterEach(() => {
+    prompt.setNonInteractive(originalNonInteractive);
     sinon.restore();
   });
 
@@ -133,11 +138,40 @@ describe("init command", () => {
     expect(checkboxStub).to.not.have.been.called;
   });
 
-  it("rejects when --only contains no feature names", async () => {
-    await expect(
-      initAction(undefined, { cwd: "/tmp/test-project", only: " , " } as Options),
-    ).to.be.rejectedWith(FirebaseError, /Must specify at least one feature with --only/);
+  it("rejects empty and separator-only --only values through command.runner()", async () => {
+    for (const only of ["", " , "]) {
+      let caught: unknown;
+      try {
+        await command.runner()(undefined, { cwd: "/tmp/test-project", only });
+      } catch (err) {
+        caught = err;
+      }
+      expect(caught).to.be.instanceOf(FirebaseError);
+      const firebaseErr = caught as FirebaseError;
+      expect(firebaseErr.message).to.match(/Must specify at least one feature with --only/);
+      expect(firebaseErr.exit).to.equal(1);
+    }
 
+    expect(checkboxStub).to.not.have.been.called;
+    expect(confirmStub).to.not.have.been.called;
+    expect(initStub).to.not.have.been.called;
+  });
+
+  it("rejects a positional feature with an empty --only value through command.runner()", async () => {
+    let caught: unknown;
+    try {
+      await command.runner()("hosting", { cwd: "/tmp/test-project", only: "" });
+    } catch (err) {
+      caught = err;
+    }
+    expect(caught).to.be.instanceOf(FirebaseError);
+    const firebaseErr = caught as FirebaseError;
+    expect(firebaseErr.message).to.match(
+      /Cannot specify both a positional feature argument and --only/,
+    );
+    expect(firebaseErr.exit).to.equal(1);
+    expect(checkboxStub).to.not.have.been.called;
+    expect(confirmStub).to.not.have.been.called;
     expect(initStub).to.not.have.been.called;
   });
 
