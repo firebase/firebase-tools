@@ -258,7 +258,7 @@ export async function queryCollection(
   }
 }
 
-const deleteRetryOptions = {
+const DELETE_RETRY_OPTIONS = {
   retries: 10,
   retryCodes: [429, 409, 503],
   retryMaxTimeout: 20 * 1000,
@@ -274,7 +274,7 @@ const deleteRetryOptions = {
  */
 export async function deleteDocument(doc: any, emulatorUrl?: string): Promise<any> {
   const apiClient = getClient(emulatorUrl);
-  return apiClient.delete(doc.name, { ...deleteRetryOptions });
+  return apiClient.delete(doc.name, { ...DELETE_RETRY_OPTIONS });
 }
 
 /**
@@ -301,7 +301,7 @@ export async function deleteDocuments(
   const data = { writes };
 
   const res = await apiClient.post<any, { writeResults: any[] }>(url, data, {
-    ...deleteRetryOptions,
+    ...DELETE_RETRY_OPTIONS,
   });
   return res.body.writeResults.length;
 }

@@ -504,7 +504,7 @@ export class FirestoreDelete {
       initialDelete = firestore.deleteDocument(doc, this.urlPrefix).catch((err) => {
         logger.debug("deletePath:initialDelete:error", err);
         // A missing document can still have subcollections.
-        if (this.allDescendants && err.status === 404) {
+        if (this.allDescendants && err?.status === 404) {
           return;
         }
         return utils.reject("Unable to delete " + clc.cyan(this.path));
