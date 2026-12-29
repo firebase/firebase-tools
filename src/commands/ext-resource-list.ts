@@ -19,8 +19,16 @@ export const command = new Command("ext:resources:list <extensionInstanceId>")
     const projectId = needProjectId(options);
     const cloudFunctions = await cloudfunctionsForExtension(projectId, instanceId);
     const pubSubTopics = await pubsubTopicsForExtension(projectId, instanceId);
-    const cloudSchedulerJobs = await cloudSchedulerJobsForExtension(projectId, instanceId, pubSubTopics);
-    const cloudTaskQueues = await cloudTaskQueuesForExtension(projectId, instanceId, cloudFunctions.map((f) => f.name.split("/").pop() as string));
+    const cloudSchedulerJobs = await cloudSchedulerJobsForExtension(
+      projectId,
+      instanceId,
+      pubSubTopics,
+    );
+    const cloudTaskQueues = await cloudTaskQueuesForExtension(
+      projectId,
+      instanceId,
+      cloudFunctions.map((f) => f.name.split("/").pop() as string),
+    );
     const secrets = await unmigratedSecretsForExtension(projectId, instanceId);
 
     console.log(">> " + JSON.stringify(cloudFunctions));
@@ -48,8 +56,11 @@ export interface FunctionResource {
  * Scans for Cloud Functions (both v1 and v2) in the project associated with an extension instance.
  * DM always creates Functions with the instance ID stored as a label on the resource.
  */
-async function cloudfunctionsForExtension(projectId: string, instanceId: string): Promise<FunctionResource[]> {
-  let results: FunctionResource[] = [];
+async function cloudfunctionsForExtension(
+  projectId: string,
+  instanceId: string,
+): Promise<FunctionResource[]> {
+  const results: FunctionResource[] = [];
   const [v1Res, v2Res] = await Promise.all([
     listFunctionsV1(projectId),
     listFunctionsV2(projectId),
@@ -59,12 +70,12 @@ async function cloudfunctionsForExtension(projectId: string, instanceId: string)
 
   for (const fn1 of v1Res.functions) {
     if (instanceIDInLabels(instanceId, fn1.labels || {})) {
-      results.push({resourceType: "v1", name: fn1.name})
+      results.push({ resourceType: "v1", name: fn1.name });
     }
   }
   for (const fn2 of v2Res.functions) {
     if (instanceIDInLabels(instanceId, fn2.labels || {})) {
-      results.push({resourceType: "v1", name: fn2.name})
+      results.push({ resourceType: "v1", name: fn2.name });
     }
   }
   return results;
@@ -81,7 +92,7 @@ function fanoutRegions(): string[] {
  */
 async function pubsubTopicsForExtension(projectId: string, instanceId: string): Promise<Topic[]> {
   const allTopics = (await listTopics(projectId)).topics;
-  return allTopics.filter((t) => instanceIDInLabels(instanceId, t.labels || {}))
+  return allTopics.filter((t) => instanceIDInLabels(instanceId, t.labels || {}));
 }
 
 /**
@@ -89,13 +100,24 @@ async function pubsubTopicsForExtension(projectId: string, instanceId: string): 
  * Jobs are not labelled, so we have to rely on Mods server's naming conventions + falling back
  * to the description string on the created resource.
  */
-async function cloudSchedulerJobsForExtension(projectId: string, instanceId: string, allTopics: Topic[]): Promise<Job[]> {
+async function cloudSchedulerJobsForExtension(
+  projectId: string,
+  instanceId: string,
+  allTopics: Topic[],
+): Promise<Job[]> {
   const allTopicNamesForExt = allTopics.map((t) => t.name);
   const fanoutRes = await Promise.all(fanoutRegions().map((region) => listJobs(projectId, region)));
-  const allJobs = fanoutRes.flat().map((res) => res.jobs).flat().filter((job) => job);
-  return allJobs.filter((job) => 
-    (job.pubsubTarget?.topicName && allTopicNamesForExt.includes(job.pubsubTarget?.topicName)) ||
-    (job.description?.startsWith(`Cloud Scheduler job for use by the Firebase Extension ${instanceId},`))
+  const allJobs = fanoutRes
+    .flat()
+    .map((res) => res.jobs)
+    .flat()
+    .filter((job) => job);
+  return allJobs.filter(
+    (job) =>
+      (job.pubsubTarget?.topicName && allTopicNamesForExt.includes(job.pubsubTarget?.topicName)) ||
+      job.description?.startsWith(
+        `Cloud Scheduler job for use by the Firebase Extension ${instanceId},`,
+      ),
   );
 }
 
@@ -103,9 +125,19 @@ async function cloudSchedulerJobsForExtension(projectId: string, instanceId: str
  * Scans for Task Queues in the project associated with an extension instance.
  * Queues are not labelled, so we have to rely on Mods server's naming conventions.
  */
-async function cloudTaskQueuesForExtension(projectId: string, instanceId: string, allFunctionIds: string[]): Promise<Queue[]> {
-  const fanoutRes = await Promise.all(fanoutRegions().map((region) => listQueues(projectId, region)));
-  const allQueues = fanoutRes.flat().map((res) => res.queues).flat().filter((queue) => queue);
+async function cloudTaskQueuesForExtension(
+  projectId: string,
+  instanceId: string,
+  allFunctionIds: string[],
+): Promise<Queue[]> {
+  const fanoutRes = await Promise.all(
+    fanoutRegions().map((region) => listQueues(projectId, region)),
+  );
+  const allQueues = fanoutRes
+    .flat()
+    .map((res) => res.queues)
+    .flat()
+    .filter((queue) => queue);
   return allQueues.filter((queue) => allFunctionIds.includes(queue.name.split("/").pop() || ""));
 }
 
@@ -115,7 +147,10 @@ async function cloudTaskQueuesForExtension(projectId: string, instanceId: string
  * Secrets that have been migrated to kits will have had that label stripped, and
  * BYO secrets will not be labelled in the first place.
  */
-async function unmigratedSecretsForExtension(projectId: string, instanceId: string): Promise<Secret[]> {
+async function unmigratedSecretsForExtension(
+  projectId: string,
+  instanceId: string,
+): Promise<Secret[]> {
   const allSecrets = await listSecrets(projectId);
-  return allSecrets.filter((s) => s.labels[SECRET_LABEL] === instanceId)
+  return allSecrets.filter((s) => s.labels[SECRET_LABEL] === instanceId);
 }

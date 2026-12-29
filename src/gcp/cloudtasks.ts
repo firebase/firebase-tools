@@ -81,12 +81,20 @@ export const DEFAULT_SETTINGS: Omit<Queue, "name"> = {
   },
 };
 
+/**
+ * Lists the Queues for a specific project and region.
+ */
 export async function listQueues(projectId: string, region: string): Promise<ListQueuesResponse> {
   try {
-    const res = await client.get<ListQueuesResponse>("/projects/" + projectId + "/locations/" + region + "/queues");
+    const res = await client.get<ListQueuesResponse>(
+      "/projects/" + projectId + "/locations/" + region + "/queues",
+    );
     return res.body;
   } catch (err: any) {
-    throw new FirebaseError(`Failed to list cloud scheduler jobs for ${projectId}`, {original: err, status: err instanceof FirebaseError ? err.status : undefined});
+    throw new FirebaseError(`Failed to list cloud scheduler jobs for ${projectId}`, {
+      original: err,
+      status: err instanceof FirebaseError ? err.status : undefined,
+    });
   }
 }
 

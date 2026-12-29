@@ -35,21 +35,33 @@ export interface Topic {
   messageRetentionDuration?: proto.Duration;
 }
 
+/**
+ * Creates a Topic resource.
+ */
 export async function createTopic(topic: Topic): Promise<Topic> {
   const result = await client.put<Topic, Topic>(topic.name, topic);
   return result.body;
 }
 
+/**
+ * Deletes a Topic resource.
+ */
 export async function deleteTopic(name: string): Promise<void> {
   await client.delete(name);
 }
 
+/**
+ * Lists the Topics for a specific project.
+ */
 export async function listTopics(projectId: string): Promise<ListTopicsResponse> {
   try {
     const res = await client.get<ListTopicsResponse>("/projects/" + projectId + "/topics");
     return res.body;
   } catch (err: any) {
-    throw new FirebaseError(`Failed to list pub/sub topics for ${projectId}`, {original: err, status: err instanceof FirebaseError ? err.status : undefined});
+    throw new FirebaseError(`Failed to list pub/sub topics for ${projectId}`, {
+      original: err,
+      status: err instanceof FirebaseError ? err.status : undefined,
+    });
   }
 }
 

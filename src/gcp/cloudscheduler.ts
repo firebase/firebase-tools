@@ -117,12 +117,20 @@ export function getJob(name: string): Promise<any> {
   });
 }
 
+/**
+ * Lists the cloudScheduler jobs for a specific project and region.
+ */
 export async function listJobs(projectId: string, region: string): Promise<ListJobsResponse> {
   try {
-    const res = await apiClient.get<ListJobsResponse>("/projects/" + projectId + "/locations/" + region + "/jobs");
+    const res = await apiClient.get<ListJobsResponse>(
+      "/projects/" + projectId + "/locations/" + region + "/jobs",
+    );
     return res.body;
   } catch (err: any) {
-    throw new FirebaseError(`Failed to list cloud scheduler jobs for ${projectId}`, {original: err, status: err instanceof FirebaseError ? err.status : undefined});
+    throw new FirebaseError(`Failed to list cloud scheduler jobs for ${projectId}`, {
+      original: err,
+      status: err instanceof FirebaseError ? err.status : undefined,
+    });
   }
 }
 
