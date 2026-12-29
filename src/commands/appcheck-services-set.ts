@@ -5,14 +5,15 @@ import { needProjectNumber } from "../projectUtils";
 import { requireAuth } from "../requireAuth";
 import { requirePermissions } from "../requirePermissions";
 import { confirm } from "../prompt";
-import { FirebaseError, getErrStatus } from "../error";
+import { FirebaseError, getErrMsg, getErrStatus } from "../error";
 import { logger } from "../logger";
 import { logSuccess, logWarning } from "../utils";
 import { getService, updateService } from "../appcheck/api";
 import { AppCheckServiceOptions, Service } from "../appcheck/types";
 import {
-  AI_LOGIC_APP_CHECK_DOCS,
   AI_LOGIC_ENFORCEMENT_DATE,
+  AI_LOGIC_MANDATORY_DATE,
+  aiLogicEnforcementWarning,
   aliasForServiceId,
   assertReplayProtectionAllowed,
   confirmationForModeChange,
@@ -23,9 +24,9 @@ import {
 } from "../appcheck/services";
 
 export const command = new Command("appcheck:services:set <service> <mode>")
-  .description("set App Check enforcement for one service")
+  .description("set App Check baseline protection (and optional replay protection) for one service")
   .help(
-    `sets the App Check enforcement mode for one service.
+    `sets the App Check baseline protection mode for one service.
 
 <service> is one of:
 
@@ -37,11 +38,13 @@ ${serviceAliasHelp()}
   unenforced   requests are allowed, but counted in the App Check metrics
   enforced     requests without a valid App Check token are rejected
 
-For most services the usual rollout is unenforced first, then check the metrics in the console, then enforced.
+Rollout guidance:
 
-Firebase AI Logic works differently. It is enforced by default and enforcement becomes mandatory, so there is no monitoring phase: keep it enforced, use a debug token while you develop (\`appcheck:debugtokens:create\`), and register a real attestation provider before you ship (\`appcheck:providers:set\`).
+  - Already-published apps that have newly implemented App Check: release your app with App Check first, start in unenforced mode, monitor App Check metrics in the Firebase console, and switch to enforced when ready.
+  - New apps: consider starting directly in enforced mode.
+  - Firebase AI Logic: auto-enforced since ${AI_LOGIC_ENFORCEMENT_DATE}, and cannot be unenforced starting ${AI_LOGIC_MANDATORY_DATE}. Keep it enforced, use a debug token while you develop (\`appcheck:debugtokens:create\`), and register a real attestation provider before you ship (\`appcheck:providers:set\`).
 
---replay-protection sets the replay protection level, which cannot be stronger than <mode>. Not every service supports it.
+--replay-protection sets the replay protection level, which cannot be stronger than baseline protection (<mode>). Only "off" avoids replay protection latency and cost; both "unenforced" and "enforced" perform replay protection (with "enforced" rejecting already-consumed tokens). Currently supported only for Firebase AI Logic.
 
 For example:
 
@@ -49,8 +52,8 @@ For example:
   \`firebase appcheck:services:set firestore enforced\``,
   )
   .option(
-    "--replay-protection <mode>",
-    "replay protection level: off, unenforced, or enforced. Cannot be stronger than <mode>, and not every service supports it",
+    "--replay-protection <replay-protection-mode>",
+    'replay protection level: off, unenforced, or enforced. Cannot be stronger than baseline protection (<mode>); currently supported only for Firebase AI Logic. Only "off" avoids replay protection latency and cost (both "unenforced" and "enforced" perform replay protection)',
   )
   .option("-f, --force", "bypass confirmation prompt")
   .before(requireAuth)
@@ -71,21 +74,34 @@ For example:
       const projectNumber = await needProjectNumber(options);
 
       const current = await getService(projectNumber, serviceId);
+      // If the user is lowering baseline protection without explicitly updating
+      // replay protection, fail fast if existing replay protection would end up
+      // stronger than the new baseline mode.
+      if (!replayProtection && current.replayProtection && current.replayProtection !== "OFF") {
+        assertReplayProtectionAllowed(enforcementMode, current.replayProtection);
+      }
       const question = confirmationForModeChange(
         serviceId,
-        alias,
         current.enforcementMode,
         enforcementMode,
+        current.replayProtection,
+        replayProtection,
       );
       if (question) {
         // confirm() aborts in non-interactive mode unless --force is set.
         const confirmed = await confirm({
           message: question,
+          default: false,
           force: options.force,
           nonInteractive: options.nonInteractive,
         });
         if (!confirmed) {
-          throw new FirebaseError("Command aborted.", { exit: 1 });
+          throw new FirebaseError(
+            options.nonInteractive
+              ? "Command aborted. In non-interactive mode, pass --force to confirm."
+              : "Command aborted.",
+            { exit: 1 },
+          );
         }
       }
 
@@ -96,15 +112,21 @@ For example:
           replayProtection,
         });
       } catch (err: unknown) {
-        // Not every service supports replay protection, and the API says only
-        // "Request contains an invalid argument" when one does not. Checked
-        // live: AI Logic accepts it, while Firestore, Storage, Auth and Data
-        // Connect all answer 400.
-        if (replayProtection && getErrStatus(err) === 400) {
-          throw new FirebaseError(
-            `The API rejected replay protection for ${clc.bold(alias)}. Not every service supports it.\n\nRun the command again without --replay-protection to set enforcement on its own.`,
-            { original: err instanceof Error ? err : undefined },
-          );
+        // Not every service supports replay protection (setting it to OFF is
+        // always allowed). Only append the --replay-protection remediation hint
+        // when the backend 400 actually refers to replay protection, so
+        // unrelated 400 errors (like attempting to unenforce a mandatory
+        // service) are not given misleading guidance.
+        if (replayProtection && replayProtection !== "OFF" && getErrStatus(err) === 400) {
+          const backendMsg =
+            (err as { context?: { body?: { error?: { message?: string } } } })?.context?.body?.error
+              ?.message || getErrMsg(err);
+          if (/replay[\s_-]?protection/i.test(backendMsg)) {
+            throw new FirebaseError(
+              `${backendMsg}\nRun the command again without --replay-protection to set baseline protection on its own.`,
+              { original: err instanceof Error ? err : undefined, status: 400 },
+            );
+          }
         }
         throw err;
       }
@@ -121,9 +143,7 @@ For example:
       // Say it again after the write, not only in the question, so it is on
       // screen for someone who passed --force or scripted this.
       if (isMandatoryFrom(serviceId) && enforcementMode !== "ENFORCED") {
-        logWarning(
-          `Starting ${AI_LOGIC_ENFORCEMENT_DATE}, Firebase will automatically enforce App Check for all Gemini API requests via Firebase AI Logic, and App Check cannot be un-enforced for AI Logic. Implement App Check before this date to avoid service interruptions: ${AI_LOGIC_APP_CHECK_DOCS}`,
-        );
+        logWarning(aiLogicEnforcementWarning());
       }
 
       return result;

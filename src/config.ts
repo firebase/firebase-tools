@@ -40,7 +40,6 @@ export class Config {
   public options: any;
   public projectDir: string;
   public data: any = {};
-  public defaults: any = {};
   public notes: any = {};
 
   private _src: any;
@@ -54,19 +53,20 @@ export class Config {
     this.projectDir = this.options.projectDir || detectProjectRoot(this.options);
     this._src = src;
 
-    if (this._src.firebase) {
-      this.defaults.project = this._src.firebase;
-      utils.logWarning(
-        clc.bold('"firebase"') +
-          " key in firebase.json is deprecated. Run " +
-          clc.bold("firebase use --add") +
-          " instead",
+    if (this._src?.firebase) {
+      throw new FirebaseError(
+        `The top-level ${clc.bold('"firebase"')} key in firebase.json is no longer supported. ` +
+          `Remove it from firebase.json and run ${clc.bold("firebase use --add")} instead.`,
+        { exit: 1 },
       );
     }
 
-    // Move the deprecated top-level "rules" key into the "database" object
     if (this._src?.rules) {
-      this._src.database = { ...this._src.database, rules: this._src.rules };
+      throw new FirebaseError(
+        `The top-level ${clc.bold('"rules"')} key in firebase.json is no longer supported. ` +
+          `Move it under ${clc.bold('"database": { "rules": ... }')} instead.`,
+        { exit: 1 },
+      );
     }
 
     // If a top-level key contains a string path pointing to a suported file
@@ -79,8 +79,7 @@ export class Config {
       }
     });
 
-    // Inject default functions source if missing, but only when a given entry has
-    // neither a local source nor a remoteSource configured.
+    // Inject default functions source if missing.
     if (this.get("functions")) {
       if (this.projectDir && fsutils.dirExistsSync(this.path(Config.DEFAULT_FUNCTIONS_SOURCE))) {
         const funcs = this.get("functions");
@@ -90,8 +89,7 @@ export class Config {
           let emptyIdx: number | undefined;
           for (let i = 0; i < funcs.length; i++) {
             const hasSource = this.get(`functions.[${i}].source`);
-            const hasRemote = this.get(`functions.[${i}].remoteSource`);
-            if (!hasSource && !hasRemote) {
+            if (!hasSource) {
               emptyIdx = i;
               break; // inject into the first empty entry only
             }
@@ -101,8 +99,7 @@ export class Config {
           }
         } else {
           const hasSource = this.get("functions.source");
-          const hasRemote = this.get("functions.remoteSource");
-          if (!hasSource && !hasRemote) {
+          if (!hasSource) {
             this.set("functions.source", Config.DEFAULT_FUNCTIONS_SOURCE);
           }
         }

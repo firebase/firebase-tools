@@ -1,9 +1,11 @@
 import * as chai from "chai";
+import * as sinon from "sinon";
 import nock from "../test/helpers/nock";
 import * as chaiAsPromised from "chai-as-promised";
 
 import { getIssue, updateIssue } from "./issues";
 import { State } from "./types";
+import * as ensureApiEnabled from "../ensureApiEnabled";
 import { FirebaseError } from "../error";
 import { crashlyticsApiOrigin } from "../api";
 
@@ -15,7 +17,12 @@ describe("issues", () => {
   const requestProjectNumber = "1234567890";
   const issueId = "test_issue_id";
 
+  beforeEach(() => {
+    sinon.stub(ensureApiEnabled, "ensure").resolves();
+  });
+
   afterEach(() => {
+    sinon.restore();
     nock.cleanAll();
   });
 

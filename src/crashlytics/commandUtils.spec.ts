@@ -11,13 +11,19 @@ import * as prompt from "../prompt";
 import {
   CrashlyticsCommandOptions,
   CrashlyticsFilterCommandOptions,
+  parseEnumOption,
   parseEventFilters,
   parsePositiveIntOption,
   requireAppId,
+  requireIssueId,
+  requireMobileApp,
   shortEventId,
+  shortNoteId,
+  VALID_ISSUE_STATES,
   withEventFilterOptions,
   writeOutputFileIfRequested,
 } from "./commandUtils";
+import { State } from "./types";
 
 chai.use(chaiAsPromised);
 const expect = chai.expect;
@@ -46,6 +52,60 @@ describe("crashlytics commandUtils", () => {
         FirebaseError,
         "Must specify '--app <appId>'",
       );
+    });
+  });
+
+  describe("requireIssueId", () => {
+    it("should return the trimmed issue ID when provided", () => {
+      const options = { issueId: "  issue_123  " } as CrashlyticsFilterCommandOptions;
+      expect(requireIssueId(options, androidAppId)).to.equal("issue_123");
+    });
+
+    it("should throw FirebaseError with a topIssues hint when the issue ID is missing or blank", () => {
+      for (const options of [{}, { issueId: "   " }, { issueId: true }]) {
+        expect(() =>
+          requireIssueId(options as unknown as CrashlyticsFilterCommandOptions, androidAppId),
+        ).to.throw(
+          FirebaseError,
+          `Must specify '--issue-id <id>'. Run 'firebase crashlytics:reports:get --app ${androidAppId} topIssues' to find issue IDs.`,
+        );
+      }
+    });
+  });
+
+  describe("requireMobileApp", () => {
+    it("should allow Android, Apple, and unrecognized App IDs", () => {
+      for (const appId of [androidAppId, iosAppId, "1:1234567890:macos:abc", "not-an-app-id"]) {
+        expect(() => requireMobileApp(appId, "crashlytics:notes:list")).to.not.throw();
+      }
+    });
+
+    it("should throw FirebaseError naming the command for web App IDs", () => {
+      expect(() => requireMobileApp(webAppId, "crashlytics:notes:list")).to.throw(
+        FirebaseError,
+        `'crashlytics:notes:list' is only supported for Android and Apple apps, but ${webAppId} is a web app.`,
+      );
+    });
+  });
+
+  describe("shortNoteId", () => {
+    const noteId = "2c1f7e3a-9b1d-4c5e-8f7a-1234567890ab";
+
+    it("should return the segment after /notes/ in a note resource name", () => {
+      expect(
+        shortNoteId(`projects/1234567890/apps/${androidAppId}/issues/issue_123/notes/${noteId}`),
+      ).to.equal(noteId);
+    });
+
+    it("should pass through an already-short note ID", () => {
+      expect(shortNoteId(`  ${noteId}  `)).to.equal(noteId);
+    });
+
+    it("should return an empty string for missing or malformed names", () => {
+      expect(shortNoteId(undefined)).to.equal("");
+      expect(shortNoteId("   ")).to.equal("");
+      expect(shortNoteId(`projects/1234567890/apps/${androidAppId}/issues/issue_123`)).to.equal("");
+      expect(shortNoteId(`projects/p/apps/a/issues/i/notes/`)).to.equal("");
     });
   });
 
@@ -135,6 +195,32 @@ describe("crashlytics commandUtils", () => {
       expect(() =>
         parsePositiveIntOption("101", "--limit", { defaultValue: 10, max: 100 }),
       ).to.throw(FirebaseError, "'--limit' must be between 1 and 100.");
+    });
+  });
+
+  describe("parseEnumOption", () => {
+    it("should return undefined when the value is missing, blank, or not a string", () => {
+      expect(parseEnumOption(undefined, VALID_ISSUE_STATES, "--state")).to.be.undefined;
+      expect(parseEnumOption("", VALID_ISSUE_STATES, "--state")).to.be.undefined;
+      expect(parseEnumOption("   ", VALID_ISSUE_STATES, "--state")).to.be.undefined;
+      expect(parseEnumOption(true, VALID_ISSUE_STATES, "--state")).to.be.undefined;
+    });
+
+    it("should match case-insensitively and return the canonical uppercase value", () => {
+      expect(parseEnumOption("closed", VALID_ISSUE_STATES, "--state")).to.equal(State.CLOSED);
+      expect(parseEnumOption(" Muted ", VALID_ISSUE_STATES, "--state")).to.equal(State.MUTED);
+      expect(parseEnumOption("OPEN", VALID_ISSUE_STATES, "--state")).to.equal(State.OPEN);
+    });
+
+    it("should throw FirebaseError listing valid values for unknown values", () => {
+      expect(() => parseEnumOption("resolved", VALID_ISSUE_STATES, "--state")).to.throw(
+        FirebaseError,
+        "Invalid value 'resolved' for '--state'. Valid values are: OPEN, CLOSED, MUTED.",
+      );
+      expect(() => parseEnumOption("STATE_UNSPECIFIED", VALID_ISSUE_STATES, "--state")).to.throw(
+        FirebaseError,
+        "Invalid value 'STATE_UNSPECIFIED' for '--state'",
+      );
     });
   });
 
@@ -395,6 +481,32 @@ describe("crashlytics commandUtils", () => {
           androidAppId,
         ),
       ).to.throw(FirebaseError, "Invalid value 'LAPTOP' for '--device-form-factors'");
+    });
+
+    it("should accept enum values in any case and normalize them to uppercase", () => {
+      const filter = parseEventFilters(
+        {
+          errorTypes: "fatal, Non_Fatal",
+          signals: "signal_fresh",
+          deviceFormFactors: "Phone,tablet",
+        } as CrashlyticsFilterCommandOptions,
+        androidAppId,
+      );
+      expect(filter?.issueErrorTypes).to.deep.equal(["FATAL", "NON_FATAL"]);
+      expect(filter?.issueSignals).to.deep.equal(["SIGNAL_FRESH"]);
+      expect(filter?.deviceFormFactors).to.deep.equal(["PHONE", "TABLET"]);
+    });
+
+    it("should report the value as typed when a lowercase enum value is invalid", () => {
+      expect(() =>
+        parseEventFilters(
+          { errorTypes: "fatal,crash" } as CrashlyticsFilterCommandOptions,
+          androidAppId,
+        ),
+      ).to.throw(
+        FirebaseError,
+        "Invalid value 'crash' for '--error-types'. Valid values are: FATAL, NON_FATAL, ANR.",
+      );
     });
 
     it("should include topVersions displayName hint when mobile version is missing build number", () => {

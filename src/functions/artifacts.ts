@@ -28,7 +28,7 @@ const SECONDS_IN_DAY = 24 * 60 * 60;
 /**
  * Construct the full path to a repository in Artifact Registry
  *
- * @returns The full path to the repository
+ * @return The full path to the repository
  */
 export function makeRepoPath(
   projectId: string,
@@ -65,7 +65,7 @@ export async function getRepo(
 /**
  * Extract an existing cleanup policy from the repository if it exists
  *
- * @returns The existing policy if found, undefined otherwise
+ * @return The existing policy if found, undefined otherwise
  */
 export function findExistingPolicy(
   repository: artifactregistry.Repository,
@@ -76,7 +76,7 @@ export function findExistingPolicy(
 /**
  * Convert days to seconds for olderThan property in cleanup policy.
  *
- * @returns String representation of seconds with 's' suffix (e.g., "432000s")
+ * @return String representation of seconds with 's' suffix (e.g., "432000s")
  */
 export function daysToSeconds(days: number): string {
   const seconds = days * SECONDS_IN_DAY;
@@ -87,7 +87,7 @@ export function daysToSeconds(days: number): string {
  * Extract the number of days from a policy's olderThan string
  *
  * @example "432000s" -> 5 (5 days in seconds)
- * @returns The number of days, or undefined if format is invalid
+ * @return The number of days, or undefined if format is invalid
  */
 export function parseDaysFromPolicy(olderThan: string): number | undefined {
   const match = olderThan.match(/^(\d+)s$/);
@@ -101,7 +101,7 @@ export function parseDaysFromPolicy(olderThan: string): number | undefined {
 /**
  * Generate a cleanup policy configuration for Artifact Registry.
  *
- * @returns A basic cleanup policy configuration with given days.
+ * @return A basic cleanup policy configuration with given days.
  */
 export function generateCleanupPolicy(
   daysToKeep: number,
@@ -182,7 +182,7 @@ export async function setCleanupPolicy(
 /**
  * Check if a repository has a cleanup policy with the exact same settings
  *
- * @returns True if the policy exists with the same settings, false otherwise
+ * @return True if the policy exists with the same settings, false otherwise
  */
 export function hasSameCleanupPolicy(
   repository: artifactregistry.Repository,
@@ -203,7 +203,7 @@ export function hasSameCleanupPolicy(
  * Checks if a repository has the designated label indicating it should be
  * opted out of the cleanup process.
  *
- * @returns True if the user explicilty opted out from cleanup policy.
+ * @return True if the user explicilty opted out from cleanup policy.
  */
 export function hasCleanupOptOut(repo: artifactregistry.Repository): boolean {
   return !!(repo.labels && repo.labels[OPT_OUT_LABEL_KEY] === "true");

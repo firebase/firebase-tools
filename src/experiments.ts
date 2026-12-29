@@ -27,9 +27,6 @@ export const ALL_EXPERIMENTS = experiments({
   rtdbrules: {
     shortDescription: "Advanced security rules management",
   },
-  rtdbmanagement: {
-    shortDescription: "Use new endpoint to administer realtime database instances",
-  },
   // Cloud Functions for Firebase experiments
   functionsv2deployoptimizations: {
     shortDescription: "Optimize deployments of v2 firebase functions",
@@ -131,16 +128,6 @@ export const ALL_EXPERIMENTS = experiments({
       "without a notice.",
   },
 
-  appcheckadmin: {
-    shortDescription: "Manage App Check enforcement and attestation providers from the CLI.",
-    fullDescription:
-      "Enables the `firebase appcheck:services`, `firebase appcheck:providers` and " +
-      "`firebase appcheck:apps` commands for reading and changing App Check enforcement per " +
-      "service and the attestation providers of each app. These commands are in preview and " +
-      "may change until the surface is API council approved. The `firebase appcheck:debugtokens` " +
-      "commands are generally available and are not affected by this experiment.",
-  },
-
   apphosting: {
     shortDescription: "Allow CLI option for Frameworks",
     default: true,
@@ -234,11 +221,6 @@ export const ALL_EXPERIMENTS = experiments({
     default: true,
     public: true,
   },
-  extdeprecationwarnings: {
-    shortDescription: "Show deprecation warnings for Firebase Extensions CLI commands.",
-    default: true,
-    public: true,
-  },
   extMigrationFeatures: {
     shortDescription:
       "Enable features intended to assist with the migration of Extension instances to Kits.",
@@ -260,6 +242,21 @@ export const ALL_EXPERIMENTS = experiments({
     shortDescription: "Enable SQL Connect PostgREST and SQL migrations emulator support.",
     default: false,
     public: false,
+  },
+  crashlyticswritecli: {
+    shortDescription: "Enable Crashlytics commands for updating issues and managing notes.",
+    default: false,
+    public: false,
+  },
+  fsceventtriggers: {
+    shortDescription:
+      "Enable Firebase SQL Connect (Data Connect) onMutationExecuted triggers in the Functions emulator.",
+    fullDescription:
+      "Routes Data Connect mutation events from the Data Connect emulator through the Eventarc " +
+      "emulator to onMutationExecuted Cloud Functions running in the Functions emulator. " +
+      "Requires the dataconnect, eventarc, and functions emulators to be running.",
+    default: false,
+    public: true,
   },
 });
 

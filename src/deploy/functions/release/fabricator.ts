@@ -27,6 +27,7 @@ import * as experiments from "../../../experiments";
 import * as helper from "../functionsDeployHelper";
 import * as planner from "./planner";
 import * as poller from "../../../operation-poller";
+import * as proto from "../../../gcp/proto";
 import * as pubsub from "../../../gcp/pubsub";
 import * as reporter from "./reporter";
 import * as run from "../../../gcp/run";
@@ -970,13 +971,12 @@ export class Fabricator {
     const service = runV2.serviceFromEndpoint(endpoint, "scratch");
     const container = service.template.containers![0];
 
-    container.sourceCode = {
-      cloudStorageSource: {
-        bucket: storageSource.bucket,
-        object: storageSource.object,
-        generation: storageSource.generation ? String(storageSource.generation) : undefined,
-      },
+    const cloudStorageSource: runV2.StorageSource = {
+      bucket: storageSource.bucket,
+      object: storageSource.object,
     };
+    proto.copyIfPresent(cloudStorageSource, storageSource, "generation");
+    container.sourceCode = { cloudStorageSource };
 
     await this.runFunctionExecutor
       .run(
@@ -1021,13 +1021,12 @@ export class Fabricator {
     const service = runV2.serviceFromEndpoint(endpoint, "scratch");
     const container = service.template.containers![0];
 
-    container.sourceCode = {
-      cloudStorageSource: {
-        bucket: storageSource.bucket,
-        object: storageSource.object,
-        generation: storageSource.generation ? String(storageSource.generation) : undefined,
-      },
+    const cloudStorageSource: runV2.StorageSource = {
+      bucket: storageSource.bucket,
+      object: storageSource.object,
     };
+    proto.copyIfPresent(cloudStorageSource, storageSource, "generation");
+    container.sourceCode = { cloudStorageSource };
 
     await this.runFunctionExecutor
       .run(async () => {
@@ -1246,6 +1245,16 @@ export class Fabricator {
   }
 
   async disableTaskQueue(endpoint: backend.Endpoint & backend.TaskQueueTriggered): Promise<void> {
+    // The queue name is derived from the function id, so a function whose id is not a legal
+    // queue ID cannot have a queue to disable. Older CLI versions let such functions deploy,
+    // and Cloud Tasks rejects the name outright, which would otherwise block their deletion.
+    if (!cloudtasks.isValidQueueId(endpoint.id)) {
+      logger.debug(
+        `Skipping disable of task queue for ${endpoint.id}: not a legal Cloud Tasks queue ID, ` +
+          `so no queue can exist.`,
+      );
+      return;
+    }
     await this.executor
       .run(() => cloudtasks.disableQueue(cloudtasks.queueNameForEndpoint(endpoint)))
       .catch(rethrowAs(endpoint, "disable task queue"));

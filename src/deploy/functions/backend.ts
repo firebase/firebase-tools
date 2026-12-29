@@ -443,8 +443,7 @@ export type LifecycleHook =
     }
   | {
       http: {
-        function?: string;
-        url?: string;
+        function: string;
         method?: string;
         headers?: Record<string, string>;
         body?: unknown;

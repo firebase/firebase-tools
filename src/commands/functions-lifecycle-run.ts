@@ -5,7 +5,7 @@ import { requirePermissions } from "../requirePermissions";
 import { FirebaseError } from "../error";
 import { loadCodebaseBuild } from "./functions-lifecycle-list";
 import * as backend from "../deploy/functions/backend";
-import { executeHook } from "../deploy/functions/release/lifecycle";
+import { executeHook, filterBackendForCodebase } from "../deploy/functions/release/lifecycle";
 import { Context } from "../deploy/functions/args";
 
 export const command = new Command("functions:lifecycle:run <hookName> <codebase>")
@@ -33,6 +33,12 @@ export const command = new Command("functions:lifecycle:run <hookName> <codebase
     } as Context;
 
     const existingBackend = await backend.existingBackend(context);
+    const codebaseBackend = filterBackendForCodebase(existingBackend, codebase, codebaseBuild);
 
-    await executeHook(hookName, hook, existingBackend);
+    await executeHook({
+      event: hookName,
+      hook,
+      backendSpec: codebaseBackend,
+      codebase,
+    });
   });

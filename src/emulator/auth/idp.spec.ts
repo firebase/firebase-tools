@@ -227,6 +227,83 @@ describeAuthEmulator("sign-in with credential", ({ authApi, getClock }) => {
       .then((res) => {
         expectStatusCode(200, res);
         expect(res.body.providerId).to.equal("google.com");
+        expect(res.body).not.to.have.property("oauthTokenSecret");
+      });
+  });
+
+  it("should not return oauthTokenSecret for non-twitter providers even if supplied", async () => {
+    const claims = fakeClaims({
+      sub: "123456789012345678902",
+    });
+    const fakeIdToken = JSON.stringify(claims);
+    await authApi()
+      .post("/identitytoolkit.googleapis.com/v1/accounts:signInWithIdp")
+      .query({ key: "fake-api-key" })
+      .send({
+        requestUri: `http://localhost?providerId=google.com&id_token=${encodeURIComponent(
+          fakeIdToken,
+        )}&oauth_token_secret=unexpected-secret`,
+        returnIdpCredential: true,
+      })
+      .then((res) => {
+        expectStatusCode(200, res);
+        expect(res.body.providerId).to.equal("google.com");
+        expect(res.body).not.to.have.property("oauthTokenSecret");
+      });
+  });
+
+  it("should return fake oauthAccessToken and oauthTokenSecret for twitter.com with id_token", async () => {
+    const claims = fakeClaims({
+      sub: "123456789012345678901",
+      screen_name: "twittername",
+    });
+    const fakeIdToken = JSON.stringify(claims);
+    await authApi()
+      .post("/identitytoolkit.googleapis.com/v1/accounts:signInWithIdp")
+      .query({ key: "fake-api-key" })
+      .send({
+        requestUri: `http://localhost?providerId=twitter.com&id_token=${encodeURIComponent(
+          fakeIdToken,
+        )}`,
+        returnIdpCredential: true,
+        returnSecureToken: true,
+      })
+      .then((res) => {
+        expectStatusCode(200, res);
+        expect(res.body.providerId).to.equal("twitter.com");
+        expect(res.body.oauthIdToken).to.equal(fakeIdToken);
+        expect(res.body.oauthAccessToken).to.equal(
+          "FirebaseAuthEmulatorFakeAccessToken_twitter.com",
+        );
+        expect(res.body.oauthTokenSecret).to.equal(
+          "FirebaseAuthEmulatorFakeTokenSecret_twitter.com",
+        );
+      });
+  });
+
+  it("should preserve provided access_token and oauth_token_secret for twitter.com", async () => {
+    const claims = fakeClaims({
+      sub: "123456789012345678901",
+      screen_name: "twittername",
+    });
+    const fakeAccessToken = JSON.stringify(claims);
+    const tokenSecret = "fake-twitter-token-secret";
+    await authApi()
+      .post("/identitytoolkit.googleapis.com/v1/accounts:signInWithIdp")
+      .query({ key: "fake-api-key" })
+      .send({
+        postBody: `providerId=twitter.com&access_token=${encodeURIComponent(
+          fakeAccessToken,
+        )}&oauth_token_secret=${encodeURIComponent(tokenSecret)}`,
+        requestUri: "http://localhost",
+        returnIdpCredential: true,
+        returnSecureToken: true,
+      })
+      .then((res) => {
+        expectStatusCode(200, res);
+        expect(res.body.providerId).to.equal("twitter.com");
+        expect(res.body.oauthAccessToken).to.equal(fakeAccessToken);
+        expect(res.body.oauthTokenSecret).to.equal(tokenSecret);
       });
   });
 
@@ -243,6 +320,200 @@ describeAuthEmulator("sign-in with credential", ({ authApi, getClock }) => {
     expect(user.photoUrl).equal(claims.picture);
     expect(user.displayName).equal(claims.name);
     expect(user.screenName).equal(claims.screen_name);
+  });
+
+  it("should populate displayName, firstName, and lastName from Apple user parameter in postBody", async () => {
+    const claims = fakeClaims({
+      sub: "apple-user-1",
+      email: "ada@example.com",
+      email_verified: true,
+    });
+    const fakeIdToken = JSON.stringify(claims);
+    const appleUser = JSON.stringify({
+      name: {
+        firstName: "Ada",
+        lastName: "Lovelace",
+      },
+    });
+
+    const res = await authApi()
+      .post("/identitytoolkit.googleapis.com/v1/accounts:signInWithIdp")
+      .query({ key: "fake-api-key" })
+      .send({
+        postBody: `providerId=apple.com&id_token=${encodeURIComponent(
+          fakeIdToken,
+        )}&user=${encodeURIComponent(appleUser)}`,
+        requestUri: "http://localhost",
+        returnIdpCredential: true,
+        returnSecureToken: true,
+      });
+
+    expectStatusCode(200, res);
+    expect(res.body.isNewUser).to.equal(true);
+    expect(res.body.displayName).to.equal("Ada Lovelace");
+    expect(res.body.firstName).to.equal("Ada");
+    expect(res.body.lastName).to.equal("Lovelace");
+    expect(res.body).not.to.have.property("fullName");
+
+    const user = await getAccountInfoByIdToken(authApi(), res.body.idToken);
+    expect(user.displayName).to.equal("Ada Lovelace");
+    expect(user.providerUserInfo?.[0].displayName).to.equal("Ada Lovelace");
+
+    const decoded = decodeJwt(res.body.idToken, { complete: true }) as unknown as {
+      payload: FirebaseJwtPayload;
+    } | null;
+    expect(decoded?.payload.name).to.equal("Ada Lovelace");
+  });
+
+  it("should handle Apple user parameter in requestUri with partial name", async () => {
+    const firstOnlyToken = JSON.stringify(fakeClaims({ sub: "apple-user-first" }));
+    const firstOnlyUser = JSON.stringify({ name: { firstName: "Ada" } });
+    const firstRes = await authApi()
+      .post("/identitytoolkit.googleapis.com/v1/accounts:signInWithIdp")
+      .query({ key: "fake-api-key" })
+      .send({
+        requestUri: `http://localhost?providerId=apple.com&id_token=${encodeURIComponent(
+          firstOnlyToken,
+        )}&user=${encodeURIComponent(firstOnlyUser)}`,
+        returnSecureToken: true,
+      });
+
+    expectStatusCode(200, firstRes);
+    expect(firstRes.body.displayName).to.equal("Ada");
+    expect(firstRes.body.firstName).to.equal("Ada");
+    expect(firstRes.body).not.to.have.property("lastName");
+
+    const lastOnlyToken = JSON.stringify(fakeClaims({ sub: "apple-user-last" }));
+    const lastOnlyUser = JSON.stringify({ name: { lastName: "Lovelace" } });
+    const lastRes = await authApi()
+      .post("/identitytoolkit.googleapis.com/v1/accounts:signInWithIdp")
+      .query({ key: "fake-api-key" })
+      .send({
+        requestUri: `http://localhost?providerId=apple.com&id_token=${encodeURIComponent(
+          lastOnlyToken,
+        )}&user=${encodeURIComponent(lastOnlyUser)}`,
+        returnSecureToken: true,
+      });
+
+    expectStatusCode(200, lastRes);
+    expect(lastRes.body.displayName).to.equal("Lovelace");
+    expect(lastRes.body.lastName).to.equal("Lovelace");
+    expect(lastRes.body).not.to.have.property("firstName");
+  });
+
+  it("should ignore malformed, empty, or non-Apple user parameter", async () => {
+    const appleToken = JSON.stringify(fakeClaims({ sub: "apple-user-malformed" }));
+    const malformedRes = await authApi()
+      .post("/identitytoolkit.googleapis.com/v1/accounts:signInWithIdp")
+      .query({ key: "fake-api-key" })
+      .send({
+        postBody: `providerId=apple.com&id_token=${encodeURIComponent(appleToken)}&user=not-json`,
+        requestUri: "http://localhost",
+        returnSecureToken: true,
+      });
+
+    expectStatusCode(200, malformedRes);
+    expect(malformedRes.body).not.to.have.property("displayName");
+    expect(malformedRes.body).not.to.have.property("firstName");
+    expect(malformedRes.body).not.to.have.property("lastName");
+
+    const emptyAppleToken = JSON.stringify(fakeClaims({ sub: "apple-user-empty" }));
+    const emptyUser = JSON.stringify({ name: { firstName: "", lastName: "" } });
+    const emptyRes = await authApi()
+      .post("/identitytoolkit.googleapis.com/v1/accounts:signInWithIdp")
+      .query({ key: "fake-api-key" })
+      .send({
+        postBody: `providerId=apple.com&id_token=${encodeURIComponent(
+          emptyAppleToken,
+        )}&user=${encodeURIComponent(emptyUser)}`,
+        requestUri: "http://localhost",
+        returnSecureToken: true,
+      });
+
+    expectStatusCode(200, emptyRes);
+    expect(emptyRes.body).not.to.have.property("displayName");
+    expect(emptyRes.body).not.to.have.property("firstName");
+    expect(emptyRes.body).not.to.have.property("lastName");
+
+    const googleToken = JSON.stringify(fakeClaims({ sub: "google-user-1" }));
+    const userParam = JSON.stringify({ name: { firstName: "Ada", lastName: "Lovelace" } });
+    const googleRes = await authApi()
+      .post("/identitytoolkit.googleapis.com/v1/accounts:signInWithIdp")
+      .query({ key: "fake-api-key" })
+      .send({
+        postBody: `providerId=google.com&id_token=${encodeURIComponent(
+          googleToken,
+        )}&user=${encodeURIComponent(userParam)}`,
+        requestUri: "http://localhost",
+        returnSecureToken: true,
+      });
+
+    expectStatusCode(200, googleRes);
+    expect(googleRes.body).not.to.have.property("displayName");
+    expect(googleRes.body).not.to.have.property("firstName");
+    expect(googleRes.body).not.to.have.property("lastName");
+  });
+
+  it("should trim Apple user name fields and ignore whitespace-only values", async () => {
+    const trimmedToken = JSON.stringify(fakeClaims({ sub: "apple-user-trimmed" }));
+    const trimmedUser = JSON.stringify({
+      name: { firstName: "  Ada  ", lastName: "  Lovelace  " },
+    });
+    const trimmedRes = await authApi()
+      .post("/identitytoolkit.googleapis.com/v1/accounts:signInWithIdp")
+      .query({ key: "fake-api-key" })
+      .send({
+        postBody: `providerId=apple.com&id_token=${encodeURIComponent(
+          trimmedToken,
+        )}&user=${encodeURIComponent(trimmedUser)}`,
+        requestUri: "http://localhost",
+        returnSecureToken: true,
+      });
+
+    expectStatusCode(200, trimmedRes);
+    expect(trimmedRes.body.displayName).to.equal("Ada Lovelace");
+    expect(trimmedRes.body.firstName).to.equal("Ada");
+    expect(trimmedRes.body.lastName).to.equal("Lovelace");
+
+    const blankFirstToken = JSON.stringify(fakeClaims({ sub: "apple-user-blank-first" }));
+    const blankFirstUser = JSON.stringify({
+      name: { firstName: "   ", lastName: "Lovelace" },
+    });
+    const blankFirstRes = await authApi()
+      .post("/identitytoolkit.googleapis.com/v1/accounts:signInWithIdp")
+      .query({ key: "fake-api-key" })
+      .send({
+        postBody: `providerId=apple.com&id_token=${encodeURIComponent(
+          blankFirstToken,
+        )}&user=${encodeURIComponent(blankFirstUser)}`,
+        requestUri: "http://localhost",
+        returnSecureToken: true,
+      });
+
+    expectStatusCode(200, blankFirstRes);
+    expect(blankFirstRes.body.displayName).to.equal("Lovelace");
+    expect(blankFirstRes.body.lastName).to.equal("Lovelace");
+    expect(blankFirstRes.body).not.to.have.property("firstName");
+
+    const blankBothToken = JSON.stringify(fakeClaims({ sub: "apple-user-blank-both" }));
+    const blankBothUser = JSON.stringify({
+      name: { firstName: "   ", lastName: "\t  \n" },
+    });
+    const blankBothRes = await authApi()
+      .post("/identitytoolkit.googleapis.com/v1/accounts:signInWithIdp")
+      .query({ key: "fake-api-key" })
+      .send({
+        postBody: `providerId=apple.com&id_token=${encodeURIComponent(
+          blankBothToken,
+        )}&user=${encodeURIComponent(blankBothUser)}`,
+        requestUri: "http://localhost",
+        returnSecureToken: true,
+      });
+
+    expectStatusCode(200, blankBothRes);
+    expect(blankBothRes.body).not.to.have.property("displayName");
+    expect(blankBothRes.body).not.to.have.property("firstName");
+    expect(blankBothRes.body).not.to.have.property("lastName");
   });
 
   it("should allow duplicate emails if set in project config", async () => {

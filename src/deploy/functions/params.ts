@@ -252,6 +252,8 @@ export interface SecretParam {
 
 export type Param = StringParam | IntParam | BooleanParam | ListParam | SecretParam;
 type RawParamValue = string | number | boolean | string[];
+const PARAM_DEFAULT_REMEDIATION =
+  "Set a value in a dotenv file or rerun `firebase deploy` interactively.";
 
 export function isSecretParam(param: Param): param is SecretParam {
   return param.type === "secret";
@@ -403,7 +405,8 @@ export interface ResolveParamOpts {
  * - a reference to a secret in Cloud Secret Manager, which we validate the existence of and prompt for if missing
  * - a literal value of the same type already defined in one of the .env files with key == param name
  * - the value returned by interactively prompting the user
- *   - it is an error to have params that need to be prompted if the CLI is running in non-interactive mode
+ *   - in non-interactive mode, a param with a default resolves to that default instead (after the same
+ *     validation checks), and it is an error for a param to have neither a dotenv value nor a default
  *   - the default value of the prompt comes from the SDK via param.default, which may be a literal value or a CEL expression
  *   - if the default CEL expression is not resolvable--it depends on a param whose value is not yet known--we throw an error
  *   - yes, this means that the same set of params may or may not throw depending on the order the SDK provides them to us in
@@ -431,45 +434,122 @@ export async function resolveParams(
     paramValues[param.name] = userEnvs[param.name];
   }
 
-  const [needSecret, needPrompt] = partition(outstanding, (param) => param.type === "secret");
+  const needPrompt = outstanding.filter(
+    (param): param is Exclude<Param, SecretParam> => param.type !== "secret",
+  );
 
   // The functions emulator will handle secrets
   if (!isEmulator) {
-    for (const param of needSecret) {
-      secretRefs[param.name] = await ensureSecret(
-        param as SecretParam,
-        firebaseConfig.projectId,
-        nonInteractive,
-      );
+    for (const param of outstanding.filter(isSecretParam)) {
+      secretRefs[param.name] = await ensureSecret(param, firebaseConfig.projectId, nonInteractive);
     }
   }
 
-  if (nonInteractive && needPrompt.length > 0) {
-    const envNames = needPrompt.map((p) => p.name).join(", ");
-    throw new FirebaseError(
-      `In non-interactive mode but have no value for the following environment variables: ${envNames}\n` +
-        "To continue, either run `firebase deploy` with an interactive terminal, or add values to a dotenv file. " +
-        "For information regarding how to use dotenv files, see https://firebase.google.com/docs/functions/config-env",
-    );
-  }
-  if (needPrompt.length > 0) {
+  // In non-interactive mode a param with a default resolves to that default;
+  // only params without one need a value from a dotenv file. Report those
+  // before resolving any default, since a default may depend on one of them.
+  if (nonInteractive) {
+    const missing = needPrompt.filter((param) => param.default == null);
+    if (missing.length > 0) {
+      const envNames = missing.map((p) => p.name).join(", ");
+      throw new FirebaseError(
+        `In non-interactive mode but have no value for the following environment variables: ${envNames}\n` +
+          "To continue, either run `firebase deploy` with an interactive terminal, or add values to a dotenv file. " +
+          "For information regarding how to use dotenv files, see https://firebase.google.com/docs/functions/config-env",
+      );
+    }
+  } else if (needPrompt.length > 0) {
     logger.info(`Prompting for parameters for codebase ${clc.bold(codebase)}:`);
   }
   for (const param of needPrompt) {
-    const promptable = param as Exclude<Param, SecretParam>;
-    let paramDefault: RawParamValue | undefined = promptable.default;
-    if (paramDefault && isCelExpression(paramDefault)) {
+    let paramDefault = param.default ?? undefined;
+    if (typeof paramDefault === "string" && isCelExpression(paramDefault)) {
       paramDefault = resolveDefaultCEL(param.type, paramDefault, paramValues);
     }
-    if (paramDefault && !canSatisfyParam(param, paramDefault)) {
+    if (paramDefault !== undefined && !canSatisfyParam(param, paramDefault)) {
+      const remediation = nonInteractive ? `. ${PARAM_DEFAULT_REMEDIATION}` : "";
       throw new FirebaseError(
-        "Parameter " + param.name + " has default value " + paramDefault + " of wrong type",
+        `Parameter ${param.name} has default value ${String(paramDefault)} of wrong type${remediation}`,
       );
+    }
+    if (nonInteractive) {
+      if (paramDefault === undefined) {
+        throw new FirebaseError(
+          `Parameter ${param.name} has no default value. ${PARAM_DEFAULT_REMEDIATION}`,
+          { exit: 1 },
+        );
+      }
+      checkNonInteractiveDefault(param, paramDefault);
+      const delimiter = param.type === "list" ? param.delimiter : undefined;
+      paramValues[param.name] = toParamValue(paramDefault, delimiter);
+      continue;
     }
     paramValues[param.name] = await promptParam(param, firebaseConfig.projectId, paramDefault);
   }
 
   return { paramValues: paramValues, secretRefs: secretRefs };
+}
+
+function checkNonInteractiveDefault(
+  param: Exclude<Param, SecretParam>,
+  resolvedDefault: RawParamValue,
+): void {
+  const input: ParamInput<RawParamValue> | undefined = param.input;
+  if (!input) {
+    return;
+  }
+  if (
+    isSelectInput(input) &&
+    !input.select.options.some((option) => option.value === resolvedDefault)
+  ) {
+    throw invalidNonInteractiveDefault(param.name, "is not among its options.");
+  }
+  if (isMultiSelectInput(input)) {
+    if (!Array.isArray(resolvedDefault)) {
+      throw invalidNonInteractiveDefault(param.name, "must be a list for a multi-select input.");
+    }
+    if (input.multiSelect.nonEmpty && resolvedDefault.length === 0) {
+      throw invalidNonInteractiveDefault(param.name, "is empty, but a value is required.");
+    }
+    const options = new Set(input.multiSelect.options.map((option) => option.value));
+    if (resolvedDefault.some((value) => !options.has(value))) {
+      throw invalidNonInteractiveDefault(param.name, "contains an invalid option.");
+    }
+    return;
+  }
+  if (!isTextInput(input)) {
+    return;
+  }
+  const text =
+    param.type === "list" && Array.isArray(resolvedDefault)
+      ? resolvedDefault.join(param.delimiter || ",")
+      : String(resolvedDefault);
+  const issue = textInputIssue(text, input.text, input.text.nonEmpty);
+  if (issue === "empty") {
+    throw invalidNonInteractiveDefault(param.name, "is empty, but a value is required.");
+  }
+  if (issue) {
+    const message = input.text.validationErrorMessage || `"${text}" does not match ${issue.source}`;
+    const punctuation = message.endsWith(".") ? "" : ".";
+    throw invalidNonInteractiveDefault(param.name, `is not valid: ${message}${punctuation}`);
+  }
+}
+
+function invalidNonInteractiveDefault(name: string, reason: string): FirebaseError {
+  return new FirebaseError(
+    `In non-interactive mode, the default value for ${name} ${reason} ${PARAM_DEFAULT_REMEDIATION}`,
+  );
+}
+
+function toParamValue(value: RawParamValue, delimiter?: string): ParamValue {
+  if (Array.isArray(value)) {
+    return ParamValue.fromList(value, delimiter);
+  }
+  return new ParamValue(String(value), false, {
+    string: typeof value === "string",
+    number: typeof value === "number",
+    boolean: typeof value === "boolean",
+  });
 }
 
 function populateDefaultParams(config: FirebaseConfig): Record<string, ParamValue> {
@@ -579,7 +659,8 @@ async function ensureSecret(
  * Functions params are defined by the output of the Functions SDK, but their value is not set until deploy-time.
  *
  * For most param types, we check the contents of the dotenv files first for a matching key, then interactively prompt the user.
- * When the CLI is running in non-interactive mode or with the --force argument, it is an error for a param to be undefined in dotenvs.
+ * In non-interactive mode a param with a default isn't prompted for (see resolveParams); it is an error for a param to
+ * have neither a dotenv value nor a default.
  */
 async function promptParam(
   param: Param,
@@ -600,16 +681,16 @@ async function promptParam(
       projectId,
       resolvedDefault as string | undefined,
     );
-    return new ParamValue(provided.toString(), false, { string: true });
+    return toParamValue(provided);
   } else if (param.type === "int") {
     const provided = await promptIntParam(param, resolvedDefault as number | undefined);
-    return new ParamValue(provided.toString(), false, { number: true });
+    return toParamValue(provided);
   } else if (param.type === "boolean") {
     const provided = await promptBooleanParam(param, resolvedDefault as boolean | undefined);
-    return new ParamValue(provided.toString(), false, { boolean: true });
+    return toParamValue(provided);
   } else if (param.type === "list") {
     const provided = await promptList(param, projectId, resolvedDefault as string[] | undefined);
-    return ParamValue.fromList(provided, param.delimiter);
+    return toParamValue(provided, param.delimiter);
   } else if (param.type === "secret") {
     throw new FirebaseError(
       `Somehow ended up trying to interactively prompt for secret parameter ${param.name}, which should never happen.`,
@@ -863,6 +944,22 @@ function shouldRetry(obj: any): obj is retryInput {
   return typeof obj === "object" && (obj as retryInput).message !== undefined;
 }
 
+function textInputIssue(
+  value: string,
+  text: TextInput<RawParamValue>["text"],
+  enforceNonEmpty = false,
+): RegExp | "empty" | undefined {
+  if (text.validationRegex) {
+    const pattern = new RegExp(text.validationRegex);
+    if (!pattern.test(value)) {
+      return pattern;
+    }
+  }
+  if (enforceNonEmpty && value === "") {
+    return "empty";
+  }
+}
+
 async function promptText<T extends RawParamValue>(
   prompt: string,
   textInput: TextInput<T>,
@@ -874,18 +971,16 @@ async function promptText<T extends RawParamValue>(
     default: resolvedDefault as string,
     message: prompt,
   });
-  if (textInput.text.validationRegex) {
-    const userRe = new RegExp(textInput.text.validationRegex);
-    if (!userRe.test(res)) {
-      logger.error(
-        textInput.text.validationErrorMessage ||
-          `Input did not match provided validator ${userRe.toString()}, retrying...`,
-      );
-      return promptText<T>(prompt, textInput, resolvedDefault, enforceNonEmpty, converter);
-    }
-  }
-  if (enforceNonEmpty && res === "") {
+  const issue = textInputIssue(res, textInput.text, enforceNonEmpty);
+  if (issue === "empty") {
     logger.error(`A non-empty value is required, retrying......`);
+    return promptText<T>(prompt, textInput, resolvedDefault, enforceNonEmpty, converter);
+  }
+  if (issue) {
+    logger.error(
+      textInput.text.validationErrorMessage ||
+        `Input did not match provided validator ${issue.toString()}, retrying...`,
+    );
     return promptText<T>(prompt, textInput, resolvedDefault, enforceNonEmpty, converter);
   }
   // TODO(vsfan): the toString() is because PromptOnce()'s return type of string

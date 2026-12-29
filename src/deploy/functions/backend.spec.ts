@@ -36,7 +36,7 @@ describe("Backend", () => {
   const CLOUD_FUNCTION_V2_SOURCE: gcfV2.StorageSource = {
     bucket: "sample",
     object: "source.zip",
-    generation: 42,
+    generation: "42",
   };
 
   const CLOUD_FUNCTION_V2: gcfV2.InputCloudFunction = {

@@ -19,7 +19,7 @@
     "@as-integrations/express4": "^1.1.2"
   },
   "devDependencies": {
-    "firebase-functions-test": "^3.4.1"
+    "firebase-functions-test": "^4.0.0"
   },
   "private": true
 }
