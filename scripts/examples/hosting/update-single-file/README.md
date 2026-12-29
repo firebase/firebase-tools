@@ -19,12 +19,12 @@ npm link
 
 ### Set up Credentials
 
-Two options exist to set up credentials. If you're running in a GCP environment (like Cloud Shell), you may be able to skip this step entirely.
+Two options exist to set up credentials. If you're running in a Google Cloud environment (like Cloud Shell), you may be able to skip this step entirely.
 
 First option, set up application default credentials via `gcloud`:
 
 ```bash
-# Set up application default credentials using gcloud (optional if in GCP environment).
+# Set up application default credentials using gcloud (optional if in Google Cloud environment).
 gcloud auth application-default login
 # It may be required to set a quota project for the credentials - used to account for the API usage.
 gcloud auth application-default set-quota-project <project-id>

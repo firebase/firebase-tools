@@ -687,7 +687,7 @@ async function promptBooleanParam(
       isTruthyInput,
     );
   } else if (isResourceInput(param.input)) {
-    throw new FirebaseError("Boolean params cannot have Cloud Resource selector inputs");
+    throw new FirebaseError("Boolean params cannot have Google Cloud resource selectors");
   } else {
     assertExhaustive(param.input);
   }
@@ -774,7 +774,7 @@ async function promptIntParam(param: IntParam, resolvedDefault?: number): Promis
       },
     );
   } else if (isResourceInput(param.input)) {
-    throw new FirebaseError("Numeric params cannot have Cloud Resource selector inputs");
+    throw new FirebaseError("Numeric params cannot have Google Cloud resource selectors");
   } else {
     assertExhaustive(param.input);
   }

@@ -275,7 +275,7 @@ export async function promptAvailableProjectId(): Promise<string> {
       })
       .sort((a, b) => a.name.localeCompare(b.name));
     return await prompt.select<string>({
-      message: "Select the Google Cloud project you would like to add Firebase:",
+      message: "Select the Google Cloud project you would like to add Firebase to:",
       choices,
     });
   }

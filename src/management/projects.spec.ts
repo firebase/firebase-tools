@@ -218,7 +218,7 @@ describe("Project management", () => {
         expect(projectId).to.deep.equal("my-project-123");
         expect(prompt.select).to.be.calledOnce;
         expect(prompt.select).to.be.calledWithMatch({
-          message: "Select the Google Cloud project you would like to add Firebase:",
+          message: "Select the Google Cloud project you would like to add Firebase to:",
         });
         expect(nock.isDone()).to.be.true;
       });
