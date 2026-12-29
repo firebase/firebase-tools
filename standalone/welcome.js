@@ -16,6 +16,17 @@ function getTerminalColumns() {
   return process.stdout.columns || 80;
 }
 
+function formatExitReason(code, signal) {
+  return signal
+    ? `terminated by signal ${signal}`
+    : `exited with code ${code}`;
+}
+
+function formatStderrSuffix(stderr) {
+  const details = stderr.trim();
+  return details ? `:\n${details}` : ".";
+}
+
 function spawnFirepit(extraArgs, options = {}) {
   const [exe, ...baseArgs] = firebaseExeArgs.length
     ? firebaseExeArgs
@@ -77,10 +88,13 @@ async function CheckFirebaseTools() {
   console.log(
     `${chalk.cyan("~")} Let's make sure your Firebase CLI is ready...`
   );
-  firebase_bin = await GetFirebaseToolsBins();
-  const isSetup = !!firebase_bin;
+  const setupCheck = await GetFirebaseToolsBins();
+  if (!setupCheck.ok) {
+    return false;
+  }
+  firebase_bin = setupCheck.bin;
 
-  if (isSetup) {
+  if (firebase_bin) {
     console.log(
       `${chalk.green("+")} Looks like ${chalk.green("your CLI is set up")}!`
     );
@@ -124,14 +138,17 @@ async function CheckFirebaseTools() {
       process.stdout.write(line);
     });
 
-    install.on("close", code => {
+    install.on("close", (code, signal) => {
       if (settled) return;
       settled = true;
       readline.clearLine(process.stdout, 0);
       readline.cursorTo(process.stdout, 0, null);
-      if (code && code !== 0) {
+      if (signal || code !== 0) {
         console.error(
-          `${chalk.red("!")} Firebase CLI setup exited with code ${code}.`
+          `${chalk.red("!")} Firebase CLI setup ${formatExitReason(
+            code,
+            signal
+          )}.`
         );
         resolve(false);
         return;
@@ -157,7 +174,7 @@ async function GetFirebaseToolsBins() {
       console.error(
         `${chalk.red("!")} Failed to check Firebase CLI setup: ${err.message}`
       );
-      resolve(undefined);
+      resolve({ ok: false });
     });
 
     checkSpawn.stdout.on("data", buf => {
@@ -168,30 +185,75 @@ async function GetFirebaseToolsBins() {
       checkSpawnStderr += buf;
     });
 
-    checkSpawn.on("close", code => {
+    checkSpawn.on("close", (code, signal) => {
       if (settled) return;
       settled = true;
-      try {
-        const parsed = JSON.parse(checkSpawnData);
-        firebase_bin = Array.isArray(parsed.bins) ? parsed.bins[0] : undefined;
-        resolve(firebase_bin);
-      } catch (err) {
-        const details = checkSpawnStderr.trim();
-        if (details || (code && code !== 0)) {
-          console.error(
-            `${chalk.red("!")} Failed to verify Firebase CLI setup (exit code ${code})${
-              details ? `:\n${details}` : "."
-            }`
-          );
-        }
-        resolve(undefined);
+      const suffix = formatStderrSuffix(checkSpawnStderr);
+      if (signal || code !== 0) {
+        console.error(
+          `${chalk.red(
+            "!"
+          )} Failed to verify Firebase CLI setup (${formatExitReason(
+            code,
+            signal
+          )})${suffix}`
+        );
+        resolve({ ok: false });
+        return;
       }
+
+      let parsed;
+      try {
+        parsed = JSON.parse(checkSpawnData);
+      } catch (err) {
+        console.error(
+          `${chalk.red(
+            "!"
+          )} Failed to parse Firebase CLI setup check output${suffix}`
+        );
+        resolve({ ok: false });
+        return;
+      }
+
+      if (!parsed || typeof parsed !== "object" || !Array.isArray(parsed.bins)) {
+        console.error(
+          `${chalk.red(
+            "!"
+          )} Unexpected Firebase CLI setup check output: missing bins array${suffix}`
+        );
+        resolve({ ok: false });
+        return;
+      }
+
+      if (parsed.bins.length === 0) {
+        resolve({ ok: true, bin: undefined });
+        return;
+      }
+
+      const firstBin = parsed.bins[0];
+      if (typeof firstBin !== "string" || !firstBin.trim()) {
+        console.error(
+          `${chalk.red(
+            "!"
+          )} Unexpected Firebase CLI setup check output: invalid binary path${suffix}`
+        );
+        resolve({ ok: false });
+        return;
+      }
+
+      resolve({ ok: true, bin: firstBin });
     });
   });
 }
 
 async function CheckIsLoggedIn() {
-  firebase_bin = firebase_bin || (await GetFirebaseToolsBins());
+  if (!firebase_bin) {
+    const setupCheck = await GetFirebaseToolsBins();
+    if (!setupCheck.ok) {
+      return false;
+    }
+    firebase_bin = setupCheck.bin;
+  }
   if (!firebase_bin) {
     console.error(
       `${chalk.red("!")} Could not locate Firebase CLI binary after setup.`
@@ -206,6 +268,7 @@ async function CheckIsLoggedIn() {
       silent: true
     });
     let listSpawnData = "";
+    let listSpawnStderr = "";
     let settled = false;
 
     listSpawn.on("error", err => {
@@ -222,15 +285,40 @@ async function CheckIsLoggedIn() {
       listSpawnData += buf;
     });
 
-    listSpawn.on("close", () => {
+    listSpawn.stderr.on("data", buf => {
+      listSpawnStderr += buf;
+    });
+
+    listSpawn.on("close", (code, signal) => {
       if (settled) return;
-      let isLoggedIn = false;
+      let parsed;
       try {
-        isLoggedIn = JSON.parse(listSpawnData.toString()).status === "success";
+        parsed = JSON.parse(listSpawnData);
       } catch (err) {
-        isLoggedIn = false;
+        parsed = undefined;
       }
 
+      const hasValidStatus =
+        !signal &&
+        parsed &&
+        typeof parsed === "object" &&
+        (parsed.status === "success" || parsed.status === "error");
+      if (!hasValidStatus || (parsed.status === "success" && code !== 0)) {
+        settled = true;
+        finish("", "");
+        console.error(
+          `${chalk.red(
+            "!"
+          )} Failed to check Firebase credentials (${formatExitReason(
+            code,
+            signal
+          )})${formatStderrSuffix(listSpawnStderr)}`
+        );
+        resolve(false);
+        return;
+      }
+
+      const isLoggedIn = parsed.status === "success";
       if (!isLoggedIn) {
         finish(
           "🚫",
@@ -253,9 +341,19 @@ async function CheckIsLoggedIn() {
         );
         resolve(false);
       });
-      login.on("exit", () => {
+      login.on("exit", (loginCode, loginSignal) => {
         if (settled) return;
         settled = true;
+        if (loginSignal || loginCode !== 0) {
+          console.error(
+            `${chalk.red("!")} Firebase login ${formatExitReason(
+              loginCode,
+              loginSignal
+            )}.`
+          );
+          resolve(false);
+          return;
+        }
         resolve(true);
       });
     });
