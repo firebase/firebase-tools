@@ -1,4 +1,6 @@
 import * as mockfs from "mock-fs";
+import * as fs from "fs-extra";
+import * as sinon from "sinon";
 import { expect } from "chai";
 import {
   extractAppIdentifiersFlutter,
@@ -1075,6 +1077,37 @@ describe("appUtils", () => {
         },
       ];
       expect(apps).to.have.deep.members(expected);
+    });
+  });
+
+  describe("detectApps concurrency", () => {
+    afterEach(() => {
+      sinon.restore();
+      mockfs.restore();
+    });
+
+    it("coalesces concurrent scans for the same directory and clears after completion", async () => {
+      mockfs({
+        "/tmp/concurrent-app": {
+          "package.json": JSON.stringify({
+            name: "app",
+            dependencies: { firebase: "^12.0.0" },
+          }),
+        },
+      });
+      const readFileSpy = sinon.spy(fs, "readFile");
+
+      const p1 = detectApps("/tmp/concurrent-app");
+      const p2 = detectApps("/tmp/concurrent-app/.");
+      expect(p1).to.equal(p2);
+      const [r1, r2] = await Promise.all([p1, p2]);
+      expect(r1).to.deep.equal(r2);
+      expect(r1).to.have.lengthOf(1);
+      expect(readFileSpy.calledOnce).to.be.true;
+
+      // After settlement, a subsequent call performs a fresh scan.
+      await detectApps("/tmp/concurrent-app");
+      expect(readFileSpy.calledTwice).to.be.true;
     });
   });
 

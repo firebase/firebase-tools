@@ -11,3 +11,4 @@
 - Fixed Auth Emulator `signInWithIdp` to return `oauthTokenSecret` for Twitter sign-ins so `TwitterAuthProvider.credentialFromResult` returns a valid credential. (#6339)
 - Fixed SQL Connect (Data Connect) emulator export failing with `ENOENT` when run from a subdirectory of the project root. (#8612)
 - Fixed an unhandled promise rejection during Firebase Hosting deploy when hashing files fails (for example, on broken symlinks). (#1670)
+- Fixed the MCP server running duplicate concurrent feature and app detection scans during startup and listing. (#11860)
