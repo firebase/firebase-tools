@@ -9,8 +9,15 @@ import { listJobs, Job } from "../gcp/cloudscheduler";
 import { listQueues, Queue } from "../gcp/cloudtasks";
 import { listSecrets, Secret } from "../gcp/secretManager";
 import { SECRET_LABEL } from "../extensions/secretsUtils";
+import { logger } from "../logger";
+import * as yaml from "yaml";
 
 const EXT_IID_LABELS = ["goog-firebase-ext-iid", "goog-firebase-mod-iid"];
+
+export interface DiscoveredResource {
+  type: string;
+  name: string;
+}
 
 export const command = new Command("ext:resources:list <extensionInstanceId>")
   .description("list all the GCP resources associated with an extension ID")
@@ -31,11 +38,23 @@ export const command = new Command("ext:resources:list <extensionInstanceId>")
     );
     const secrets = await unmigratedSecretsForExtension(projectId, instanceId);
 
-    console.log(">> " + JSON.stringify(cloudFunctions));
-    console.log(">> " + JSON.stringify(pubSubTopics));
-    console.log(">> " + JSON.stringify(cloudSchedulerJobs));
-    console.log(">> " + JSON.stringify(cloudTaskQueues));
-    console.log(">> " + JSON.stringify(secrets));
+    const output: DiscoveredResource[] = [];
+    for (const fn of cloudFunctions) {
+      output.push({ type: fn.resourceType, name: fn.name });
+    }
+    for (const ps of pubSubTopics) {
+      output.push({ type: "pubsub.googleapis.com/Topic", name: ps.name });
+    }
+    for (const cs of cloudSchedulerJobs) {
+      output.push({ type: "cloudscheduler.googleapis.com/Job", name: cs.name });
+    }
+    for (const ct of cloudTaskQueues) {
+      output.push({ type: "cloudtasks.googleapis.com/Queue", name: ct.name });
+    }
+    for (const s of secrets) {
+      output.push({ type: "secretmanager.googleapis.com/Secret", name: s.name });
+    }
+    logger.info(yaml.stringify(output));
   });
 
 function instanceIDInLabels(instanceId: string, labels: Record<string, string>): boolean {
@@ -70,12 +89,12 @@ async function cloudfunctionsForExtension(
 
   for (const fn1 of v1Res.functions) {
     if (instanceIDInLabels(instanceId, fn1.labels || {})) {
-      results.push({ resourceType: "v1", name: fn1.name });
+      results.push({ resourceType: "cloudfunctions.googleapis.com/CloudFunction", name: fn1.name });
     }
   }
   for (const fn2 of v2Res.functions) {
     if (instanceIDInLabels(instanceId, fn2.labels || {})) {
-      results.push({ resourceType: "v1", name: fn2.name });
+      results.push({ resourceType: "cloudfunctions.googleapis.com/Function", name: fn2.name });
     }
   }
   return results;
