@@ -3,7 +3,7 @@ import * as ProgressBar from "progress";
 
 import * as apiv2 from "../apiv2";
 import * as firestore from "../gcp/firestore";
-import { FirebaseError } from "../error";
+import { FirebaseError, getErrStatus } from "../error";
 import { logger } from "../logger";
 import * as utils from "../utils";
 import { firestoreOriginOrEmulator } from "../api";
@@ -501,10 +501,10 @@ export class FirestoreDelete {
     let initialDelete;
     if (this.isDocumentPath) {
       const doc = { name: this.root + "/" + this.path };
-      initialDelete = firestore.deleteDocument(doc, this.urlPrefix).catch((err) => {
+      initialDelete = firestore.deleteDocument(doc, this.urlPrefix).catch((err: unknown) => {
         logger.debug("deletePath:initialDelete:error", err);
         // A missing document can still have subcollections.
-        if (this.allDescendants && err?.status === 404) {
+        if (this.allDescendants && getErrStatus(err) === 404) {
           return;
         }
         return utils.reject("Unable to delete " + clc.cyan(this.path));
