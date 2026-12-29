@@ -1,7 +1,13 @@
+- Migrated the Firebase CLI Docker image base OS from Alpine (`musl`/`apk`) to Debian Trixie (`glibc`/`apt`, Node 24.22.2). (#11581)
 - Improved the error shown when deploying Functions or Extensions to a Google Cloud project that does not have Firebase enabled. (#10379)
+- Fixed Sign in with Apple display name not being populated from the `user` parameter in the Auth Emulator. (#5664)
 - Fixed `.env` values written by the CLI for function params and extensions being truncated at `#`, trimmed, split across lines, or joined to the previous line when read back.
 - Fixed `firebase deploy --only` running `predeploy` and `postdeploy` hooks for all functions codebases when deploying multiple functions from the same codebase. (#11475)
 - Fixed an issue where clearing SQL Connect emulator data hung forever when `FIREBASE_DATACONNECT_POSTGRESQL_STRING` was set. (#10821)
 - Fixed `firebase deploy --non-interactive` failing for Functions params that have a default; non-interactive deploys now use the default. (#11523)
 - Fixed the Eventarc emulator to honor `eventFilterPathPatterns` (wildcard path patterns) when matching custom event triggers.
+- Fixed Auth Emulator 1st Gen Cloud Functions triggers emitting `rawId` and extra provider fields in `user.providerData` instead of `uid`. (#4880)
+- Fixed Auth Emulator removing `email` and `emailVerified` from a user when unlinking the `password` provider. (#10517)
+- Fixed Auth Emulator `signInWithIdp` to return `oauthTokenSecret` for Twitter sign-ins so `TwitterAuthProvider.credentialFromResult` returns a valid credential. (#6339)
+- Fixed SQL Connect (Data Connect) emulator export failing with `ENOENT` when run from a subdirectory of the project root. (#8612)
 - Fixed the `firebase_update_environment` MCP tool saving the active project for the previous directory when `project_dir` and `active_project` were set in one call.
