@@ -23,7 +23,6 @@ describe("crashlytics:symbols:upload", () => {
 
   beforeEach(() => {
     sinon.stub(command, "prepare").resolves();
-    (command as unknown as { befores: unknown[] }).befores = [];
     fetchJarStub = sinon.stub(buildToolsJarHelper, "fetchBuildtoolsJar").resolves(jarPath);
     runCommandStub = sinon.stub(buildToolsJarHelper, "runBuildtoolsCommand");
     sinon.stub(utils, "logBullet");
@@ -146,6 +145,41 @@ describe("crashlytics:symbols:upload", () => {
   });
 
   if (process.platform !== "win32") {
+    it("should preserve trailing whitespace in --breakpad-binary path", async () => {
+      const binPath = createExecutableBinary("dump_syms ");
+
+      await command.runner()(["./debug"], {
+        app: appId,
+        breakpadBinary: binPath,
+        dryRun: true,
+      });
+
+      expect(runCommandStub.callCount).to.equal(1);
+      const generateArgs = runCommandStub.firstCall.args[1] as string[];
+      expect(generateArgs.slice(-2)).to.deep.equal(["-dumpSymsBinary", binPath]);
+    });
+
+    it("should report non-ENOENT stat errors with cause and original error", async () => {
+      const loopPath = path.join(tmpDir, "dump_syms_loop");
+      fs.symlinkSync(loopPath, loopPath);
+
+      let caught: unknown;
+      try {
+        await command.runner()(["./debug"], { app: appId, breakpadBinary: loopPath });
+      } catch (err: unknown) {
+        caught = err;
+      }
+
+      expect(caught).to.be.instanceOf(FirebaseError);
+      const firebaseErr = caught as FirebaseError;
+      expect(firebaseErr.message).to.include(`Could not access Breakpad binary at "${loopPath}"`);
+      expect(firebaseErr.message).to.include("ELOOP");
+      expect(firebaseErr.message).to.not.match(/not found/i);
+      expect(firebaseErr.exit).to.equal(1);
+      expect((firebaseErr.original as NodeJS.ErrnoException)?.code).to.equal("ELOOP");
+      expect(fetchJarStub.called).to.be.false;
+    });
+
     it("should reject --breakpad-binary when the file is not executable", async () => {
       const nonExecPath = path.join(tmpDir, "dump_syms_noexec");
       fs.writeFileSync(nonExecPath, "not executable", { mode: 0o644 });

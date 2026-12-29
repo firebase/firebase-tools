@@ -4,7 +4,7 @@ import * as path from "path";
 import { randomUUID } from "crypto";
 
 import { Command } from "../command";
-import { FirebaseError } from "../error";
+import { FirebaseError, getErrMsg } from "../error";
 import * as utils from "../utils";
 
 import { fetchBuildtoolsJar, runBuildtoolsCommand } from "../crashlytics/buildToolsJarHelper";
@@ -113,8 +113,8 @@ function getBreakpadBinary(
   if (options.breakpadBinary === undefined) {
     return undefined;
   }
-  const breakpadBinary = options.breakpadBinary.trim();
-  if (!breakpadBinary) {
+  const breakpadBinary = options.breakpadBinary;
+  if (!breakpadBinary.trim()) {
     throw new FirebaseError("--breakpad-binary must be a non-empty file path", { exit: 1 });
   }
   if (generator !== SymbolGenerator.breakpad) {
@@ -126,7 +126,12 @@ function getBreakpadBinary(
   try {
     stat = fs.statSync(breakpadBinary);
   } catch (err: unknown) {
-    throw new FirebaseError(`Breakpad binary not found at "${breakpadBinary}"`, {
+    const code = (err as NodeJS.ErrnoException | null | undefined)?.code;
+    const message =
+      code === "ENOENT"
+        ? `Breakpad binary not found at "${breakpadBinary}"`
+        : `Could not access Breakpad binary at "${breakpadBinary}": ${getErrMsg(err)}`;
+    throw new FirebaseError(message, {
       exit: 1,
       original: err instanceof Error ? err : undefined,
     });
