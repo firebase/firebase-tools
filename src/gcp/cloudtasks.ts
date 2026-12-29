@@ -5,6 +5,7 @@ import { cloudTasksOrigin } from "../api";
 import * as iam from "./iam";
 import * as backend from "../deploy/functions/backend";
 import { nullsafeVisitor } from "../functional";
+import { FirebaseError } from "../error";
 
 const API_VERSION = "v2";
 
@@ -35,6 +36,10 @@ export interface RetryConfig {
 }
 
 export type State = "RUNNING" | "PAUSED" | "DISABLED";
+
+export interface ListQueuesResponse {
+  queues: Queue[];
+}
 
 export interface Queue {
   name: string;
@@ -75,6 +80,15 @@ export const DEFAULT_SETTINGS: Omit<Queue, "name"> = {
     minBackoff: "0.100s",
   },
 };
+
+export async function listQueues(projectId: string, region: string): Promise<ListQueuesResponse> {
+  try {
+    const res = await client.get<ListQueuesResponse>("/projects/" + projectId + "/locations/" + region + "/queues");
+    return res.body;
+  } catch (err: any) {
+    throw new FirebaseError(`Failed to list cloud scheduler jobs for ${projectId}`, {original: err, status: err instanceof FirebaseError ? err.status : undefined});
+  }
+}
 
 /** Create a Queue that matches the spec. */
 export async function createQueue(queue: Queue): Promise<Queue> {

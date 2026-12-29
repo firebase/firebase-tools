@@ -163,6 +163,8 @@ export function load(client: CLIClient): CLIClient {
   client.ext.dev.undeprecate = loadCommand("ext-dev-undeprecate");
   client.ext.dev.upload = loadCommand("ext-dev-upload");
   client.ext.dev.usage = loadCommand("ext-dev-usage");
+  client.ext.resources = {};
+  client.ext.resources.list = loadCommand("ext-resource-list");
   client.firestore = {};
   client.firestore.delete = loadCommand("firestore-delete");
   client.firestore.bulkDelete = loadCommand("firestore-bulkdelete");

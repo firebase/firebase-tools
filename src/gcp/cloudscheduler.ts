@@ -54,6 +54,10 @@ export interface RetryConfig {
   maxDoublings?: number;
 }
 
+export interface ListJobsResponse {
+  jobs: Job[];
+}
+
 export interface Job {
   name: string;
   schedule: string;
@@ -111,6 +115,15 @@ export function getJob(name: string): Promise<any> {
   return apiClient.get(`/${name}`, {
     resolveOnHTTPError: true,
   });
+}
+
+export async function listJobs(projectId: string, region: string): Promise<ListJobsResponse> {
+  try {
+    const res = await apiClient.get<ListJobsResponse>("/projects/" + projectId + "/locations/" + region + "/jobs");
+    return res.body;
+  } catch (err: any) {
+    throw new FirebaseError(`Failed to list cloud scheduler jobs for ${projectId}`, {original: err, status: err instanceof FirebaseError ? err.status : undefined});
+  }
 }
 
 interface ListLocationsResponse {

@@ -1,5 +1,6 @@
 import { Client } from "../apiv2";
 import { pubsubOrigin } from "../api";
+import { FirebaseError } from "../error";
 import * as proto from "./proto";
 
 const API_VERSION = "v1";
@@ -21,6 +22,10 @@ export interface SchemaSettings {
   encoding: Encoding;
 }
 
+export type ListTopicsResponse = {
+  topics: Topic[];
+};
+
 export interface Topic {
   name: string;
   labels?: Record<string, string>;
@@ -37,6 +42,15 @@ export async function createTopic(topic: Topic): Promise<Topic> {
 
 export async function deleteTopic(name: string): Promise<void> {
   await client.delete(name);
+}
+
+export async function listTopics(projectId: string): Promise<ListTopicsResponse> {
+  try {
+    const res = await client.get<ListTopicsResponse>("/projects/" + projectId + "/topics");
+    return res.body;
+  } catch (err: any) {
+    throw new FirebaseError(`Failed to list pub/sub topics for ${projectId}`, {original: err, status: err instanceof FirebaseError ? err.status : undefined});
+  }
 }
 
 // NOTE: We currently don't need or have specFromTopic.
