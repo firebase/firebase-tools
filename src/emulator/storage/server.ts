@@ -26,12 +26,23 @@ export function createApp(
     `Temp file directory for storage emulator: ${storageLayer.dirPath}`,
   );
 
+  // Block cross-origin browser requests to internal admin endpoints and skip CORS/PNA headers.
+  app.use("/internal", (req, res, next) => {
+    if (req.headers.origin) {
+      res.status(403).json({
+        message: "Internal storage emulator endpoints cannot be triggered by external origins.",
+      });
+      return;
+    }
+    next();
+  });
+
   // Return access-control-allow-private-network header if requested
   // Enables accessing locahost when site is exposed via tunnel see https://github.com/firebase/firebase-tools/issues/4227
   // Aligns with https://wicg.github.io/private-network-access/#headers
   // Replace with cors option if adopted, see https://github.com/expressjs/cors/issues/236
   app.use("/", (req, res, next) => {
-    if (req.headers["access-control-request-private-network"]) {
+    if (!req.path.startsWith("/internal/") && req.headers["access-control-request-private-network"]) {
       res.setHeader("access-control-allow-private-network", "true");
     }
     next();
@@ -39,8 +50,7 @@ export function createApp(
 
   // Enable CORS for all APIs, all origins (reflected), and all headers (reflected).
   // This is similar to production behavior. Safe since all APIs are cookieless.
-  app.use(
-    cors({
+  const corsMiddleware = cors({
       origin: true,
       exposedHeaders: [
         "content-type",
@@ -55,9 +65,15 @@ export function createApp(
         "x-goog-upload-status",
         "x-goog-upload-chunk-granularity",
         "x-goog-upload-control-url",
-      ],
-    }),
-  );
+    ],
+  });
+  app.use((req, res, next) => {
+    if (req.path.startsWith("/internal/")) {
+      next();
+      return;
+    }
+    corsMiddleware(req, res, next);
+  });
 
   app.use(bodyParser.raw({ limit: "130mb", type: "application/x-www-form-urlencoded" }));
   app.use(bodyParser.raw({ limit: "130mb", type: "multipart/related" }));
