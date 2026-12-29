@@ -1,3 +1,4 @@
+import { FirebaseError } from "../error";
 import { EmulatorLogger } from "./emulatorLogger";
 import { RetryConfig, Task, TaskQueueConfig } from "./tasksEmulator";
 import { Emulators } from "./types";
@@ -166,22 +167,74 @@ interface ScheduledTask {
   scheduleTimeMs: number;
 }
 
+const RFC3339_TIMESTAMP_REGEX =
+  /^(\d{4})-(\d{2})-(\d{2})[Tt](\d{2}):(\d{2}):(\d{2})(?:\.(\d{1,9}))?(?:([Zz])|([+-])(\d{2}):(\d{2}))$/;
+
 /**
  * Parses an RFC3339 task scheduleTime timestamp into epoch milliseconds.
- * Returns undefined when scheduleTime is omitted or empty.
+ * Returns undefined when scheduleTime is omitted, null, or empty.
  */
 export function parseScheduleTimeMs(scheduleTime: unknown): number | undefined {
-  if (scheduleTime === undefined || scheduleTime === "") {
+  if (scheduleTime === undefined || scheduleTime === null || scheduleTime === "") {
     return undefined;
   }
   if (typeof scheduleTime !== "string") {
-    throw new Error("Invalid scheduleTime timestamp: expected string");
+    throw new FirebaseError("Invalid scheduleTime timestamp: expected string", { status: 400 });
   }
-  const parsed = Date.parse(scheduleTime);
-  if (Number.isNaN(parsed)) {
-    throw new Error(`Invalid scheduleTime timestamp: ${scheduleTime}`);
+  const match = RFC3339_TIMESTAMP_REGEX.exec(scheduleTime);
+  if (!match) {
+    throw new FirebaseError(`Invalid scheduleTime timestamp: ${scheduleTime}`, { status: 400 });
   }
-  return parsed;
+  const [
+    ,
+    yearStr,
+    monthStr,
+    dayStr,
+    hourStr,
+    minuteStr,
+    secondStr,
+    fractionStr,
+    zulu,
+    offsetSign,
+    offsetHourStr,
+    offsetMinuteStr,
+  ] = match;
+
+  const year = Number(yearStr);
+  const month = Number(monthStr);
+  const day = Number(dayStr);
+  const hour = Number(hourStr);
+  const minute = Number(minuteStr);
+  const second = Number(secondStr);
+  const ms = fractionStr ? Number(fractionStr.padEnd(3, "0").slice(0, 3)) : 0;
+
+  if (month < 1 || month > 12 || day < 1 || day > 31 || hour > 23 || minute > 59 || second > 59) {
+    throw new FirebaseError(`Invalid scheduleTime timestamp: ${scheduleTime}`, { status: 400 });
+  }
+
+  let offsetMs = 0;
+  if (!zulu) {
+    const offsetHour = Number(offsetHourStr);
+    const offsetMinute = Number(offsetMinuteStr);
+    if (offsetHour > 23 || offsetMinute > 59) {
+      throw new FirebaseError(`Invalid scheduleTime timestamp: ${scheduleTime}`, { status: 400 });
+    }
+    const sign = offsetSign === "+" ? 1 : -1;
+    offsetMs = sign * (offsetHour * 60 + offsetMinute) * 60_000;
+  }
+
+  const date = new Date(0);
+  date.setUTCFullYear(year, month - 1, day);
+  date.setUTCHours(hour, minute, second, ms);
+  if (
+    date.getUTCFullYear() !== year ||
+    date.getUTCMonth() !== month - 1 ||
+    date.getUTCDate() !== day
+  ) {
+    throw new FirebaseError(`Invalid scheduleTime timestamp: ${scheduleTime}`, { status: 400 });
+  }
+
+  return date.getTime() - offsetMs;
 }
 
 export class TaskQueue {
@@ -471,13 +524,13 @@ export class TaskQueue {
   }
 
   enqueue(task: Task): void {
+    const scheduleTimeMs = parseScheduleTimeMs(task.scheduleTime);
     if (this.queuedIds.has(task.name)) {
       throw new Error(`A task has already been queued with id ${task.name}`);
     }
     if (this.queue.size() + this.scheduledTasks.length >= TaskQueue.MAX_QUEUE_SIZE) {
-      throw new Error("Queue has reached capacity");
+      throw new FirebaseError("Queue has reached capacity", { status: 429 });
     }
-    const scheduleTimeMs = parseScheduleTimeMs(task.scheduleTime);
     const emulatedTask: EmulatedTask = {
       task: task,
       metadata: {

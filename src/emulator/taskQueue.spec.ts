@@ -1,6 +1,7 @@
 import * as _ from "lodash";
 import * as sinon from "sinon";
 import { expect } from "chai";
+import { FirebaseError } from "../error";
 import nock from "../test/helpers/nock";
 import {
   EmulatedTask,
@@ -413,28 +414,70 @@ describe("Task Queue", () => {
   });
 
   describe("parseScheduleTimeMs", () => {
-    it("should return undefined when scheduleTime is omitted or empty", () => {
+    it("should return undefined when scheduleTime is omitted, null, or empty", () => {
       expect(parseScheduleTimeMs(undefined)).to.be.undefined;
+      expect(parseScheduleTimeMs(null)).to.be.undefined;
       expect(parseScheduleTimeMs("")).to.be.undefined;
     });
 
-    it("should parse RFC3339 timestamps including nanoseconds and offsets", () => {
+    it("should parse RFC3339 timestamps including fractional seconds and offsets", () => {
       expect(parseScheduleTimeMs("2014-10-02T15:01:23Z")).to.eq(Date.parse("2014-10-02T15:01:23Z"));
+      expect(parseScheduleTimeMs("2014-10-02t15:01:23z")).to.eq(Date.parse("2014-10-02T15:01:23Z"));
+      expect(parseScheduleTimeMs("2014-10-02T15:01:23.5Z")).to.eq(
+        Date.parse("2014-10-02T15:01:23.500Z"),
+      );
       expect(parseScheduleTimeMs("2014-10-02T15:01:23.045123456Z")).to.eq(
         Date.parse("2014-10-02T15:01:23.045Z"),
       );
       expect(parseScheduleTimeMs("2014-10-02T15:01:23+02:00")).to.eq(
         Date.parse("2014-10-02T13:01:23Z"),
       );
+      expect(parseScheduleTimeMs("2014-10-02T15:01:23.25-05:30")).to.eq(
+        Date.parse("2014-10-02T20:31:23.250Z"),
+      );
+      expect(parseScheduleTimeMs("2014-10-02T15:01:23-00:00")).to.eq(
+        Date.parse("2014-10-02T15:01:23Z"),
+      );
+      expect(parseScheduleTimeMs("2024-02-29T12:00:00Z")).to.eq(Date.parse("2024-02-29T12:00:00Z"));
+      expect(parseScheduleTimeMs("0001-01-01T00:00:00Z")).to.eq(Date.parse("0001-01-01T00:00:00Z"));
     });
 
-    it("should throw on invalid or non-string scheduleTime values", () => {
-      expect(() => parseScheduleTimeMs("not-a-timestamp")).to.throw(
-        "Invalid scheduleTime timestamp: not-a-timestamp",
-      );
-      expect(() => parseScheduleTimeMs(12345)).to.throw(
-        "Invalid scheduleTime timestamp: expected string",
-      );
+    it("should throw 400 FirebaseError on invalid RFC3339 timestamps", () => {
+      const invalidTimestamps = [
+        "not-a-timestamp",
+        "2026-02-01",
+        "2026-02-01T12:00:00",
+        "2026-02-01T12:00Z",
+        "2026-02-01 12:00:00Z",
+        "2026-02-01T12:00:00.Z",
+        "2026-02-01T12:00:00.1234567890Z",
+        "2026-02-30T12:00:00Z",
+        "2026-02-29T12:00:00Z",
+        "2026-04-31T00:00:00Z",
+        "2026-00-01T00:00:00Z",
+        "2026-13-01T00:00:00Z",
+        "2026-01-00T00:00:00Z",
+        "2026-01-01T24:00:00Z",
+        "2026-01-01T12:60:00Z",
+        "2026-01-01T12:00:60Z",
+        "2026-01-01T12:00:00+24:00",
+        "2026-01-01T12:00:00-01:60",
+        "2026-01-01T12:00:00+0200",
+        " 2026-01-01T12:00:00Z",
+      ];
+      for (const value of invalidTimestamps) {
+        expect(() => parseScheduleTimeMs(value), value)
+          .to.throw(FirebaseError, `Invalid scheduleTime timestamp: ${value}`)
+          .with.property("status", 400);
+      }
+    });
+
+    it("should throw 400 FirebaseError on non-string scheduleTime values", () => {
+      for (const value of [12345, true, {}]) {
+        expect(() => parseScheduleTimeMs(value))
+          .to.throw(FirebaseError, "Invalid scheduleTime timestamp: expected string")
+          .with.property("status", 400);
+      }
     });
   });
 
@@ -586,6 +629,20 @@ describe("Task Queue", () => {
       expect(taskQueue.getDispatch()[0]).to.be.null;
     });
 
+    it("should dispatch tasks with null scheduleTime immediately", () => {
+      const taskQueue = new TaskQueue(TEST_TASK_QUEUE_NAME, TEST_TASK_QUEUE_CONFIG);
+      const task = _.cloneDeep(TEST_TASK.task);
+      task.name = "null-time";
+      task.scheduleTime = null as unknown as string;
+
+      taskQueue.enqueue(task);
+      taskQueue.setTokens(1);
+      expect(taskQueue.isActive()).to.be.true;
+      expect(taskQueue.nextScheduledTime()).to.be.undefined;
+      taskQueue.dispatchTasks();
+      expect(taskQueue.getDispatch()[0]?.task.name).to.eq("null-time");
+    });
+
     it("should throw on invalid scheduleTime during enqueue", () => {
       const taskQueue = new TaskQueue(TEST_TASK_QUEUE_NAME, TEST_TASK_QUEUE_CONFIG);
       const task = _.cloneDeep(TEST_TASK.task);
@@ -593,6 +650,16 @@ describe("Task Queue", () => {
       task.scheduleTime = "not-a-date";
 
       expect(() => taskQueue.enqueue(task)).to.throw("Invalid scheduleTime timestamp: not-a-date");
+    });
+
+    it("should throw 429 FirebaseError when queue reaches capacity", () => {
+      const taskQueue = new TaskQueue(TEST_TASK_QUEUE_NAME, TEST_TASK_QUEUE_CONFIG);
+      for (let i = 0; i < 10_000; i++) {
+        taskQueue.enqueue({ ...TEST_TASK.task, name: `task-${i}` });
+      }
+      expect(() => taskQueue.enqueue({ ...TEST_TASK.task, name: "task-overflow" }))
+        .to.throw(FirebaseError, "Queue has reached capacity")
+        .with.property("status", 429);
     });
   });
 });

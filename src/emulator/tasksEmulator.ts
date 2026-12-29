@@ -4,7 +4,8 @@ import { Constants } from "./constants";
 import { EmulatorInfo, EmulatorInstance, Emulators } from "./types";
 import { createDestroyer } from "../utils";
 import { EmulatorLogger } from "./emulatorLogger";
-import { parseScheduleTimeMs, TaskQueue } from "./taskQueue";
+import { TaskQueue } from "./taskQueue";
+import { FirebaseError } from "../error";
 import * as cloudtasks from "../gcp/cloudtasks";
 import * as cors from "cors";
 
@@ -87,6 +88,7 @@ export class TaskQueueController {
   static TOKEN_REFRESH_INTERVAL = 1000;
   queues: { [key: string]: TaskQueue } = {};
   private listenId: NodeJS.Timeout | null;
+  private nextListenAt?: number;
   private tokenRefillIds: NodeJS.Timeout[] = [];
   private running = false;
 
@@ -95,10 +97,17 @@ export class TaskQueueController {
   }
 
   enqueue(key: string, task: Task): void {
-    if (!this.queues[key]) {
+    const queue = this.queues[key];
+    if (!queue) {
       throw new Error("Queue does not exist");
     }
-    this.queues[key].enqueue(task);
+    queue.enqueue(task);
+    if (this.running && this.nextListenAt !== undefined) {
+      const nextScheduledTime = queue.nextScheduledTime();
+      if (nextScheduledTime !== undefined && nextScheduledTime < this.nextListenAt) {
+        this.scheduleListen(Math.max(0, nextScheduledTime - Date.now()));
+      }
+    }
   }
 
   delete(key: string, taskId: string): void {
@@ -139,10 +148,20 @@ export class TaskQueueController {
     }
     if (shouldUpdate) {
       this.updateQueues();
-      this.listenId = setTimeout(() => this.listen(), TaskQueueController.UPDATE_TIMEOUT);
-    } else {
-      this.listenId = setTimeout(() => this.listen(), nextWakeupMs);
     }
+    this.scheduleListen(shouldUpdate ? TaskQueueController.UPDATE_TIMEOUT : nextWakeupMs);
+  }
+
+  private scheduleListen(delayMs: number): void {
+    if (this.listenId) {
+      clearTimeout(this.listenId);
+    }
+    this.nextListenAt = Date.now() + delayMs;
+    this.listenId = setTimeout(() => {
+      this.listenId = null;
+      this.nextListenAt = undefined;
+      this.listen();
+    }, delayMs);
   }
 
   updateQueues(): void {
@@ -163,7 +182,9 @@ export class TaskQueueController {
   stop(): void {
     if (this.listenId) {
       clearTimeout(this.listenId);
+      this.listenId = null;
     }
+    this.nextListenAt = undefined;
     this.tokenRefillIds.forEach(clearInterval);
     this.running = false;
   }
@@ -265,12 +286,13 @@ export class TasksEmulator implements EmulatorInstance {
         return;
       }
 
-      const taskInput = (req.body as { task?: { scheduleTime?: unknown } }).task;
-      try {
-        parseScheduleTimeMs(taskInput?.scheduleTime);
-      } catch (e) {
-        res.status(400).json({ error: e instanceof Error ? e.message : "Invalid scheduleTime" });
+      const taskInput = (req.body as { task?: { scheduleTime?: unknown } } | undefined)?.task;
+      if (!taskInput || typeof taskInput !== "object" || Array.isArray(taskInput)) {
+        res.status(400).json({ error: "Missing task in request body" });
         return;
+      }
+      if (taskInput.scheduleTime === null) {
+        delete taskInput.scheduleTime;
       }
 
       req.body.task.name =
@@ -287,6 +309,10 @@ export class TasksEmulator implements EmulatorInstance {
         this.logger.log("DEBUG", `Enqueueing task ${task.name} onto ${queueKey}`);
         res.status(200).send({ task: task });
       } catch (e) {
+        if (e instanceof FirebaseError) {
+          res.status(e.status).json({ error: e.message });
+          return;
+        }
         res.status(409).send("A task with the same name already exists");
       }
     };
