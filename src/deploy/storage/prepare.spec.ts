@@ -1,18 +1,19 @@
 import { expect } from "chai";
 import * as sinon from "sinon";
 
+import { Config } from "../../config";
+import { DeployOptions } from "..";
 import { FirebaseError } from "../../error";
 import * as gcp from "../../gcp";
-import { Options } from "../../options";
 import { RC } from "../../rc";
 import { RulesDeploy } from "../../rulesDeploy";
-import prepare from "./prepare";
+import prepare, { StorageRuleConfig } from "./prepare";
 
 interface StoragePrepareContext {
   projectId: string;
   storage?: {
-    rules: Array<{ rules: string; bucket?: string; target?: string }>;
-    rulesConfigsToDeploy: Array<{ rules: string; bucket?: string; target?: string }>;
+    rules: StorageRuleConfig[];
+    rulesConfigsToDeploy: StorageRuleConfig[];
     rulesDeploy: RulesDeploy;
   };
 }
@@ -35,25 +36,22 @@ describe("storage.prepare", () => {
   });
 
   function makeOptions(
-    storageConfig: unknown,
-    only?: string,
+    storageConfig: StorageRuleConfig | StorageRuleConfig[] | undefined,
+    only = "",
     targets: Record<string, string[]> = {},
-  ): Options {
-    const rc = sinon.createStubInstance(RC);
-    rc.requireTarget.callsFake((_projectId: string, _type: string, target: string) => {
-      if (!targets[target]) {
-        throw new FirebaseError(`Deploy target ${target} not configured`);
-      }
-      return targets[target];
-    });
+  ): DeployOptions {
     return {
-      project: "my-project",
+      configPath: "",
       only,
-      config: {
-        get: (key: string) => (key === "storage" ? storageConfig : undefined),
-      },
-      rc,
-    } as unknown as Options;
+      except: "",
+      filteredTargets: [],
+      force: false,
+      nonInteractive: false,
+      debug: false,
+      project: "my-project",
+      config: new Config(storageConfig ? { storage: storageConfig } : {}, { projectDir: "/" }),
+      rc: new RC(undefined, { targets: { "my-project": { storage: targets } } }),
+    };
   }
 
   it("should return early when no storage config is present", async () => {
@@ -68,16 +66,34 @@ describe("storage.prepare", () => {
 
   it("should prepare single-bucket rules with --only storage:rules", async () => {
     const context: StoragePrepareContext = { projectId: "my-project" };
-    const options = makeOptions({ rules: "storage.rules" }, "storage:rules");
+    const storageConfig: StorageRuleConfig = { rules: "storage.rules" };
+    const options = makeOptions(storageConfig, "storage:rules");
 
     await prepare(context, options);
 
     expect(getDefaultBucketStub).to.have.been.calledOnceWith("my-project");
     expect(addFileStub).to.have.been.calledOnceWith("storage.rules");
     expect(compileStub).to.have.been.calledOnce;
+    expect(storageConfig).to.deep.equal({ rules: "storage.rules" });
     expect(context.storage?.rulesConfigsToDeploy).to.deep.equal([
       { rules: "storage.rules", bucket: "default-bucket" },
     ]);
+  });
+
+  it("should prepare all multi-bucket rules with plain --only storage", async () => {
+    const context: StoragePrepareContext = { projectId: "my-project" };
+    const storageConfig: StorageRuleConfig[] = [
+      { bucket: "bucket-1", rules: "storage-1.rules" },
+      { target: "assets", rules: "storage-2.rules" },
+    ];
+    const options = makeOptions(storageConfig, "storage", { assets: ["bucket-2"] });
+
+    await prepare(context, options);
+
+    expect(getDefaultBucketStub).to.not.be.called;
+    expect(addFileStub.args).to.deep.equal([["storage-1.rules"], ["storage-2.rules"]]);
+    expect(compileStub).to.have.been.calledOnce;
+    expect(context.storage?.rulesConfigsToDeploy).to.deep.equal(storageConfig);
   });
 
   it("should prepare all multi-bucket rules with --only storage:rules", async () => {
@@ -96,9 +112,31 @@ describe("storage.prepare", () => {
     expect(context.storage?.rulesConfigsToDeploy).to.deep.equal(storageConfig);
   });
 
+  it("should prepare a specific target with legacy --only storage:<target>", async () => {
+    const context: StoragePrepareContext = { projectId: "my-project" };
+    const storageConfig: StorageRuleConfig[] = [
+      { bucket: "bucket-direct", rules: "direct.rules" },
+      { target: "public", rules: "public.rules" },
+      { target: "private", rules: "private.rules" },
+    ];
+    const options = makeOptions(storageConfig, "storage:private", {
+      public: ["bucket-public"],
+      private: ["bucket-private"],
+    });
+
+    await prepare(context, options);
+
+    expect(addFileStub).to.have.been.calledOnceWith("private.rules");
+    expect(compileStub).to.have.been.calledOnce;
+    expect(context.storage?.rulesConfigsToDeploy).to.deep.equal([
+      { target: "private", rules: "private.rules" },
+    ]);
+  });
+
   it("should prepare a specific target with --only storage:<target>:rules", async () => {
     const context: StoragePrepareContext = { projectId: "my-project" };
-    const storageConfig = [
+    const storageConfig: StorageRuleConfig[] = [
+      { bucket: "bucket-direct", rules: "direct.rules" },
       { target: "public", rules: "public.rules" },
       { target: "private", rules: "private.rules" },
     ];

@@ -1,7 +1,10 @@
 import { expect } from "chai";
 
 import { getRelevantConfigs } from "./lifecycleHooks";
+import { Config } from "../config";
+import { Deployable } from "../firebaseConfig";
 import { Options } from "../options";
+import { RC } from "../rc";
 
 describe("lifecycleHooks", () => {
   describe("getRelevantConfigs", () => {
@@ -49,29 +52,68 @@ describe("lifecycleHooks", () => {
   });
 
   describe("getRelevantConfigs for storage", () => {
-    const bucketA = { target: "a", rules: "a.rules", predeploy: ["echo a"] };
-    const bucketB = { target: "b", rules: "b.rules", predeploy: ["echo b"] };
-    const allBuckets = [bucketA, bucketB];
+    interface StorageHookConfig extends Deployable {
+      rules: string;
+      bucket?: string;
+      target?: string;
+    }
 
-    function selectStorage(only: string | undefined, configs = allBuckets) {
-      const options = {
+    const bucketOnly: StorageHookConfig = {
+      bucket: "direct-bucket",
+      rules: "direct.rules",
+      predeploy: ["echo direct"],
+      postdeploy: ["echo direct-post"],
+    };
+    const bucketA: StorageHookConfig = { target: "a", rules: "a.rules", predeploy: ["echo a"] };
+    const bucketB: StorageHookConfig = { target: "b", rules: "b.rules", predeploy: ["echo b"] };
+    const mixedBuckets: StorageHookConfig[] = [bucketOnly, bucketA, bucketB];
+
+    function selectStorage(
+      only = "",
+      configs: StorageHookConfig | StorageHookConfig[] = mixedBuckets,
+    ): Deployable[] {
+      const options: Options = {
+        configPath: "",
         only,
-        config: { get: (key: string) => (key === "storage" ? configs : undefined) },
-      } as unknown as Options;
+        except: "",
+        filteredTargets: [],
+        force: false,
+        nonInteractive: false,
+        debug: false,
+        config: new Config({ storage: configs }, { projectDir: "/" }),
+        rc: new RC(),
+      };
       return getRelevantConfigs("storage", options);
     }
 
+    it("returns every storage config for plain --only storage", () => {
+      expect(selectStorage("storage")).to.deep.equal(mixedBuckets);
+    });
+
     it("returns every storage config for --only storage:rules", () => {
-      expect(selectStorage("storage:rules")).to.deep.equal(allBuckets);
+      expect(selectStorage("storage:rules")).to.deep.equal(mixedBuckets);
+    });
+
+    it("returns only the matching storage config for legacy --only storage:<target>", () => {
+      expect(selectStorage("storage:b")).to.deep.equal([bucketB]);
     });
 
     it("returns only the matching storage config for --only storage:<target>:rules", () => {
       expect(selectStorage("storage:b:rules")).to.deep.equal([bucketB]);
     });
 
-    it("preserves matching a storage target literally named 'rules'", () => {
-      const rulesBucket = { target: "rules", rules: "rules.rules", predeploy: ["echo rules"] };
-      expect(selectStorage("storage:rules", [rulesBucket, bucketB])).to.deep.equal([rulesBucket]);
+    it("excludes bucket-only entries when matching a literal 'rules' target", () => {
+      const rulesBucket: StorageHookConfig = {
+        target: "rules",
+        rules: "rules.rules",
+        predeploy: ["echo rules"],
+      };
+      expect(selectStorage("storage:rules", [bucketOnly, rulesBucket, bucketB])).to.deep.equal([
+        rulesBucket,
+      ]);
+      expect(
+        selectStorage("storage:rules:rules", [bucketOnly, rulesBucket, bucketB]),
+      ).to.deep.equal([rulesBucket]);
     });
   });
 });

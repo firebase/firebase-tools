@@ -188,7 +188,7 @@ export function getRelevantConfigs(target: string, options: Options): Deployable
       t.endsWith(":rules") ? t.slice(0, -":rules".length) : t,
     );
     return targetConfigs.filter((config: Deployable & { target?: string }) => {
-      return !config.target || normalizedTargets.includes(config.target);
+      return Boolean(config.target && normalizedTargets.includes(config.target));
     });
   } else {
     return targetConfigs.filter((config: any) => {

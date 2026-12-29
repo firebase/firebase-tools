@@ -5,7 +5,7 @@ import { RulesDeploy, RulesetServiceType } from "../../rulesDeploy";
 import { FirebaseError } from "../../error";
 import { DeployOptions } from "..";
 
-interface StorageRuleConfig {
+export interface StorageRuleConfig {
   rules: string;
   bucket?: string;
   target?: string;
@@ -96,7 +96,7 @@ export default async function (context: StorageContext, options: DeployOptions):
   let rulesConfig: StorageRuleConfig[];
   if (!Array.isArray(rawConfig) && options.project) {
     const defaultBucket = await gcp.storage.getDefaultBucket(options.project);
-    rulesConfig = [Object.assign(rawConfig, { bucket: defaultBucket })];
+    rulesConfig = [{ ...rawConfig, bucket: defaultBucket }];
   } else {
     rulesConfig = rawConfigs;
   }
