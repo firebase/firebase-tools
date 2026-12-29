@@ -22,18 +22,18 @@ const EXTENSION_POLL_TIMEOUT_MS = 15000;
 const STORAGE_FILE_NAME = "test.png";
 const STORAGE_RESIZED_FILE_NAME = "test_200x200.png";
 
+let extensionsCachePath: string | undefined;
+
 function setUpExtensionsCache(): void {
-  process.env.FIREBASE_EXTENSIONS_CACHE_PATH = path.join(__dirname, "cache");
+  extensionsCachePath = path.join(__dirname, "cache");
+  process.env.FIREBASE_EXTENSIONS_CACHE_PATH = extensionsCachePath;
   cleanUpExtensionsCache();
-  fs.mkdirSync(process.env.FIREBASE_EXTENSIONS_CACHE_PATH);
+  fs.mkdirSync(extensionsCachePath);
 }
 
 function cleanUpExtensionsCache(): void {
-  if (
-    process.env.FIREBASE_EXTENSIONS_CACHE_PATH &&
-    fs.existsSync(process.env.FIREBASE_EXTENSIONS_CACHE_PATH)
-  ) {
-    rmSync(process.env.FIREBASE_EXTENSIONS_CACHE_PATH, { recursive: true });
+  if (extensionsCachePath && fs.existsSync(extensionsCachePath)) {
+    rmSync(extensionsCachePath, { recursive: true });
   }
 }
 
