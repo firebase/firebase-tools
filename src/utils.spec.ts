@@ -138,6 +138,9 @@ describe("utils", () => {
       expect(utils.getDatabaseUrl("http://localhost:9000", "fir-proj", "/foo/bar.json")).to.equal(
         "http://localhost:9000/foo/bar.json?ns=fir-proj",
       );
+      expect(utils.getDatabaseUrl("http://localhost:9000", "local", "/foo/bar")).to.equal(
+        "http://localhost:9000/foo/bar?ns=local",
+      );
     });
   });
 
@@ -178,6 +181,15 @@ describe("utils", () => {
       expect(utils.addDatabaseNamespace("https://firebaseio.com/foo/bar", "fir-proj")).to.equal(
         "https://fir-proj.firebaseio.com/foo/bar",
       );
+      expect(
+        utils.addDatabaseNamespace("https://fir-proj.firebaseio.com/foo/bar", "fir-proj"),
+      ).to.equal("https://fir-proj.firebaseio.com/foo/bar");
+      expect(
+        utils.addDatabaseNamespace(
+          "https://fir-proj.europe-west1.firebasedatabase.app/foo/bar",
+          "fir-proj",
+        ),
+      ).to.equal("https://fir-proj.europe-west1.firebasedatabase.app/foo/bar");
     });
 
     it("should add the namespace for the emulator", () => {
@@ -186,6 +198,12 @@ describe("utils", () => {
       );
       expect(utils.addDatabaseNamespace("http://localhost:9000/foo/bar", "fir-proj")).to.equal(
         "http://localhost:9000/foo/bar?ns=fir-proj",
+      );
+      expect(utils.addDatabaseNamespace("http://localhost:9000/", "local")).to.equal(
+        "http://localhost:9000/?ns=local",
+      );
+      expect(utils.addDatabaseNamespace("http://localhost:9000/foo/bar", "localhost")).to.equal(
+        "http://localhost:9000/foo/bar?ns=localhost",
       );
     });
   });

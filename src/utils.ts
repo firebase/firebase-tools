@@ -113,10 +113,10 @@ export function getDatabaseViewDataUrl(
  */
 export function addDatabaseNamespace(origin: string, namespace: string): string {
   const urlObj = new url.URL(origin);
-  if (urlObj.hostname.includes(namespace)) {
-    return urlObj.href;
-  }
   if (urlObj.hostname.includes("firebaseio") || urlObj.hostname.includes("firebasedatabase")) {
+    if (urlObj.hostname.includes(namespace)) {
+      return urlObj.href;
+    }
     return addSubdomain(origin, namespace);
   }
   urlObj.searchParams.set("ns", namespace);
