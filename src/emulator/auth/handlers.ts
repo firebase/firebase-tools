@@ -5,6 +5,36 @@ import { ProjectState, ProviderUserInfo } from "./state";
 import { BadRequestError, NotImplementedError } from "./errors";
 import { PROVIDERS_LIST_PLACEHOLDER, WIDGET_UI } from "./widget_ui";
 
+function escapeHtml(value: string): string {
+  return value
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+function safePhotoUrl(value: string): string {
+  try {
+    // Resolve against a dummy base to safely support relative URLs while blocking dangerous protocols.
+    const parsed = new URL(value, "http://localhost");
+    if (parsed.protocol === "http:" || parsed.protocol === "https:") {
+      const isRelative = !/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(value);
+      const urlString = isRelative ? value : parsed.toString();
+      const cssSafe = urlString
+        .replace(/\\/g, "%5C")
+        .replace(/'/g, "%27")
+        .replace(/"/g, "%22")
+        .replace(/\)/g, "%29")
+        .replace(/\(/g, "%28");
+      return escapeHtml(cssSafe);
+    }
+  } catch {
+    // Invalid URL; omit photo.
+  }
+  return "";
+}
+
 /**
  * Register routes for emulator-only handlers.
  * @param app the main express app
@@ -209,31 +239,6 @@ export function registerHandlers(
     const state = getProjectStateByApiKey(apiKey, tenantId);
     const providerInfos = state.listProviderInfosByProviderId(providerId);
 
-    const escapeHtml = (value: string): string =>
-      value
-        .replace(/&/g, "&amp;")
-        .replace(/</g, "&lt;")
-        .replace(/>/g, "&gt;")
-        .replace(/"/g, "&quot;")
-        .replace(/'/g, "&#39;");
-    const safePhotoUrl = (value: string): string => {
-      try {
-        const parsed = new URL(value);
-        if (parsed.protocol === "http:" || parsed.protocol === "https:") {
-          const cssSafe = parsed
-            .toString()
-            .replace(/\\/g, "%5C")
-            .replace(/'/g, "%27")
-            .replace(/"/g, "%22")
-            .replace(/\)/g, "%29")
-            .replace(/\(/g, "%28");
-          return escapeHtml(cssSafe);
-        }
-      } catch {
-        // Invalid URL; omit photo.
-      }
-      return "";
-    };
     const options = providerInfos
       .map((info) => {
         const photo = info.photoUrl ? safePhotoUrl(info.photoUrl) : "";

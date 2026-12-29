@@ -26,6 +26,11 @@ export function createApp(
     `Temp file directory for storage emulator: ${storageLayer.dirPath}`,
   );
 
+  const isInternalPath = (path: string): boolean => {
+    const lower = path.toLowerCase();
+    return lower.startsWith("/internal/") || lower === "/internal";
+  };
+
   // Block cross-origin browser requests to internal admin endpoints and skip CORS/PNA headers.
   app.use("/internal", (req, res, next) => {
     if (req.headers.origin) {
@@ -42,7 +47,7 @@ export function createApp(
   // Aligns with https://wicg.github.io/private-network-access/#headers
   // Replace with cors option if adopted, see https://github.com/expressjs/cors/issues/236
   app.use("/", (req, res, next) => {
-    if (!req.path.toLowerCase().startsWith("/internal/") && req.headers["access-control-request-private-network"]) {
+    if (!isInternalPath(req.path) && req.headers["access-control-request-private-network"]) {
       res.setHeader("access-control-allow-private-network", "true");
     }
     next();
@@ -68,7 +73,7 @@ export function createApp(
     ],
   });
   app.use((req, res, next) => {
-    if (req.path.toLowerCase().startsWith("/internal/")) {
+    if (isInternalPath(req.path)) {
       next();
       return;
     }
