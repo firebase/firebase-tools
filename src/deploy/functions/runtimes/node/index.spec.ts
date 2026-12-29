@@ -235,7 +235,7 @@ describe("NodeDelegate", () => {
       expect(stdout).to.equal(JSON.stringify([sourceDir]));
     });
 
-    describe("spawnFunctionsProcess NODE_OPTIONS", () => {
+    describe("execAdmin NODE_OPTIONS", () => {
       let origNodeOptions: string | undefined;
 
       beforeEach(() => {
@@ -262,7 +262,7 @@ describe("NodeDelegate", () => {
           "process.stdout.write(JSON.stringify({ nodeOptions: process.env.NODE_OPTIONS, traceDeprecation: Boolean(process.traceDeprecation), throwDeprecation: Boolean(process.throwDeprecation) }));",
         );
         const delegate = new node.Delegate(PROJECT_ID, projectDir, sourceDir, "nodejs24");
-        const child = delegate["spawnFunctionsProcess"]({}, envs);
+        const child = delegate.execAdmin({}, envs, path.join(sourceDir, "functions.yaml"));
         let stdout = "";
         child.stdout?.on("data", (chunk: Buffer) => (stdout += chunk.toString("utf8")));
         const exitCode = await new Promise((resolve, reject) => {
@@ -299,6 +299,17 @@ describe("NodeDelegate", () => {
         expect(result.nodeOptions).to.not.include("--trace-deprecation");
         expect(result.traceDeprecation).to.be.false;
         expect(result.throwDeprecation).to.be.true;
+      });
+
+      it("allows empty envs.NODE_OPTIONS to clear process.env.NODE_OPTIONS", async () => {
+        // Under nyc, node-preload appends its --require flag even when NODE_OPTIONS is "",
+        // so compare against a child spawned with NODE_OPTIONS unset (falling back to "").
+        const baseline = await runSpawnedSdk({});
+        process.env.NODE_OPTIONS = "--trace-deprecation";
+        const result = await runSpawnedSdk({ NODE_OPTIONS: "" });
+        expect(result.nodeOptions).to.equal(baseline.nodeOptions ?? "");
+        expect(result.traceDeprecation).to.be.false;
+        expect(result.throwDeprecation).to.be.false;
       });
     });
 
