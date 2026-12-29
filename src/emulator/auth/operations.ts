@@ -450,9 +450,6 @@ function batchCreate(
         fields.phoneNumber = userInfo.phoneNumber;
       }
 
-      if (userInfo.validSince?.trim() && !isNaN(Number(userInfo.validSince))) {
-        fields.validSince = userInfo.validSince;
-      }
       fields.createdAt = uploadTime.getTime().toString();
       if (fields.createdAt && !isNaN(Number(userInfo.createdAt))) {
         fields.createdAt = userInfo.createdAt;
@@ -504,6 +501,9 @@ function batchCreate(
           reqBody.allowOverwrite,
           "localId belongs to an existing account - can not overwrite.",
         );
+        fields.validSince = toUnixTimestamp(uploadTime).toString();
+      } else if (userInfo.validSince && isValidInt64String(userInfo.validSince)) {
+        fields.validSince = userInfo.validSince;
       }
       state.overwriteUserWithLocalId(userInfo.localId, fields);
     } catch (e: any) {
@@ -2439,6 +2439,17 @@ export type AuthOperation = (
 export type AuthOps = {
   [key: string]: AuthOps | AuthOperation;
 };
+
+const MIN_INT64 = BigInt("-9223372036854775808");
+const MAX_INT64 = BigInt("9223372036854775807");
+
+function isValidInt64String(value: string): boolean {
+  if (!/^-?\d+$/.test(value)) {
+    return false;
+  }
+  const parsed = BigInt(value);
+  return parsed >= MIN_INT64 && parsed <= MAX_INT64;
+}
 
 function coercePrimitiveToString(value: unknown): string | undefined {
   switch (typeof value) {

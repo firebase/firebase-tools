@@ -527,6 +527,7 @@ describeAuthEmulator("accounts:batchCreate", ({ authApi, getClock }) => {
   });
 
   it("should overwrite users with matching localIds if allowOverwrite", async () => {
+    getClock().tick(1_000_000);
     const user1ToBeOverwritten = await signInWithFakeClaims(authApi(), "google.com", {
       sub: "doh",
     });
@@ -536,6 +537,13 @@ describeAuthEmulator("accounts:batchCreate", ({ authApi, getClock }) => {
       displayName: "Old Display Name",
     });
 
+    getClock().tick(10_000);
+    await updateAccountByLocalId(authApi(), user1ToBeOverwritten.localId, { validSince: "1010" });
+    await updateAccountByLocalId(authApi(), user2ToBeOverwritten.localId, { validSince: "1010" });
+    await expectIdTokenExpired(authApi(), user1ToBeOverwritten.idToken);
+    await expectIdTokenExpired(authApi(), user2ToBeOverwritten.idToken);
+
+    getClock().tick(10_000);
     const user1 = {
       localId: user1ToBeOverwritten.localId,
       email: "foo@example.com",
@@ -545,11 +553,16 @@ describeAuthEmulator("accounts:batchCreate", ({ authApi, getClock }) => {
       localId: user2ToBeOverwritten.localId,
       phoneNumber: TEST_PHONE_NUMBER,
       displayName: "New Display Name",
+      validSince: "1000",
+    };
+    const newUser = {
+      localId: "new-user-with-validsince",
+      validSince: "500",
     };
     await authApi()
       .post(`/identitytoolkit.googleapis.com/v1/projects/${PROJECT_ID}/accounts:batchCreate`)
       .set("Authorization", "Bearer owner")
-      .send({ users: [user1, user2], allowOverwrite: true })
+      .send({ users: [user1, user2, newUser], allowOverwrite: true })
       .then((res) => {
         expectStatusCode(200, res);
         expect(res.body.error || []).to.have.length(0);
@@ -557,6 +570,7 @@ describeAuthEmulator("accounts:batchCreate", ({ authApi, getClock }) => {
 
     const user1Info = await getAccountInfoByLocalId(authApi(), user1.localId);
     expect(user1Info.email).to.eql(user1.email);
+    expect(user1Info.validSince).to.equal("1020");
     expect(user1Info.providerUserInfo).to.eql([
       {
         providerId: "password",
@@ -566,6 +580,8 @@ describeAuthEmulator("accounts:batchCreate", ({ authApi, getClock }) => {
       },
       // Note: previous google.com link was gone since it is not present in new userInfo.
     ]);
+    await expectIdTokenExpired(authApi(), user1ToBeOverwritten.idToken);
+    await expectIdTokenExpired(authApi(), user2ToBeOverwritten.idToken);
 
     const user2SignIn = await signInWithPhoneNumber(authApi(), user2.phoneNumber);
     expect(user2SignIn.localId).to.equal(user2.localId);
@@ -574,6 +590,10 @@ describeAuthEmulator("accounts:batchCreate", ({ authApi, getClock }) => {
     expect(user2Info.email || "").to.be.empty; // gone
     expect(user2Info.passwordHash || "").to.be.empty; // gone
     expect(user2Info.displayName).to.equal(user2.displayName); // overwritten
+    expect(user2Info.validSince).to.equal("1020");
+
+    const newUserInfo = await getAccountInfoByLocalId(authApi(), newUser.localId);
+    expect(newUserInfo.validSince).to.equal("500");
   });
 
   it("should import identity provider info", async () => {
@@ -739,7 +759,7 @@ describeAuthEmulator("accounts:batchCreate", ({ authApi, getClock }) => {
     expect(importedRevoked.validSince).to.equal("1010");
   });
 
-  it("should preserve validSince only when a valid numeric string is provided", async () => {
+  it("should preserve validSince only when a valid int64 seconds value is provided", async () => {
     getClock().tick(5_000_000);
 
     await authApi()
@@ -749,10 +769,24 @@ describeAuthEmulator("accounts:batchCreate", ({ authApi, getClock }) => {
         users: [
           { localId: "no-validsince" },
           { localId: "explicit-validsince", validSince: "12345" },
+          { localId: "numeric-validsince", validSince: 67890 },
           { localId: "zero-validsince", validSince: "0" },
+          { localId: "negative-validsince", validSince: "-1" },
+          { localId: "max-int64-validsince", validSince: "9223372036854775807" },
+          { localId: "min-int64-validsince", validSince: "-9223372036854775808" },
+          { localId: "overflow-int64-validsince", validSince: "9223372036854775808" },
+          { localId: "underflow-int64-validsince", validSince: "-9223372036854775809" },
           { localId: "empty-validsince", validSince: "" },
           { localId: "whitespace-validsince", validSince: "   " },
+          { localId: "padded-validsince", validSince: " 123 " },
+          { localId: "plus-validsince", validSince: "+123" },
           { localId: "invalid-validsince", validSince: "not-a-number" },
+          { localId: "infinity-validsince", validSince: "Infinity" },
+          { localId: "neg-infinity-validsince", validSince: "-Infinity" },
+          { localId: "nan-validsince", validSince: "NaN" },
+          { localId: "huge-exponent-validsince", validSince: "1e999" },
+          { localId: "exponent-validsince", validSince: "1e5" },
+          { localId: "fractional-validsince", validSince: "123.45" },
         ],
       })
       .then((res) => {
@@ -760,17 +794,32 @@ describeAuthEmulator("accounts:batchCreate", ({ authApi, getClock }) => {
         expect(res.body.error || []).to.have.length(0);
       });
 
-    expect((await getAccountInfoByLocalId(authApi(), "no-validsince")).validSince).to.be.undefined;
-    expect((await getAccountInfoByLocalId(authApi(), "explicit-validsince")).validSince).to.equal(
-      "12345",
-    );
-    expect((await getAccountInfoByLocalId(authApi(), "zero-validsince")).validSince).to.equal("0");
-    expect((await getAccountInfoByLocalId(authApi(), "empty-validsince")).validSince).to.be
-      .undefined;
-    expect((await getAccountInfoByLocalId(authApi(), "whitespace-validsince")).validSince).to.be
-      .undefined;
-    expect((await getAccountInfoByLocalId(authApi(), "invalid-validsince")).validSince).to.be
-      .undefined;
+    const expected: Record<string, string | undefined> = {
+      "no-validsince": undefined,
+      "explicit-validsince": "12345",
+      "numeric-validsince": "67890",
+      "zero-validsince": "0",
+      "negative-validsince": "-1",
+      "max-int64-validsince": "9223372036854775807",
+      "min-int64-validsince": "-9223372036854775808",
+      "overflow-int64-validsince": undefined,
+      "underflow-int64-validsince": undefined,
+      "empty-validsince": undefined,
+      "whitespace-validsince": undefined,
+      "padded-validsince": undefined,
+      "plus-validsince": undefined,
+      "invalid-validsince": undefined,
+      "infinity-validsince": undefined,
+      "neg-infinity-validsince": undefined,
+      "nan-validsince": undefined,
+      "huge-exponent-validsince": undefined,
+      "exponent-validsince": undefined,
+      "fractional-validsince": undefined,
+    };
+    for (const [localId, expectedValidSince] of Object.entries(expected)) {
+      const user = await getAccountInfoByLocalId(authApi(), localId);
+      expect(user.validSince, localId).to.equal(expectedValidSince);
+    }
   });
 });
 
