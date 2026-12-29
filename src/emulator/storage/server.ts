@@ -42,7 +42,7 @@ export function createApp(
   // Aligns with https://wicg.github.io/private-network-access/#headers
   // Replace with cors option if adopted, see https://github.com/expressjs/cors/issues/236
   app.use("/", (req, res, next) => {
-    if (!req.path.startsWith("/internal/") && req.headers["access-control-request-private-network"]) {
+    if (!req.path.toLowerCase().startsWith("/internal/") && req.headers["access-control-request-private-network"]) {
       res.setHeader("access-control-allow-private-network", "true");
     }
     next();
@@ -68,7 +68,7 @@ export function createApp(
     ],
   });
   app.use((req, res, next) => {
-    if (req.path.startsWith("/internal/")) {
+    if (req.path.toLowerCase().startsWith("/internal/")) {
       next();
       return;
     }

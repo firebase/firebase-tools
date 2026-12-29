@@ -220,7 +220,14 @@ export function registerHandlers(
       try {
         const parsed = new URL(value);
         if (parsed.protocol === "http:" || parsed.protocol === "https:") {
-          return escapeHtml(parsed.toString());
+          const cssSafe = parsed
+            .toString()
+            .replace(/\\/g, "%5C")
+            .replace(/'/g, "%27")
+            .replace(/"/g, "%22")
+            .replace(/\)/g, "%29")
+            .replace(/\(/g, "%28");
+          return escapeHtml(cssSafe);
         }
       } catch {
         // Invalid URL; omit photo.
