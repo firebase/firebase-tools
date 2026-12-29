@@ -1,3 +1,3 @@
 - Fixed `.env` values written by the CLI for function params and extensions being truncated at `#`, trimmed, split across lines, or joined to the previous line when read back.
 - Fixed `firebase deploy --only` running `predeploy` and `postdeploy` hooks for all functions codebases when deploying multiple functions from the same codebase. (#11475)
-- Fixed `firebase firestore:indexes` emitting `"ttl": false` on field overrides without TTL and `firebase deploy` failing when deploying `"fieldPath": "*"` overrides with `"ttl": false`. (#7294)
+- Fixed `firebase firestore:indexes` emitting `"ttl": false` on wildcard (`"fieldPath": "*"`) field overrides and `firebase deploy` failing when deploying `"fieldPath": "*"` overrides with `"ttl": false`, and rejected `"ttl": true` on wildcard overrides during validation. (#7294)

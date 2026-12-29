@@ -467,6 +467,41 @@ describe("IndexValidation", () => {
       /Must contain exactly one of "order,arrayConfig,searchConfig,vectorConfig"/,
     );
   });
+
+  it("should reject a wildcard field override with ttl set to true", () => {
+    expect(() => {
+      idx.validateSpec({
+        indexes: [],
+        fieldOverrides: [
+          {
+            collectionGroup: "notIndexed",
+            fieldPath: "*",
+            ttl: true,
+            indexes: [],
+          },
+        ],
+      });
+    }).to.throw(FirebaseError, /TTL cannot be enabled on wildcard fieldPath "\*"/);
+  });
+
+  it("should accept wildcard field overrides with ttl set to false or omitted", () => {
+    idx.validateSpec({
+      indexes: [],
+      fieldOverrides: [
+        {
+          collectionGroup: "notIndexed",
+          fieldPath: "*",
+          ttl: false,
+          indexes: [],
+        },
+        {
+          collectionGroup: "other",
+          fieldPath: "*",
+          indexes: [],
+        },
+      ],
+    });
+  });
 });
 describe("IndexSpecMatching", () => {
   const baseApiIndex: API.Index = {
@@ -1895,7 +1930,7 @@ describe("IndexSorting", () => {
 });
 
 describe("makeIndexSpec", () => {
-  it("should omit ttl on field overrides without ttlConfig, including wildcard fieldPath", () => {
+  it("should omit ttl: false only on wildcard fieldPath and retain it on named fields", () => {
     const fields: API.Field[] = [
       {
         name: "projects/myproject/databases/(default)/collectionGroups/notIndexed/fields/*",
@@ -1917,7 +1952,8 @@ describe("makeIndexSpec", () => {
     ];
 
     const spec = idx.makeIndexSpec([], fields);
-    expect(spec.fieldOverrides).to.eql([
+    const fieldOverrides = spec.fieldOverrides ?? [];
+    expect(fieldOverrides).to.eql([
       {
         collectionGroup: "notIndexed",
         fieldPath: "*",
@@ -1926,6 +1962,7 @@ describe("makeIndexSpec", () => {
       {
         collectionGroup: "posts",
         fieldPath: "author",
+        ttl: false,
         indexes: [
           {
             order: API.Order.ASCENDING,
@@ -1939,8 +1976,8 @@ describe("makeIndexSpec", () => {
         ],
       },
     ]);
-    expect("ttl" in spec.fieldOverrides![0]).to.be.false;
-    expect("ttl" in spec.fieldOverrides![1]).to.be.false;
+    expect("ttl" in fieldOverrides[0]).to.be.false;
+    expect(fieldOverrides[1].ttl).to.be.false;
   });
 
   it("should include ttl: true on field overrides with ttlConfig", () => {
@@ -2022,6 +2059,53 @@ describe("patchField", () => {
       ttl: true,
       indexes: [],
     });
+
+    expect(scope.isDone()).to.be.true;
+  });
+});
+
+describe("deploy", () => {
+  afterEach(() => {
+    nock.cleanAll();
+  });
+
+  it("should disable active TTL when deploying a named field exported without ttlConfig", async () => {
+    const exported = idx.makeIndexSpec(
+      [],
+      [
+        {
+          name: "projects/staging/databases/(default)/collectionGroups/posts/fields/expireAt",
+          indexConfig: { indexes: [] },
+        },
+      ],
+    );
+
+    const scope = nock(firestoreOrigin())
+      .get("/v1/projects/prod/databases/(default)/collectionGroups/-/indexes")
+      .reply(200, { indexes: [] })
+      .get("/v1/projects/prod/databases/(default)/collectionGroups/-/fields")
+      .query({ filter: "indexConfig.usesAncestorConfig=false OR ttlConfig:*" })
+      .reply(200, {
+        fields: [
+          {
+            name: "projects/prod/databases/(default)/collectionGroups/posts/fields/expireAt",
+            indexConfig: { indexes: [] },
+            ttlConfig: { state: API.StateTtl.ACTIVE },
+          },
+        ],
+      })
+      .get("/v1/projects/prod/databases/(default)")
+      .reply(200, { databaseEdition: DatabaseEdition.STANDARD })
+      .patch("/v1/projects/prod/databases/(default)/collectionGroups/posts/fields/expireAt", {
+        indexConfig: { indexes: [] },
+      })
+      .reply(200, {});
+
+    await idx.deploy(
+      { project: "prod", nonInteractive: true, force: false },
+      exported.indexes,
+      exported.fieldOverrides ?? [],
+    );
 
     expect(scope.isDone()).to.be.true;
   });

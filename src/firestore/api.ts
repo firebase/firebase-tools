@@ -290,6 +290,9 @@ export class FirestoreApi {
       const fieldSpec: Spec.FieldOverride = {
         collectionGroup: parsedName.collectionGroupId,
         fieldPath: parsedName.fieldPath,
+        // Omit ttl: false only for wildcard "*" overrides; named fields retain the boolean so
+        // exporting and deploying across projects can still disable active TTL policies.
+        ...(parsedName.fieldPath !== "*" || field.ttlConfig ? { ttl: !!field.ttlConfig } : {}),
         indexes: fieldIndexes.map((index) => {
           const firstField = index.fields[0];
           return {
@@ -303,9 +306,6 @@ export class FirestoreApi {
           };
         }),
       };
-      if (field.ttlConfig) {
-        fieldSpec.ttl = true;
-      }
       return fieldSpec;
     });
 
@@ -414,6 +414,12 @@ export class FirestoreApi {
 
     if (typeof field.ttl !== "undefined") {
       validator.assertType("ttl", field.ttl, "boolean");
+      const { fieldPath, ttl } = field as { fieldPath?: unknown; ttl?: unknown };
+      if (fieldPath === "*" && ttl === true) {
+        throw new FirebaseError(
+          `TTL cannot be enabled on wildcard fieldPath "*"; specify an individual fieldPath instead: ${clc.cyan(JSON.stringify(field))}`,
+        );
+      }
     }
 
     field.indexes.forEach((index: any) => {
