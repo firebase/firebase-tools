@@ -4,6 +4,10 @@ import * as crossSpawn from "cross-spawn";
 import { FirebaseMcpServer } from "./index";
 import * as requireAuthModule from "../requireAuth";
 import * as trackModule from "../track";
+import { EmulatorHub } from "../emulator/hub";
+import { Emulators } from "../emulator/types";
+import { FirebaseError } from "../error";
+import nock from "../test/helpers/nock";
 import { ServerTool } from "./tool";
 
 describe("FirebaseMcpServer.getAuthenticatedUser", () => {
@@ -315,5 +319,82 @@ describe("FirebaseMcpServer prompts", () => {
         params: { name: "firebase:deploy" },
       }),
     ).to.be.rejectedWith("Prompt 'firebase:deploy' could not be found.");
+  });
+});
+
+describe("FirebaseMcpServer.getEmulatorHubClient and getEmulatorUrl", () => {
+  afterEach(() => {
+    nock.cleanAll();
+    sinon.restore();
+  });
+
+  it("returns undefined and throws an actionable FirebaseError naming the project when no locator exists", async () => {
+    const server = new FirebaseMcpServer({});
+    sinon.stub(server, "getProjectId").resolves("demo-project");
+    sinon.stub(EmulatorHub, "readLocatorFile").returns(undefined);
+
+    expect(await server.getEmulatorHubClient()).to.be.undefined;
+    await expect(server.getEmulatorUrl(Emulators.DATACONNECT)).to.be.rejectedWith(
+      FirebaseError,
+      /Emulator Hub not found or is not running for project demo-project/,
+    );
+  });
+
+  it("picks up the emulator hub once its locator file appears after an earlier failure", async () => {
+    const server = new FirebaseMcpServer({});
+    sinon.stub(server, "getProjectId").resolves("demo-project");
+    const readLocatorStub = sinon.stub(EmulatorHub, "readLocatorFile");
+    readLocatorStub.onFirstCall().returns(undefined);
+    readLocatorStub.onSecondCall().returns({
+      version: "16.0.1",
+      origins: ["http://127.0.0.1:4400"],
+      pid: 1234,
+    });
+    const hubScope = nock("http://127.0.0.1:4400")
+      .get(EmulatorHub.PATH_EMULATORS)
+      .reply(200, {
+        dataconnect: { name: Emulators.DATACONNECT, host: "127.0.0.1", port: 9399 },
+      });
+
+    await expect(server.getEmulatorUrl(Emulators.DATACONNECT)).to.be.rejectedWith(
+      FirebaseError,
+      /Emulator Hub not found or is not running for project demo-project/,
+    );
+    expect(await server.getEmulatorUrl(Emulators.DATACONNECT)).to.equal("http://127.0.0.1:9399");
+    expect(hubScope.isDone()).to.be.true;
+  });
+
+  it("routes requests to the new project's emulator hub after switching projects", async () => {
+    const server = new FirebaseMcpServer({});
+    const getProjectIdStub = sinon.stub(server, "getProjectId");
+    getProjectIdStub.onFirstCall().resolves("project-a");
+    getProjectIdStub.onSecondCall().resolves("project-b");
+
+    const readLocatorStub = sinon.stub(EmulatorHub, "readLocatorFile");
+    readLocatorStub.withArgs("project-a").returns({
+      version: "16.0.1",
+      origins: ["http://127.0.0.1:4400"],
+      pid: 1234,
+    });
+    readLocatorStub.withArgs("project-b").returns({
+      version: "16.0.1",
+      origins: ["http://127.0.0.1:4401"],
+      pid: 5678,
+    });
+    const hubAScope = nock("http://127.0.0.1:4400")
+      .get(EmulatorHub.PATH_EMULATORS)
+      .reply(200, {
+        dataconnect: { name: Emulators.DATACONNECT, host: "127.0.0.1", port: 9399 },
+      });
+    const hubBScope = nock("http://127.0.0.1:4401")
+      .get(EmulatorHub.PATH_EMULATORS)
+      .reply(200, {
+        dataconnect: { name: Emulators.DATACONNECT, host: "127.0.0.1", port: 9400 },
+      });
+
+    expect(await server.getEmulatorUrl(Emulators.DATACONNECT)).to.equal("http://127.0.0.1:9399");
+    expect(await server.getEmulatorUrl(Emulators.DATACONNECT)).to.equal("http://127.0.0.1:9400");
+    expect(hubAScope.isDone()).to.be.true;
+    expect(hubBScope.isDone()).to.be.true;
   });
 });

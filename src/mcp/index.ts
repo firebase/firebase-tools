@@ -35,6 +35,7 @@ import { configstore } from "../configstore";
 import { EmulatorHubClient } from "../emulator/hubClient";
 import { Emulators } from "../emulator/types";
 import { isFirebaseStudio } from "../env";
+import { FirebaseError } from "../error";
 import { Options } from "../options";
 import { getProjectId } from "../projectUtils";
 import { loadRC } from "../rc";
@@ -84,7 +85,6 @@ export class FirebaseMcpServer {
   detectedFeatures?: ServerFeature[];
   enabledTools?: string[];
   clientInfo?: { name?: string; version?: string };
-  emulatorHubClient?: EmulatorHubClient;
 
   // logging spec:
   // https://modelcontextprotocol.io/specification/2025-03-26/server/utilities/logging
@@ -226,21 +226,20 @@ export class FirebaseMcpServer {
     return this.detectedFeatures;
   }
 
-  async getEmulatorHubClient(): Promise<EmulatorHubClient | undefined> {
-    // Single initialization
-    if (this.emulatorHubClient) {
-      return this.emulatorHubClient;
-    }
-    const projectId = await this.getProjectId();
-    this.emulatorHubClient = new EmulatorHubClient(projectId);
-    return this.emulatorHubClient;
+  async getEmulatorHubClient(projectId?: string): Promise<EmulatorHubClient | undefined> {
+    const resolvedProjectId = projectId ?? (await this.getProjectId());
+    const hubClient = new EmulatorHubClient(resolvedProjectId);
+    return hubClient.foundHub() ? hubClient : undefined;
   }
 
   async getEmulatorUrl(emulatorType: Emulators): Promise<string> {
-    const hubClient = await this.getEmulatorHubClient();
+    const projectId = await this.getProjectId();
+    const hubClient = await this.getEmulatorHubClient(projectId);
     if (!hubClient) {
-      throw Error(
-        "Emulator Hub not found or is not running. You can start the emulator by running `firebase emulators:start` in your firebase project directory.",
+      const projectSuffix = projectId ? ` for project ${projectId}` : "";
+      throw new FirebaseError(
+        `Emulator Hub not found or is not running${projectSuffix}. You can start the emulator by running \`firebase emulators:start\` in your firebase project directory.`,
+        { exit: 1 },
       );
     }
 
