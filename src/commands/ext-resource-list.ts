@@ -1,10 +1,9 @@
 import { checkMinRequiredVersion } from "../checkMinRequiredVersion";
 import { Command } from "../command";
 import { requireAuth } from "../requireAuth";
-import { requireConfig } from "../requireConfig";
 import { needProjectId } from "../projectUtils";
 import { Options } from "../options";
-import { getAppEngineLocation } from "../functionsConfig";
+import { getFirebaseConfig, getAppEngineLocation } from "../functionsConfig";
 import { listAllFunctions as listFunctionsV1 } from "../gcp/cloudfunctions";
 import { listAllFunctions as listFunctionsV2 } from "../gcp/cloudfunctionsv2";
 import { listTopics, Topic } from "../gcp/pubsub";
@@ -31,21 +30,29 @@ export const command = new Command("ext:resources:list <extensionInstanceId>")
   .before(requireAuth)
   .action(async (instanceId: string, options: Options) => {
     const projectId = needProjectId(options);
-    if (!await checkAPIEnabled(projectId, cloudschedulerOrigin(), "cloudScheduler", true)) {
-      throw new FirebaseError("Resource scan requires Cloud Scheduler API to be enabled on your project. Enable it from the Google Cloud Console, then re-run this command.");
+    if (!(await checkAPIEnabled(projectId, cloudschedulerOrigin(), "cloudScheduler", true))) {
+      throw new FirebaseError(
+        "Resource scan requires Cloud Scheduler API to be enabled on your project. Enable it from the Google Cloud Console, then re-run this command.",
+      );
     }
-    if (!await checkAPIEnabled(projectId, cloudTasksOrigin(), "cloudTasks", true)) {
-      throw new FirebaseError("Resource scan requires Cloud Tasks API to be enabled on your project. Enable it from the Google Cloud Console, then re-run this command.");
+    if (!(await checkAPIEnabled(projectId, cloudTasksOrigin(), "cloudTasks", true))) {
+      throw new FirebaseError(
+        "Resource scan requires Cloud Tasks API to be enabled on your project. Enable it from the Google Cloud Console, then re-run this command.",
+      );
     }
-    if (!await checkAPIEnabled(projectId, pubsubOrigin(), "pubSub", true)) {
-      throw new FirebaseError("Resource scan requires Pub/Sub API to be enabled on your project. Enable it from the Google Cloud Console, then re-run this command.");
+    if (!(await checkAPIEnabled(projectId, pubsubOrigin(), "pubSub", true))) {
+      throw new FirebaseError(
+        "Resource scan requires Pub/Sub API to be enabled on your project. Enable it from the Google Cloud Console, then re-run this command.",
+      );
     }
-    if (!await checkAPIEnabled(projectId, secretManagerOrigin(), "secretManager", true)) {
-      throw new FirebaseError("Resource scan requires Secret Manager API to be enabled on your project. Enable it from the Google Cloud Console, then re-run this command.");
+    if (!(await checkAPIEnabled(projectId, secretManagerOrigin(), "secretManager", true))) {
+      throw new FirebaseError(
+        "Resource scan requires Secret Manager API to be enabled on your project. Enable it from the Google Cloud Console, then re-run this command.",
+      );
     }
 
     const cloudFunctions = await cloudfunctionsForExtension(projectId, instanceId);
-    let referencedLocations: string[] = [];
+    const referencedLocations: string[] = ["us-central1"];
     for (const fn of cloudFunctions) {
       const match = fn.name.match(/(?:locations|regions|zones)\/([^/]+)/);
       if (!match) {
@@ -53,12 +60,8 @@ export const command = new Command("ext:resources:list <extensionInstanceId>")
       }
       referencedLocations.push(match[1]);
     }
-    if (!options.config) {
-      logger.warn(`Not in a Firebase app directory (could not locate firebase.json). Assuming GAE location us-central1.`);
-    } else {
-      referencedLocations.push(getAppEngineLocation(options.config));
-    }
-    const fanoutRegions = [...new Set(["us-central1", ...referencedLocations])];
+    referencedLocations.push(getAppEngineLocation(getFirebaseConfig({ projectId: projectId })));
+    const fanoutRegions = [...new Set([...referencedLocations])];
 
     const pubSubTopics = await pubsubTopicsForExtension(projectId, instanceId);
     const cloudSchedulerJobs = await cloudSchedulerJobsForExtension(
@@ -73,11 +76,19 @@ export const command = new Command("ext:resources:list <extensionInstanceId>")
       cloudFunctions.map((f) => f.name.split("/").pop() as string),
       fanoutRegions,
     );
-    const secrets = await unmigratedSecretsForExtension(projectId, instanceId);
+    const secretsReferencedInFunctions = cloudFunctions
+      .map((fn) => fn.secretsReferenced)
+      .filter((s) => s !== undefined)
+      .flat();
+    const secrets = await unmigratedSecretsForExtension(
+      projectId,
+      instanceId,
+      secretsReferencedInFunctions,
+    );
 
     const output: DiscoveredResource[] = [];
     for (const fn of cloudFunctions) {
-      output.push(fn);
+      output.push({ type: fn.type, name: fn.name });
     }
     for (const ps of pubSubTopics) {
       output.push({ type: "pubsub.googleapis.com/Topic", name: ps.name });
@@ -89,7 +100,7 @@ export const command = new Command("ext:resources:list <extensionInstanceId>")
       output.push({ type: "cloudtasks.googleapis.com/Queue", name: ct.name });
     }
     for (const s of secrets) {
-      const fullSecretName = `projects/${projectId}/secrets/${s.name}`
+      const fullSecretName = `projects/${projectId}/secrets/${s.name}`;
       output.push({ type: "secretmanager.googleapis.com/Secret", name: fullSecretName });
     }
     logger.info(yaml.stringify(output));
@@ -105,6 +116,12 @@ function instanceIDInLabels(instanceId: string, labels: Record<string, string>):
   return false;
 }
 
+export interface DiscoveredFunction {
+  type: string;
+  name: string;
+  secretsReferenced?: string[];
+}
+
 /**
  * Scans for Cloud Functions (both v1 and v2) in the project associated with an extension instance.
  * DM always creates Functions with the instance ID stored as a label on the resource.
@@ -112,8 +129,8 @@ function instanceIDInLabels(instanceId: string, labels: Record<string, string>):
 async function cloudfunctionsForExtension(
   projectId: string,
   instanceId: string,
-): Promise<DiscoveredResource[]> {
-  const results: DiscoveredResource[] = [];
+): Promise<DiscoveredFunction[]> {
+  const results: DiscoveredFunction[] = [];
   const [v1Res, v2Res] = await Promise.all([
     listFunctionsV1(projectId),
     listFunctionsV2(projectId),
@@ -127,12 +144,24 @@ async function cloudfunctionsForExtension(
   }
   for (const fn1 of v1Res.functions) {
     if (instanceIDInLabels(instanceId, fn1.labels || {})) {
-      results.push({ type: "cloudfunctions.googleapis.com/CloudFunction", name: fn1.name });
+      const secretsReferenced = fn1.secretEnvironmentVariables?.map((sev) => sev.secret);
+      results.push({
+        type: "cloudfunctions.googleapis.com/CloudFunction",
+        name: fn1.name,
+        secretsReferenced: secretsReferenced,
+      });
     }
   }
   for (const fn2 of v2Res.functions) {
     if (instanceIDInLabels(instanceId, fn2.labels || {})) {
-      results.push({ type: "cloudfunctions.googleapis.com/Function", name: fn2.name });
+      const secretsReferenced = fn2.serviceConfig?.secretEnvironmentVariables?.map(
+        (sev) => sev.secret,
+      );
+      results.push({
+        type: "cloudfunctions.googleapis.com/Function",
+        name: fn2.name,
+        secretsReferenced: secretsReferenced,
+      });
     }
   }
   return results;
@@ -183,11 +212,9 @@ async function cloudTaskQueuesForExtension(
   projectId: string,
   instanceId: string,
   allFunctionIds: string[],
-  fanoutRegions: string[]
+  fanoutRegions: string[],
 ): Promise<Queue[]> {
-  const fanoutRes = await Promise.all(
-    fanoutRegions.map((region) => listQueues(projectId, region)),
-  );
+  const fanoutRes = await Promise.all(fanoutRegions.map((region) => listQueues(projectId, region)));
   const allQueues = fanoutRes
     .flat()
     .map((res) => res.queues)
@@ -205,7 +232,12 @@ async function cloudTaskQueuesForExtension(
 async function unmigratedSecretsForExtension(
   projectId: string,
   instanceId: string,
+  secretsReferenced: string[],
 ): Promise<Secret[]> {
   const allSecrets = await listSecrets(projectId);
-  return allSecrets.filter((s) => s.labels[SECRET_LABEL] === instanceId);
+  return allSecrets.filter(
+    (s) =>
+      s.labels[SECRET_LABEL] === instanceId ||
+      (s.labels[SECRET_LABEL] === "true" && secretsReferenced.includes(s.name)),
+  );
 }
