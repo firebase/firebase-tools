@@ -2094,4 +2094,81 @@ describe("prepare", () => {
       expect(writeResolvedSecretRefsStub).to.not.have.been.called;
     });
   });
+
+  describe("resolved param values", () => {
+    let sandbox: sinon.SinonSandbox;
+    let writeResolvedParamsStub: sinon.SinonStub;
+
+    beforeEach(() => {
+      sandbox = sinon.createSandbox();
+      sandbox.stub(ensureApiEnabled, "ensure").resolves();
+      sandbox.stub(ensureApiEnabled, "check").resolves(false);
+      sandbox.stub(ensure, "cloudBuildEnabled").resolves();
+      sandbox.stub(functionsConfig, "getFirebaseConfig").resolves({ projectId: "test-project" });
+      sandbox.stub(backend, "existingBackend").resolves(backend.empty());
+      sandbox.stub(backend, "checkAvailability").resolves();
+      sandbox.stub(runtimes, "getRuntimeDelegate").resolves({
+        language: "nodejs",
+        runtime: latest("nodejs"),
+        bin: "node",
+        validate: sandbox.stub().resolves(),
+        build: sandbox.stub().resolves(),
+        watch: sandbox.stub().resolves(() => Promise.resolve()),
+        discoverBuild: sandbox.stub().resolves(build.empty()),
+      });
+      sandbox.stub(functionsEnv, "loadUserEnvs").returns({});
+      writeResolvedParamsStub = sandbox.stub(functionsEnv, "writeResolvedParams");
+      sandbox.stub(functionsEnv, "hasUserEnvs").returns(false);
+      sandbox.stub(build, "resolveBackend").resolves({
+        backend: backend.empty(),
+        envs: {
+          GREETING: new params.ParamValue("hello", false, { string: true }),
+          MESSAGE: new params.ParamValue("", false, { string: true }),
+        },
+        secretRefs: {},
+      });
+    });
+
+    afterEach(() => {
+      sandbox.restore();
+    });
+
+    function createDeployOptions(nonInteractive: boolean): Options {
+      return {
+        project: "test-project",
+        projectNumber: "123456789",
+        nonInteractive,
+        config: {
+          src: {
+            functions: [{ source: "functions", codebase: "default" }],
+          },
+          path: (p: string) => `/mock/project/${p}`,
+          projectDir: "/mock/project",
+        },
+      } as unknown as Options;
+    }
+
+    it("writes resolved params to a dotenv file in interactive mode", async () => {
+      await prepare.prepare({} as args.Context, createDeployOptions(false), {} as args.Payload);
+
+      expect(writeResolvedParamsStub).to.have.been.calledOnce;
+    });
+
+    it("does not write resolved params to a dotenv file in non-interactive mode", async () => {
+      await prepare.prepare({} as args.Context, createDeployOptions(true), {} as args.Payload);
+
+      expect(writeResolvedParamsStub).to.not.have.been.called;
+    });
+
+    it("sets resolved params, including empty strings, as environment variables", async () => {
+      const payload = {} as args.Payload;
+
+      await prepare.prepare({} as args.Context, createDeployOptions(true), payload);
+
+      expect(payload.functions?.default.wantBackend.environmentVariables).to.include({
+        GREETING: "hello",
+        MESSAGE: "",
+      });
+    });
+  });
 });
