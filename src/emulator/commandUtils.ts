@@ -527,11 +527,11 @@ const JAVA_VERSION_REGEX = /version "([1-9][0-9]*)/;
 const JAVA_HOME_REGEX = /^\s*java\.home\s*=\s*(.+)$/m;
 export const MIN_SUPPORTED_JAVA_MAJOR_VERSION = 25;
 export const JAVA_HINT =
-  `Please install a JDK at version ${MIN_SUPPORTED_JAVA_MAJOR_VERSION} or above ` +
+  `Please install JDK ${MIN_SUPPORTED_JAVA_MAJOR_VERSION} or later ` +
   `(e.g. from https://jdk.java.net) and make sure \`java\` is on your system PATH.`;
 export const JAVA_DEPRECATION_WARNING =
-  `firebase-tools no longer supports Java version before ${MIN_SUPPORTED_JAVA_MAJOR_VERSION}. ` +
-  `Please install a JDK at version ${MIN_SUPPORTED_JAVA_MAJOR_VERSION} or above (e.g. from https://jdk.java.net) to get a compatible runtime.`;
+  `firebase-tools no longer supports Java versions older than ${MIN_SUPPORTED_JAVA_MAJOR_VERSION}. ` +
+  `Please install JDK ${MIN_SUPPORTED_JAVA_MAJOR_VERSION} or later (e.g. from https://jdk.java.net) to get a compatible runtime.`;
 
 let resolvedJavaBinary: string | undefined;
 
