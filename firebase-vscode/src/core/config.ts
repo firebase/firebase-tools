@@ -1,4 +1,4 @@
-import { Disposable, FileSystemWatcher } from "vscode";
+import { FileSystemWatcher } from "vscode";
 import * as vscode from "vscode";
 import path from "path";
 import fs from "fs";
@@ -12,8 +12,11 @@ import { ValueOrError } from "../../common/messaging/protocol";
 import { firstWhereDefined, onChange } from "../utils/signal";
 import { Result, ResultError, ResultValue } from "../result";
 import { FirebaseConfig } from "../firebaseConfig";
-import { computed, effect } from "@preact/signals-react";
+import { batch, computed, effect } from "@preact/signals-react";
+import { debounce } from "../../../src/utils";
+import { pluginLogger } from "../logger-wrapper";
 
+const CONFIG_REFRESH_DELAY_MS = 100;
 const allFirebaseConfigsUris = globalSignal<Array<vscode.Uri>>([]);
 
 const selectedFirebaseConfigUri = globalSignal<vscode.Uri | undefined>(
@@ -170,26 +173,45 @@ async function registerFirebaseConfig(
   broker: ExtensionBrokerImpl,
 ) {
   const firebaseJsonPattern = "**/firebase.json";
-  allFirebaseConfigsUris.value = await findFiles(firebaseJsonPattern);
+  const ws = workspace.value;
+  const configWatcher = ws.createFileSystemWatcher(firebaseJsonPattern);
+  let revision = 0;
 
-  const configWatcher = await _createWatcher(firebaseJsonPattern);
-  // Track the URI of any firebase.json in the project.
-  if (configWatcher) {
-    context.subscriptions.push(configWatcher);
-
-    // We don't listen to changes here, as we'll only watch the selected config.
-    configWatcher.onDidCreate((addedUri) => {
-      allFirebaseConfigsUris.value = [
-        ...allFirebaseConfigsUris.value,
-        addedUri,
-      ];
-    });
-    configWatcher.onDidDelete((deletedUri) => {
-      allFirebaseConfigsUris.value = allFirebaseConfigsUris.value.filter(
-        (uri) => uri.fsPath !== deletedUri.fsPath,
-      );
+  async function refresh(version: number) {
+    // An explicit exclude glob would replace VS Code's folder-specific files.exclude rules.
+    const files = await ws.findFiles(firebaseJsonPattern);
+    if (version !== revision) {
+      return;
+    }
+    const configs = files.filter((uri) => !inNodeModules(uri));
+    const selected = selectedFirebaseConfigUri.peek();
+    batch(() => {
+      allFirebaseConfigsUris.value = configs;
+      if (!configs.some((uri) => uri.fsPath === selected?.fsPath)) {
+        selectedFirebaseConfigUri.value = defaultConfigUri(configs);
+      }
     });
   }
+
+  const scheduleRefresh = debounce((version: number) => {
+    if (version === revision) {
+      void refresh(version).catch((err) =>
+        pluginLogger.error("Failed to refresh Firebase configs:", err),
+      );
+    }
+  }, CONFIG_REFRESH_DELAY_MS);
+  function onConfigListChange(uri: vscode.Uri) {
+    if (!inNodeModules(uri)) {
+      scheduleRefresh(++revision);
+    }
+  }
+
+  context.subscriptions.push(
+    configWatcher,
+    configWatcher.onDidCreate(onConfigListChange),
+    configWatcher.onDidDelete(onConfigListChange),
+    { dispose: () => revision++ },
+  );
 
   context.subscriptions.push({
     dispose: onChange(firebaseConfig, () => notifyFirebaseConfig(broker)),
@@ -197,42 +219,8 @@ async function registerFirebaseConfig(
 
   context.subscriptions.push({
     dispose: effect(() => {
-      const configUri = selectedFirebaseConfigUri.value;
-      // We watch all config URIs before selecting one, so that when deleting the selected
-      // config, the effect runs again and selects a new one.
-      const allConfigUris = allFirebaseConfigsUris.value;
-      if (configUri && fs.existsSync(configUri.fsPath)) {
-        return;
-      }
-
-      const root = getConfigPath();
-      selectedFirebaseConfigUri.value =
-        allConfigUris.find((uri) => path.dirname(uri.fsPath) === root) ??
-        allConfigUris[0];
-    }),
-  });
-
-  let disposable: Disposable | undefined;
-  context.subscriptions.push({ dispose: () => disposable?.dispose() });
-  context.subscriptions.push({
-    dispose: effect(() => {
-      disposable?.dispose();
-      disposable = undefined;
-      firebaseRC.value = undefined;
-
-      const configUri = selectedFirebaseConfigUri.value;
-      if (!configUri) {
-        return;
-      }
-
-      disposable = configWatcher?.onDidChange((uri) => {
-        // ignore changes from firebase.json files that are not the selected one
-        if (uri.fsPath !== configUri.fsPath) {
-          firebaseConfig.value = _readFirebaseConfig(configUri);
-        }
-      });
-
-      firebaseConfig.value = _readFirebaseConfig(configUri);
+      const uri = selectedFirebaseConfigUri.value;
+      firebaseConfig.value = uri ? _readFirebaseConfig(uri) : undefined;
     }),
   });
 
@@ -253,11 +241,16 @@ async function registerFirebaseConfig(
   });
   context.subscriptions.push({
     dispose: broker.on("selectFirebaseConfig", (uri) => {
-      selectedFirebaseConfigUri.value = allFirebaseConfigsUris.value.find(
+      const match = allFirebaseConfigsUris.value.find(
         (u) => displayStringForUri(u) === uri,
       );
+      if (match) {
+        selectedFirebaseConfigUri.value = match;
+      }
     }),
   });
+
+  await refresh(revision);
 }
 
 export async function registerConfig(
@@ -271,9 +264,10 @@ export async function registerConfig(
     }),
   });
 
-  // Register configs before RC as the path to RC depends on the path to configs.
-  await registerFirebaseConfig(context, broker);
-  await registerRc(context, broker);
+  await Promise.all([
+    registerFirebaseConfig(context, broker),
+    registerRc(context, broker),
+  ]);
 }
 
 /** @internal */
@@ -327,8 +321,40 @@ export async function _createWatcher(
   );
 }
 
-async function findFiles(file: string) {
-  return workspace.value.findFiles(file, "**/node_modules");
+function inNodeModules(uri: vscode.Uri): boolean {
+  return workspace.value
+    .asRelativePath(uri, false)
+    .split(/[\\/]/)
+    .includes("node_modules");
+}
+
+function defaultConfigUri(uris: readonly vscode.Uri[]): vscode.Uri | undefined {
+  if (uris.length < 2) {
+    return uris[0];
+  }
+  const root = getConfigPath();
+  const preferred = uris.find((uri) => path.dirname(uri.fsPath) === root);
+  if (preferred) {
+    return preferred;
+  }
+
+  const ws = workspace.value;
+  const candidates = uris.map((uri) => {
+    const parts = ws.asRelativePath(uri, false).split(/[\\/]/);
+    return {
+      uri,
+      depth: parts.length - 1,
+      folder: ws.getWorkspaceFolder(uri)?.index ?? Number.MAX_SAFE_INTEGER,
+      relative: parts.join("/"),
+    };
+  });
+  candidates.sort(
+    (a, b) =>
+      a.depth - b.depth ||
+      a.folder - b.folder ||
+      (a.relative < b.relative ? -1 : a.relative > b.relative ? 1 : 0),
+  );
+  return candidates[0]?.uri;
 }
 
 export function getRootFolders() {
