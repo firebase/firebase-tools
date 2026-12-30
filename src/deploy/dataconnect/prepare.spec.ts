@@ -13,6 +13,8 @@ import * as schemaMigration from "../../dataconnect/schemaMigration";
 import * as provisionCloudSql from "../../dataconnect/provisionCloudSql";
 import * as cloudbilling from "../../gcp/cloudbilling";
 import { FirebaseError } from "../../error";
+import { DeployOptions } from "../";
+import { ServiceInfo } from "../../dataconnect/types";
 
 describe("dataconnect prepare", () => {
   let sandbox: sinon.SinonSandbox;
@@ -125,6 +127,87 @@ describe("dataconnect prepare", () => {
       await prepare.default(context, options);
       expect(diffSchemaStub.calledOnce).to.be.true;
       expect(setupCloudSqlStub.calledOnce).to.be.true;
+    });
+
+    it("should skip SQL diff preview and still check Cloud SQL when service is not yet deployed (404)", async () => {
+      const serviceInfos: ServiceInfo[] = [
+        {
+          sourceDirectory: "dataconnect",
+          connectorInfo: [],
+          schemas: [
+            {
+              name: "projects/p/locations/l/services/s/schemas/main",
+              datasources: [
+                {
+                  postgresql: {
+                    cloudSql: { instance: "projects/p/locations/l/instances/i" },
+                    database: "db",
+                  },
+                },
+              ],
+              source: {},
+            },
+          ],
+          serviceName: "projects/p/locations/l/services/s",
+          deploymentMetadata: {},
+          dataConnectYaml: {
+            specVersion: "v1",
+            serviceId: "s",
+            location: "l",
+            connectorDirs: [],
+            schema: {
+              source: "./schema",
+              datasource: {
+                postgresql: {
+                  database: "db",
+                  cloudSql: { instanceId: "i" },
+                  schemaValidation: "STRICT",
+                },
+              },
+            },
+          },
+        },
+      ];
+      loadAllStub.resolves(serviceInfos);
+      diffSchemaStub.rejects(new FirebaseError("service not found", { status: 404 }));
+      const context = {};
+      const options = { config: {}, dryRun: true } as DeployOptions;
+      await prepare.default(context, options);
+      expect(diffSchemaStub.calledOnce).to.be.true;
+      expect(setupCloudSqlStub.calledOnce).to.be.true;
+    });
+
+    it("should rethrow non-404 errors from diffSchema during dryRun", async () => {
+      const serviceInfos: ServiceInfo[] = [
+        {
+          sourceDirectory: "dataconnect",
+          connectorInfo: [],
+          schemas: [
+            {
+              name: "projects/p/locations/l/services/s/schemas/main",
+              datasources: [],
+              source: {},
+            },
+          ],
+          serviceName: "projects/p/locations/l/services/s",
+          deploymentMetadata: {},
+          dataConnectYaml: {
+            specVersion: "v1",
+            serviceId: "s",
+            location: "l",
+            connectorDirs: [],
+          },
+        },
+      ];
+      loadAllStub.resolves(serviceInfos);
+      diffSchemaStub.rejects(new FirebaseError("internal failure", { status: 500 }));
+      const context = {};
+      const options = { config: {}, dryRun: true } as DeployOptions;
+      await expect(prepare.default(context, options)).to.be.rejectedWith(
+        FirebaseError,
+        "internal failure",
+      );
+      expect(setupCloudSqlStub.notCalled).to.be.true;
     });
   });
 });

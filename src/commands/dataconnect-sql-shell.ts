@@ -14,7 +14,8 @@ import { getIAMUser } from "../gcp/cloudsql/connect";
 import * as cloudSqlAdminClient from "../gcp/cloudsql/cloudsqladmin";
 import { input } from "../prompt";
 import { logger } from "../logger";
-import { FirebaseError } from "../error";
+import { FirebaseError, getErrStatus } from "../error";
+import { cloudSqlInstanceNotFoundError } from "../dataconnect/errors";
 import { FBToolsAuthClient } from "../gcp/cloudsql/fbToolsAuthClient";
 import { confirmDangerousQuery, interactiveExecuteQuery } from "../gcp/cloudsql/interactive";
 import { mainSchema } from "../dataconnect/types";
@@ -106,7 +107,20 @@ export const command = new Command("dataconnect:sql:shell")
     );
     const { instanceId, databaseId, schemaName } = getIdentifiers(mainSchema(serviceInfo.schemas));
     const { user: username } = await getIAMUser(options);
-    const instance = await cloudSqlAdminClient.getInstance(projectId, instanceId);
+    let instance;
+    try {
+      instance = await cloudSqlAdminClient.getInstance(projectId, instanceId);
+    } catch (err: unknown) {
+      if (getErrStatus(err) === 404) {
+        throw cloudSqlInstanceNotFoundError({
+          instanceId,
+          projectId,
+          serviceName: serviceInfo.serviceName,
+          original: err,
+        });
+      }
+      throw err;
+    }
 
     // Setup the connection
     const connectionName = instance.connectionName;

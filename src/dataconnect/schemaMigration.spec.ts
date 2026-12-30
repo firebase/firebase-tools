@@ -5,11 +5,19 @@ import * as connect from "../gcp/cloudsql/connect";
 import * as cloudsqladmin from "../gcp/cloudsql/cloudsqladmin";
 import * as permissionsSetup from "../gcp/cloudsql/permissionsSetup";
 import { SchemaSetupStatus } from "../gcp/cloudsql/permissionsSetup";
-import { handleIncompatibleSchemaError } from "./schemaMigration";
+import {
+  diffSchema,
+  ensureServiceIsConnectedToCloudSql,
+  getIdentifiers,
+  handleIncompatibleSchemaError,
+  migrateSchema,
+  serviceNameFromSchema,
+  upsertSecondarySchema,
+} from "./schemaMigration";
 import { expect } from "chai";
-import { serviceNameFromSchema, getIdentifiers } from "./schemaMigration";
 import { Schema, IncompatibleSqlSchemaError } from "./types";
 import { Options } from "../options";
+import { FirebaseError } from "../error";
 
 describe("serviceNameFromSchema", () => {
   it("main schema", () => {
@@ -223,5 +231,161 @@ describe("handleIncompatibleSchemaError", () => {
 
     expect(executeSchemaMigrationStub).to.not.be.called;
     expect(executeSqlCmdsAsIamUserStub).to.not.be.called;
+  });
+});
+
+describe("404 handling in schemaMigration", () => {
+  const serviceName = "projects/my-proj/locations/us-central1/services/my-svc";
+  const instanceName = "projects/my-proj/locations/us-central1/instances/my-inst";
+  const mainTestSchema: Schema = {
+    name: `${serviceName}/schemas/main`,
+    datasources: [
+      {
+        postgresql: {
+          database: "fdcdb",
+          cloudSql: { instance: instanceName },
+        },
+      },
+    ],
+    source: { files: [] },
+  };
+  const testOptions = { project: "my-proj" } as Options;
+
+  afterEach(() => {
+    sinon.restore();
+  });
+
+  it("diffSchema translates HTTP 404 from upsertSchema into a friendly service-not-found error", async () => {
+    sinon.stub(client, "getSchema").resolves(undefined);
+    const raw404 = new FirebaseError("HTTP Error: 404, parent resource not found", { status: 404 });
+    sinon.stub(client, "upsertSchema").rejects(raw404);
+
+    let thrown: unknown;
+    try {
+      await diffSchema(testOptions, mainTestSchema);
+    } catch (err) {
+      thrown = err;
+    }
+
+    expect(thrown).to.be.instanceOf(FirebaseError);
+    const fbErr = thrown as FirebaseError;
+    expect(fbErr.status).to.equal(404);
+    expect(fbErr.original).to.equal(raw404);
+    expect(fbErr.message).to.include("SQL Connect service 'my-svc'");
+    expect(fbErr.message).to.include("firebase deploy --only dataconnect:my-svc");
+  });
+
+  it("diffSchema rethrows non-404 non-400 errors unchanged", async () => {
+    sinon.stub(client, "getSchema").resolves(undefined);
+    const raw500 = new FirebaseError("HTTP Error: 500, internal error", { status: 500 });
+    sinon.stub(client, "upsertSchema").rejects(raw500);
+
+    let thrown: unknown;
+    try {
+      await diffSchema(testOptions, mainTestSchema);
+    } catch (err) {
+      thrown = err;
+    }
+
+    expect(thrown).to.equal(raw500);
+  });
+
+  it("migrateSchema fails fast with service-not-found when validateOnly is true and service returns 404", async () => {
+    sinon.stub(client, "getSchema").resolves(undefined);
+    const raw404 = new FirebaseError("HTTP Error: 404, parent resource not found", { status: 404 });
+    sinon.stub(client, "upsertSchema").rejects(raw404);
+    const getInstanceStub = sinon.stub(cloudsqladmin, "getInstance");
+
+    let thrown: unknown;
+    try {
+      await migrateSchema({
+        options: testOptions,
+        schema: mainTestSchema,
+        validateOnly: true,
+      });
+    } catch (err) {
+      thrown = err;
+    }
+
+    expect(thrown).to.be.instanceOf(FirebaseError);
+    const fbErr = thrown as FirebaseError;
+    expect(fbErr.status).to.equal(404);
+    expect(fbErr.message).to.include("firebase deploy --only dataconnect:my-svc");
+    expect(getInstanceStub).to.not.be.called;
+  });
+
+  it("migrateSchema translates Cloud SQL getInstance 404 into a friendly instance-not-found error", async () => {
+    sinon.stub(client, "getSchema").resolves({
+      name: `${serviceName}/schemas/main`,
+      datasources: [
+        {
+          postgresql: {
+            database: "fdcdb",
+            ephemeral: false,
+            cloudSql: { instance: instanceName },
+          },
+        },
+      ],
+      source: { files: [] },
+    });
+    const raw404 = new FirebaseError("HTTP Error: 404, instance not found", { status: 404 });
+    sinon.stub(cloudsqladmin, "getInstance").rejects(raw404);
+
+    let thrown: unknown;
+    try {
+      await migrateSchema({
+        options: testOptions,
+        schema: mainTestSchema,
+        validateOnly: true,
+      });
+    } catch (err) {
+      thrown = err;
+    }
+
+    expect(thrown).to.be.instanceOf(FirebaseError);
+    const fbErr = thrown as FirebaseError;
+    expect(fbErr.status).to.equal(404);
+    expect(fbErr.original).to.equal(raw404);
+    expect(fbErr.message).to.include("Cloud SQL instance 'my-inst' was not found");
+  });
+
+  it("ensureServiceIsConnectedToCloudSql keeps swallowing 404 when failOnServiceNotFound is false", async () => {
+    sinon.stub(client, "getSchema").resolves(undefined);
+    sinon
+      .stub(client, "upsertSchema")
+      .rejects(new FirebaseError("HTTP Error: 404, parent resource not found", { status: 404 }));
+
+    await ensureServiceIsConnectedToCloudSql(
+      serviceName,
+      instanceName,
+      "fdcdb",
+      true,
+      "public",
+      false,
+    );
+  });
+
+  it("upsertSecondarySchema translates HTTP 404 into a friendly service-not-found error", async () => {
+    const raw404 = new FirebaseError("HTTP Error: 404, parent resource not found", { status: 404 });
+    sinon.stub(client, "upsertSchema").rejects(raw404);
+
+    let thrown: unknown;
+    try {
+      await upsertSecondarySchema({
+        options: testOptions,
+        schema: {
+          name: `${serviceName}/schemas/secondary`,
+          datasources: [],
+          source: { files: [] },
+        },
+      });
+    } catch (err) {
+      thrown = err;
+    }
+
+    expect(thrown).to.be.instanceOf(FirebaseError);
+    const fbErr = thrown as FirebaseError;
+    expect(fbErr.status).to.equal(404);
+    expect(fbErr.message).to.include("firebase deploy --only dataconnect:my-svc");
   });
 });

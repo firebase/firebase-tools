@@ -12,7 +12,7 @@ import { requireTosAcceptance } from "../../requireTosAcceptance";
 import { DATA_CONNECT_TOS_ID } from "../../gcp/firedata";
 import { setupCloudSql } from "../../dataconnect/provisionCloudSql";
 import { parseServiceName } from "../../dataconnect/names";
-import { FirebaseError } from "../../error";
+import { FirebaseError, getErrStatus } from "../../error";
 import { mainSchema, requiresVector } from "../../dataconnect/types";
 import { diffSchema } from "../../dataconnect/schemaMigration";
 import { checkBillingEnabled } from "../../gcp/cloudbilling";
@@ -61,11 +61,22 @@ export default async function (context: Context, options: DeployOptions): Promis
   utils.logLabeledBullet("dataconnect", `Successfully compiled schema and connectors`);
   if (options.dryRun) {
     for (const si of serviceInfos) {
-      await diffSchema(
-        options,
-        mainSchema(si.schemas),
-        si.dataConnectYaml.schema?.datasource?.postgresql?.schemaValidation,
-      );
+      try {
+        await diffSchema(
+          options,
+          mainSchema(si.schemas),
+          si.dataConnectYaml.schema?.datasource?.postgresql?.schemaValidation,
+        );
+      } catch (err: unknown) {
+        if (getErrStatus(err) === 404) {
+          utils.logLabeledBullet(
+            "dataconnect",
+            `SQL Connect service ${clc.bold(si.dataConnectYaml.serviceId)} has not been deployed yet; skipping SQL schema diff preview.`,
+          );
+          continue;
+        }
+        throw err;
+      }
     }
     utils.logLabeledBullet("dataconnect", "Checking for CloudSQL resources...");
     await Promise.all(

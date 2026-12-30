@@ -24,7 +24,7 @@ import { logger } from "../logger";
 import { Schema } from "./types";
 import { DeployStats } from "../deploy/dataconnect/context";
 import { Options } from "../options";
-import { FirebaseError } from "../error";
+import { FirebaseError, getErrMsg, getErrStatus } from "../error";
 import { logLabeledBullet, logLabeledWarning, logLabeledSuccess } from "../utils";
 import { iamUserIsCSQLAdmin } from "../gcp/cloudsql/cloudsqladmin";
 import * as cloudSqlAdminClient from "../gcp/cloudsql/cloudsqladmin";
@@ -33,12 +33,14 @@ import { cloudSQLBeingCreated } from "./provisionCloudSql";
 import { requireAuth } from "../requireAuth";
 import { checkBillingEnabled } from "../gcp/cloudbilling";
 
-async function setupSchemaIfNecessary(
-  instanceId: string,
-  databaseId: string,
-  schemaName: string,
-  options: Options,
-): Promise<SchemaSetupStatus.GreenField | SchemaSetupStatus.BrownField> {
+async function setupSchemaIfNecessary(args: {
+  instanceId: string;
+  databaseId: string;
+  schemaName: string;
+  serviceName: string;
+  options: Options;
+}): Promise<SchemaSetupStatus.GreenField | SchemaSetupStatus.BrownField> {
+  const { instanceId, databaseId, schemaName, serviceName, options } = args;
   try {
     await setupIAMUsers(instanceId, options);
     const schemaInfo = await getSchemaMetadata(instanceId, databaseId, schemaName, options);
@@ -62,9 +64,17 @@ async function setupSchemaIfNecessary(
       default:
         throw new FirebaseError(`Unexpected schema setup status: ${schemaInfo.setupStatus}`);
     }
-  } catch (err: any) {
+  } catch (err: unknown) {
+    if (getErrStatus(err) === 404) {
+      throw errors.cloudSqlInstanceNotFoundError({
+        instanceId,
+        projectId: needProjectId(options),
+        serviceName,
+        original: err,
+      });
+    }
     throw new FirebaseError(
-      `Cannot setup Postgres SQL permissions of Cloud SQL database ${instanceId}:${databaseId}\n${err}`,
+      `Cannot setup Postgres SQL permissions of Cloud SQL database ${instanceId}:${databaseId}\n${getErrMsg(err)}`,
     );
   }
 }
@@ -93,6 +103,9 @@ export async function diffSchema(
     await upsertSchema(schema, /** validateOnly=*/ true);
     displayNoSchemaDiff(instanceId, databaseId, validationMode);
   } catch (err: any) {
+    if (getErrStatus(err) === 404) {
+      throw errors.serviceNotFoundError(serviceName, err);
+    }
     if (err?.status !== 400) {
       throw err;
     }
@@ -129,6 +142,9 @@ export async function diffSchema(
     await upsertSchema(schema, /** validateOnly=*/ true);
     displayNoSchemaDiff(instanceId, databaseId, validationMode);
   } catch (err: any) {
+    if (getErrStatus(err) === 404) {
+      throw errors.serviceNotFoundError(serviceName, err);
+    }
     if (err?.status !== 400) {
       throw err;
     }
@@ -172,10 +188,24 @@ export async function migrateSchema(args: {
     databaseId,
     /* linkIfNotConnected=*/ true,
     schemaName,
+    /* failOnServiceNotFound=*/ validateOnly,
   );
 
   // Check if Cloud SQL instance is still being created.
-  const existingInstance = await cloudSqlAdminClient.getInstance(projectId, instanceId);
+  let existingInstance;
+  try {
+    existingInstance = await cloudSqlAdminClient.getInstance(projectId, instanceId);
+  } catch (err: unknown) {
+    if (getErrStatus(err) === 404) {
+      throw errors.cloudSqlInstanceNotFoundError({
+        instanceId,
+        projectId,
+        serviceName,
+        original: err,
+      });
+    }
+    throw err;
+  }
   if (existingInstance.state === "PENDING_CREATE") {
     if (stats) {
       stats.numSchemaSkippedDueToPendingCreate++;
@@ -200,13 +230,16 @@ export async function migrateSchema(args: {
   }
 
   // Make sure database is setup.
-  await setupSchemaIfNecessary(instanceId, databaseId, schemaName, options);
+  await setupSchemaIfNecessary({ instanceId, databaseId, schemaName, serviceName, options });
 
   let diffs: Diff[] = [];
   try {
     await upsertSchema(schema, validateOnly);
     displayNoSchemaDiff(instanceId, databaseId, validationMode);
   } catch (err: any) {
+    if (getErrStatus(err) === 404) {
+      throw errors.serviceNotFoundError(serviceName, err);
+    }
     if (err?.status !== 400) {
       throw err;
     }
@@ -274,6 +307,9 @@ export async function migrateSchema(args: {
     try {
       await upsertSchema(schema, validateOnly);
     } catch (err: any) {
+      if (getErrStatus(err) === 404) {
+        throw errors.serviceNotFoundError(serviceName, err);
+      }
       if (err.status !== 400) {
         throw err;
       }
@@ -324,6 +360,9 @@ export async function upsertSecondarySchema(args: {
   try {
     await upsertSchema(schema, false);
   } catch (err: any) {
+    if (getErrStatus(err) === 404) {
+      throw errors.serviceNotFoundError(serviceName, err);
+    }
     if (err?.status !== 400) {
       throw err;
     }
@@ -368,12 +407,13 @@ export async function grantRoleToUserInSchema(options: Options, schema: Schema) 
   );
 
   // Make sure we have the right setup for the requested role grant.
-  const schemaSetupStatus = await setupSchemaIfNecessary(
+  const schemaSetupStatus = await setupSchemaIfNecessary({
     instanceId,
     databaseId,
     schemaName,
+    serviceName,
     options,
-  );
+  });
 
   // Edge case: we can't grant firebase owner unless database is greenfield.
   if (schemaSetupStatus !== SchemaSetupStatus.GreenField && role === "owner") {
@@ -679,6 +719,7 @@ export async function ensureServiceIsConnectedToCloudSql(
   databaseId: string,
   linkIfNotConnected: boolean,
   schemaName?: string,
+  failOnServiceNotFound = false,
 ): Promise<void> {
   // Fetch the full schema without a field mask: it may be sent back in an upsert below, and a
   // partial resource would clear any fields the mask omitted.
@@ -760,6 +801,9 @@ export async function ensureServiceIsConnectedToCloudSql(
     postgresql.cloudSql = { instance: instanceName };
     await upsertSchema(currentSchema, /** validateOnly=*/ false);
   } catch (err: any) {
+    if (failOnServiceNotFound && getErrStatus(err) === 404) {
+      throw errors.serviceNotFoundError(serviceName, err);
+    }
     if (err?.status >= 500) {
       throw err;
     }

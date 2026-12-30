@@ -9,7 +9,8 @@ import { Client } from "../apiv2";
 import { DATACONNECT_API_VERSION, executeGraphQL } from "../dataconnect/dataplaneClient";
 import { dataconnectDataplaneClient } from "../dataconnect/dataplaneClient";
 import { isGraphqlName } from "../dataconnect/names";
-import { FirebaseError } from "../error";
+import { FirebaseError, getErrStatus } from "../error";
+import { serviceNotFoundError } from "../dataconnect/errors";
 import { statSync } from "node:fs";
 import { isGraphQLResponse, isGraphQLResponseError, ServiceInfo } from "../dataconnect/types";
 import { EmulatorHub } from "../emulator/hub";
@@ -149,6 +150,9 @@ export const command = new Command("dataconnect:execute [file] [operationName]")
         }
       }
       if (err) {
+        if (!emulatorHost && getErrStatus(err) === 404) {
+          throw serviceNotFoundError(serviceName, err);
+        }
         throw err;
       }
 

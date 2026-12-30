@@ -1,7 +1,8 @@
 import { Command } from "../command";
 import { Options } from "../options";
 import { needProjectId } from "../projectUtils";
-import { FirebaseError } from "../error";
+import { FirebaseError, getErrStatus } from "../error";
+import { cloudSqlInstanceNotFoundError } from "../dataconnect/errors";
 import { requireAuth } from "../requireAuth";
 import { requirePermissions } from "../requirePermissions";
 import { ensureApis } from "../dataconnect/ensureApis";
@@ -56,8 +57,20 @@ export const command = new Command("dataconnect:sql:setup")
     );
 
     // Setup the IAM user for the current identity.
-    await setupIAMUsers(instanceId, options);
+    try {
+      await setupIAMUsers(instanceId, options);
 
-    const schemaInfo = await getSchemaMetadata(instanceId, databaseId, schemaName, options);
-    await setupSQLPermissions(instanceId, databaseId, schemaInfo, options);
+      const schemaInfo = await getSchemaMetadata(instanceId, databaseId, schemaName, options);
+      await setupSQLPermissions(instanceId, databaseId, schemaInfo, options);
+    } catch (err: unknown) {
+      if (getErrStatus(err) === 404) {
+        throw cloudSqlInstanceNotFoundError({
+          instanceId,
+          projectId,
+          serviceName,
+          original: err,
+        });
+      }
+      throw err;
+    }
   });
