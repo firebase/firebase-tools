@@ -104,7 +104,8 @@
     "exclude": [
       "src/**/*.spec.*",
       "src/**/testing/**/*",
-      "src/test/**/*"
+      "src/test/**/*",
+      "standalone/**/*"
     ]
   },
   "dependencies": {
