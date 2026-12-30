@@ -10,4 +10,6 @@
 - Fixed Auth Emulator removing `email` and `emailVerified` from a user when unlinking the `password` provider. (#10517)
 - Fixed Auth Emulator `signInWithIdp` to return `oauthTokenSecret` for Twitter sign-ins so `TwitterAuthProvider.credentialFromResult` returns a valid credential. (#6339)
 - Fixed SQL Connect (Data Connect) emulator export failing with `ENOENT` when run from a subdirectory of the project root. (#8612)
+- Fixed an unhandled promise rejection during Firebase Hosting deploy when hashing files fails (for example, on broken symlinks). (#1670)
+- Fixed the `firebase_deploy` MCP tool failing for Hosting configs with no `site`, and reporting success when `only` matched nothing to deploy. (#11858)
 - Fixed the `realtimedatabase_get_data` and `realtimedatabase_set_data` MCP tools failing when `databaseUrl` is omitted, including for default instances outside us-central1. (#11673)
