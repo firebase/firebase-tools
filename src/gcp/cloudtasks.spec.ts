@@ -6,6 +6,8 @@ import * as backend from "../deploy/functions/backend";
 import { FirebaseError } from "../error";
 import * as cloudtasks from "./cloudtasks";
 import * as proto from "./proto";
+import * as api from "../api";
+import nock from "../test/helpers/nock";
 
 describe("CloudTasks", () => {
   let ct: sinon.SinonStubbedInstance<typeof cloudtasks>;
@@ -32,6 +34,72 @@ describe("CloudTasks", () => {
 
   afterEach(() => {
     sinon.verifyAndRestore();
+  });
+
+  describe("listQueues", () => {
+    const API_VERSION = "v2";
+
+    beforeEach(() => {
+      ct.listQueues.restore();
+    });
+
+    afterEach(() => {
+      nock.cleanAll();
+    });
+
+    it("follows nextPageToken until every page is read", async () => {
+      const queue1: cloudtasks.Queue = {
+        name: "projects/test-project/locations/us-east1/queues/queue-1",
+        state: "RUNNING",
+      };
+      const queue2: cloudtasks.Queue = {
+        name: "projects/test-project/locations/us-east1/queues/queue-2",
+        state: "PAUSED",
+      };
+      nock(api.cloudTasksOrigin())
+        .get(`/${API_VERSION}/projects/test-project/locations/us-east1/queues`)
+        .reply(200, { queues: [queue1], nextPageToken: "page2" });
+      nock(api.cloudTasksOrigin())
+        .get(`/${API_VERSION}/projects/test-project/locations/us-east1/queues`)
+        .query({ pageToken: "page2" })
+        .reply(200, { queues: [queue2] });
+
+      expect(await cloudtasks.listQueues("test-project", "us-east1")).to.deep.equal([
+        queue1,
+        queue2,
+      ]);
+      expect(nock.isDone()).to.be.true;
+    });
+
+    it("returns an empty array when queues is omitted", async () => {
+      nock(api.cloudTasksOrigin())
+        .get(`/${API_VERSION}/projects/test-project/locations/us-east1/queues`)
+        .reply(200, {});
+
+      expect(await cloudtasks.listQueues("test-project", "us-east1")).to.deep.equal([]);
+      expect(nock.isDone()).to.be.true;
+    });
+
+    it("wraps HTTP errors referencing Cloud Tasks queues", async () => {
+      nock(api.cloudTasksOrigin())
+        .get(`/${API_VERSION}/projects/test-project/locations/us-east1/queues`)
+        .reply(500, { error: { message: "Internal error" } });
+
+      let caught: unknown;
+      try {
+        await cloudtasks.listQueues("test-project", "us-east1");
+      } catch (err: unknown) {
+        caught = err;
+      }
+
+      expect(caught).to.be.instanceOf(FirebaseError);
+      const fbErr = caught as FirebaseError;
+      expect(fbErr.message).to.include("Failed to list Cloud Tasks queues for test-project");
+      expect(fbErr.status).to.equal(500);
+      expect(fbErr.exit).to.equal(2);
+      expect(fbErr.context).to.exist;
+      expect(nock.isDone()).to.be.true;
+    });
   });
 
   describe("isValidQueueId", () => {

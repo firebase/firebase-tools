@@ -5,6 +5,7 @@ import { cloudTasksOrigin } from "../api";
 import * as iam from "./iam";
 import * as backend from "../deploy/functions/backend";
 import { nullsafeVisitor } from "../functional";
+import { FirebaseError } from "../error";
 
 const API_VERSION = "v2";
 
@@ -75,6 +76,38 @@ export const DEFAULT_SETTINGS: Omit<Queue, "name"> = {
     minBackoff: "0.100s",
   },
 };
+
+interface ListQueuesResponse {
+  queues?: Queue[];
+  nextPageToken?: string;
+}
+
+/**
+ * Lists all Cloud Tasks queues for a specific project and region.
+ */
+export async function listQueues(projectId: string, region: string): Promise<Queue[]> {
+  const queues: Queue[] = [];
+  let pageToken: string | undefined;
+  try {
+    do {
+      const queryParams: Record<string, string> = pageToken ? { pageToken } : {};
+      const res = await client.get<ListQueuesResponse>(
+        `/projects/${projectId}/locations/${region}/queues`,
+        { queryParams },
+      );
+      queues.push(...(res.body?.queues ?? []));
+      pageToken = res.body?.nextPageToken;
+    } while (pageToken);
+    return queues;
+  } catch (err: unknown) {
+    throw new FirebaseError(`Failed to list Cloud Tasks queues for ${projectId}: ${err}`, {
+      original: err as Error,
+      status: err instanceof FirebaseError ? err.status : undefined,
+      context: err instanceof FirebaseError ? err.context : undefined,
+      exit: err instanceof FirebaseError ? err.exit : undefined,
+    });
+  }
+}
 
 /** Create a Queue that matches the spec. */
 export async function createQueue(queue: Queue): Promise<Queue> {
