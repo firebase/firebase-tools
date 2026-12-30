@@ -15,8 +15,8 @@ describe("firebase deploy --only extensions", () => {
     cli = new CLIProcess("default", __dirname);
   });
 
-  after(() => {
-    cli.stop();
+  after(async () => {
+    await cli.stop();
   });
 
   it("should have deployed the expected extensions", async function (this) {

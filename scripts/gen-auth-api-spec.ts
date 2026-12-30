@@ -878,5 +878,8 @@ function sortKeys<T>(obj: T): T {
 }
 
 if (module.parent === null) {
-  main();
+  main().catch((err: unknown) => {
+    console.error(err);
+    process.exit(1);
+  });
 }
