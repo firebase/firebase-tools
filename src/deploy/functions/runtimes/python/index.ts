@@ -86,6 +86,69 @@ export function getPythonBinary(
   assertExhaustive(runtime, `Unhandled python runtime ${runtime as string}`);
 }
 
+/** Returns the "major.minor" Python version a runtime name such as "python310" encodes. */
+export function getExpectedPythonVersion(
+  runtime: supported.Runtime & supported.RuntimeOf<"python">,
+): string | undefined {
+  const match = /^python(\d)(\d+)$/.exec(runtime);
+  if (!match) {
+    return undefined;
+  }
+  return `${match[1]}.${match[2]}`;
+}
+
+/** Returns the "major.minor" Python version recorded in the venv's pyvenv.cfg, if readable. */
+export function getVenvPythonVersion(sourceDir: string, venvDir: string): string | undefined {
+  let contents: string;
+  try {
+    contents = fs.readFileSync(path.join(sourceDir, venvDir, "pyvenv.cfg"), "utf8");
+  } catch {
+    return undefined;
+  }
+  const match = /^version(?:_info)?\s*=\s*(\d+)\.(\d+)/m.exec(contents);
+  if (!match) {
+    return undefined;
+  }
+  return `${match[1]}.${match[2]}`;
+}
+
+/**
+ * Builds the error shown when the venv was created with Python `actual` but the
+ * runtime expects `expected`.
+ */
+export function buildVersionMismatchMessage(
+  runtime: supported.Runtime & supported.RuntimeOf<"python">,
+  actual: string,
+  expected: string,
+  sourceDir: string,
+  platform: NodeJS.Platform = process.platform,
+  now: Date = new Date(),
+): string {
+  // Windows: the py launcher is optional (absent for Store, MSYS2 and conda installs), and
+  // Windows PowerShell 5.1 has no `&&`, so the two steps are given separately.
+  const recreateInstruction =
+    platform === "win32"
+      ? `run 'python -m venv --clear ${DEFAULT_VENV_DIR}' using a Python ${expected} interpreter ` +
+        `(or 'py -${expected} -m venv --clear ${DEFAULT_VENV_DIR}' if the Python launcher is installed), ` +
+        `then '${DEFAULT_VENV_DIR}\\Scripts\\python -m pip install -r requirements.txt',`
+      : `run 'python${expected} -m venv --clear ${DEFAULT_VENV_DIR} && ${DEFAULT_VENV_DIR}/bin/python -m pip install -r requirements.txt'`;
+  const message =
+    `Python version mismatch: the virtual environment at "${path.join(sourceDir, DEFAULT_VENV_DIR)}" ` +
+    `was created with Python ${actual}, but the functions runtime is Python ${expected} ("${runtime}"). ` +
+    `To recreate it, ${recreateInstruction} in "${sourceDir}"`;
+  const actualRuntime = `python${actual.replace(".", "")}`;
+  if (
+    supported.isRuntime(actualRuntime) &&
+    new Date(supported.RUNTIMES[actualRuntime].deprecationDate) > now
+  ) {
+    return (
+      message +
+      `, or set "runtime": "${actualRuntime}" in firebase.json to use the Python version already installed.`
+    );
+  }
+  return message + ".";
+}
+
 export class Delegate implements runtimes.RuntimeDelegate {
   public readonly language = "python";
   constructor(
@@ -133,6 +196,10 @@ export class Delegate implements runtimes.RuntimeDelegate {
       });
       this._modulesDir = out.trim();
       if (this._modulesDir === "") {
+        const versionMismatch = this.checkVenvPythonVersionMismatch();
+        if (versionMismatch) {
+          throw new FirebaseError(versionMismatch);
+        }
         if (stderr.includes("venv") && stderr.includes("activate")) {
           throw new FirebaseError(
             "Failed to find location of Firebase Functions SDK: Missing virtual environment at venv directory. " +
@@ -153,6 +220,15 @@ export class Delegate implements runtimes.RuntimeDelegate {
 
   getPythonBinary(): string {
     return getPythonBinary(this.runtime);
+  }
+
+  private checkVenvPythonVersionMismatch(): string | undefined {
+    const expected = getExpectedPythonVersion(this.runtime);
+    const actual = getVenvPythonVersion(this.sourceDir, DEFAULT_VENV_DIR);
+    if (!expected || !actual || expected === actual) {
+      return undefined;
+    }
+    return buildVersionMismatchMessage(this.runtime, actual, expected, this.sourceDir);
   }
 
   validate(): Promise<void> {
