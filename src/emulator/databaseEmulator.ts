@@ -152,7 +152,7 @@ export class DatabaseEmulator implements EmulatorInstance {
             this.importedNamespaces.push(ns);
             resolve();
           } else {
-            this.logger.log("DEBUG", "Database import failed: " + response.statusCode);
+            this.logger.log("DEBUG", `Database import failed: ${String(response.statusCode)}`);
             response
               .on("data", (d) => {
                 this.logger.log("DEBUG", d.toString());

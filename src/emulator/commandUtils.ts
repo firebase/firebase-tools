@@ -328,7 +328,7 @@ function processKillSignal(
         }
         logger.info(`\n${emulatorsTable}\n\nTo force them to exit run:\n`);
         if (process.platform === "win32") {
-          logger.info(clc.bold(`TASKKILL ${pids.map((pid) => "/PID " + pid).join(" ")} /T\n`));
+          logger.info(clc.bold(`TASKKILL ${pids.map((pid) => `/PID ${pid}`).join(" ")} /T\n`));
         } else {
           logger.info(clc.bold(`kill ${pids.join(" ")}\n`));
         }

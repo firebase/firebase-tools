@@ -71,7 +71,7 @@ function startServer(options: any, config: any, port: number, init: TemplateServ
     },
   }).listen(() => {
     const siteName = config.target || config.site;
-    const label = siteName ? "hosting[" + siteName + "]" : "hosting";
+    const label = siteName ? `hosting[${String(siteName)}]` : "hosting";
 
     if (config.public && config.public !== ".") {
       logger.logLabeled("BULLET", label, "Serving hosting files from: " + clc.bold(config.public));
@@ -79,7 +79,7 @@ function startServer(options: any, config: any, port: number, init: TemplateServ
     logger.logLabeled(
       "SUCCESS",
       label,
-      "Local server: " + clc.underline(clc.bold("http://" + options.host + ":" + port)),
+      "Local server: " + clc.underline(clc.bold(`http://${String(options.host)}:${port}`)),
     );
   });
 
@@ -132,7 +132,7 @@ export async function start(options: any): Promise<{ ports: number[] }> {
   const assignedPorts = new Set<number>([5001]);
   for (let i = 0; i < configs.length; i++) {
     // skip over the functions emulator ports to avoid breaking changes
-    let port = i === 0 ? options.port : options.port + 4 + i;
+    let port = i === 0 ? options.port : Number(options.port) + 4 + i;
     while (assignedPorts.has(port) || !(await availablePort(options.host, port))) {
       port += 1;
     }
