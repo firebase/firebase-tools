@@ -99,6 +99,50 @@ describe("DatabaseImporter", () => {
     expect(nock.isDone()).to.be.true;
   });
 
+  it("writes lists with null items", async () => {
+    const data = { questions: [null, { text: "First?" }], title: "Quiz" };
+    nock("https://test-db.firebaseio.com").get("/foo.json?shallow=true").reply(200);
+    nock("https://test-db.firebaseio.com").patch("/foo.json", JSON.stringify(data)).reply(200);
+    const importer = new DatabaseImporter(
+      dbUrl,
+      utils.stringToStream(JSON.stringify(data))!,
+      /* importPath= */ "/",
+      payloadSize,
+      concurrencyLimit,
+    );
+
+    const responses = await importer.execute();
+
+    expect(responses).to.have.length(1);
+    expect(nock.isDone()).to.be.true;
+  });
+
+  it("writes null as object", async () => {
+    const data = { questions: [null, { text: "First?" }], title: "Quiz" };
+    nock("https://test-db.firebaseio.com").get("/foo.json?shallow=true").reply(200);
+    nock("https://test-db.firebaseio.com")
+      .patch("/foo/questions.json", JSON.stringify({ "0": null }))
+      .reply(200);
+    nock("https://test-db.firebaseio.com")
+      .patch("/foo/questions/1.json", JSON.stringify({ text: "First?" }))
+      .reply(200);
+    nock("https://test-db.firebaseio.com")
+      .patch("/foo.json", JSON.stringify({ title: "Quiz" }))
+      .reply(200);
+    const importer = new DatabaseImporter(
+      dbUrl,
+      utils.stringToStream(JSON.stringify(data))!,
+      /* importPath= */ "/",
+      /* payloadSize= */ 30,
+      concurrencyLimit,
+    );
+
+    const responses = await importer.execute();
+
+    expect(responses).to.have.length(3);
+    expect(nock.isDone()).to.be.true;
+  });
+
   it("imports from data path", async () => {
     nock("https://test-db.firebaseio.com").get("/foo.json?shallow=true").reply(200);
     nock("https://test-db.firebaseio.com")
