@@ -115,7 +115,10 @@ describe("firebase deploy", function (this) {
   }
 
   before(async () => {
-    expect(FIREBASE_PROJECT).to.not.be.empty;
+    expect(
+      FIREBASE_PROJECT,
+      "GCLOUD_PROJECT env var must be set (see scripts/functions-deploy-tests/README.md).",
+    ).to.not.be.empty;
 
     await requireAuth({});
     // write up index.js to import trigger definition using unique group identifier.

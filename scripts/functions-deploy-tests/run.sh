@@ -1,6 +1,12 @@
 #!/bin/bash
 set -e # Immediately exit on failure
 
+if [ -z "${GCLOUD_PROJECT:-}" ]; then
+  echo "Error: GCLOUD_PROJECT environment variable must be set (e.g., GCLOUD_PROJECT=my-disposable-test-project npm run test:functions-deploy)." >&2
+  echo "Warning: This test deploys with --force and can delete existing functions (see scripts/functions-deploy-tests/README.md)." >&2
+  exit 1
+fi
+
 # Globally link the CLI for the testing framework
 ./scripts/clean-install.sh
 

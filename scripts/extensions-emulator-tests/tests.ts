@@ -22,18 +22,18 @@ const EXTENSION_POLL_TIMEOUT_MS = 15000;
 const STORAGE_FILE_NAME = "test.png";
 const STORAGE_RESIZED_FILE_NAME = "test_200x200.png";
 
+let extensionsCachePath: string | undefined;
+
 function setUpExtensionsCache(): void {
-  process.env.FIREBASE_EXTENSIONS_CACHE_PATH = path.join(__dirname, "cache");
+  extensionsCachePath = path.join(__dirname, "cache");
+  process.env.FIREBASE_EXTENSIONS_CACHE_PATH = extensionsCachePath;
   cleanUpExtensionsCache();
-  fs.mkdirSync(process.env.FIREBASE_EXTENSIONS_CACHE_PATH);
+  fs.mkdirSync(extensionsCachePath);
 }
 
 function cleanUpExtensionsCache(): void {
-  if (
-    process.env.FIREBASE_EXTENSIONS_CACHE_PATH &&
-    fs.existsSync(process.env.FIREBASE_EXTENSIONS_CACHE_PATH)
-  ) {
-    rmSync(process.env.FIREBASE_EXTENSIONS_CACHE_PATH, { recursive: true });
+  if (extensionsCachePath && fs.existsSync(extensionsCachePath)) {
+    rmSync(extensionsCachePath, { recursive: true });
   }
 }
 
@@ -72,9 +72,11 @@ describe("CF3 and Extensions emulator", () => {
 
   before(async function (this) {
     this.timeout(TEST_SETUP_TIMEOUT);
+    expect(
+      FIREBASE_PROJECT,
+      "FBTOOLS_TARGET_PROJECT env var must be set (e.g., FBTOOLS_TARGET_PROJECT=demo-test).",
+    ).to.not.be.empty;
     setUpExtensionsCache();
-
-    expect(FIREBASE_PROJECT).to.exist.and.not.be.empty;
 
     const config = readConfig();
     const storagePort = config.emulators!.storage.port;
