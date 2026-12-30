@@ -62,23 +62,57 @@ export class PostgresServer {
             }
             const db = await getDb();
             if (data[0] === FrontendMessageCode.Terminate) {
+              // Log Terminate for diagnostics and return undefined so pg-gateway closes the socket.
+              extendedQueryPatch.logRequest(data);
               // When the frontend terminates a connection, throw out all prepared statements
-              // because the next client won't know about them (and may create overlapping statements)
-              await db.query("DEALLOCATE ALL");
+              // because the next client won't know about them (and may create overlapping statements).
+              try {
+                await db.exec("DEALLOCATE ALL");
+              } catch (err: unknown) {
+                if (isPgErrorCode(err, "25P02")) {
+                  // The shared PGlite session is in an aborted transaction (no healthy concurrent
+                  // transaction exists); roll it back so subsequent connections do not stay stuck in 25P02.
+                  try {
+                    await db.exec("ROLLBACK");
+                    await db.exec("DEALLOCATE ALL");
+                  } catch (rollbackErr: unknown) {
+                    logger.debug(
+                      "Failed to roll back aborted transaction on Postgres client terminate:",
+                      rollbackErr,
+                    );
+                  }
+                } else {
+                  logger.debug(
+                    "Failed to deallocate prepared statements on Postgres client terminate:",
+                    err,
+                  );
+                }
+              }
+              return;
             }
             const response = await db.execProtocolRaw(data);
+            let yielded = false;
             for await (const message of extendedQueryPatch.getMessages(data, response)) {
+              yielded = true;
               yield message;
             }
-
-            // Extended query patch removes the extra Ready for Query messages that
-            // pglite wrongly sends.
+            if (!yielded) {
+              // Signal pg-gateway that onMessage handled the message even when PGlite intentionally
+              // produces no output (e.g. Describe/Execute discarded after a Parse/Bind error before
+              // Sync, or Flush/CopyData). Returning undefined would fall through to pg-gateway's
+              // handleRegularMessage() and inject a bogus "Message code not yet implemented" error
+              // plus an extra ReadyForQuery.
+              yield new Uint8Array(0);
+            }
           },
         });
 
         const extendedQueryPatch: PGliteLoggerPatch = new PGliteLoggerPatch(connection);
         socket.on("end", () => {
           logger.debug("Postgres client disconnected");
+        });
+        socket.on("close", () => {
+          extendedQueryPatch.close();
         });
         // Log and destroy individual client socket errors instead of escalating them
         // to server-level errors.
@@ -315,6 +349,11 @@ function codeToFrontendMessageName(code: number): string {
 function codeTogBackendMessageName(code: number): string {
   return CODE_TO_BACKEND_MESSAGE[code] || `UNKNOWN_BACKEND_CODE_${code}`;
 }
+
+function isPgErrorCode(err: unknown, code: string): boolean {
+  return typeof err === "object" && err !== null && "code" in err && err.code === code;
+}
+
 export class PGliteLoggerPatch {
   pgliteDebugLog: fs.WriteStream;
 
@@ -322,14 +361,32 @@ export class PGliteLoggerPatch {
     this.pgliteDebugLog = fs.createWriteStream("pglite-debug.log");
   }
 
-  async *getMessages(request: Uint8Array, response: Uint8Array) {
-    this.pgliteDebugLog.write(
+  private writeLog(entry: string): void {
+    if (!this.pgliteDebugLog.writableEnded && !this.pgliteDebugLog.destroyed) {
+      this.pgliteDebugLog.write(entry);
+    }
+  }
+
+  /** Ends the per-connection debug log stream if it is still open. */
+  close(): void {
+    if (!this.pgliteDebugLog.writableEnded && !this.pgliteDebugLog.destroyed) {
+      this.pgliteDebugLog.end();
+    }
+  }
+
+  /** Logs a raw Postgres frontend wire frame to pglite-debug.log. */
+  logRequest(request: Uint8Array): void {
+    this.writeLog(
       `\n[-> ${codeToFrontendMessageName(request[0])}] ` + decoder.write(request as any as Buffer),
     );
+  }
+
+  async *getMessages(request: Uint8Array, response: Uint8Array) {
+    this.logRequest(request);
     // A PGlite response can contain multiple messages
     // https://www.postgresql.org/docs/current/protocol-message-formats.html
     for await (const bm of getMessages(response)) {
-      this.pgliteDebugLog.write(
+      this.writeLog(
         `\n[<- ${codeTogBackendMessageName(bm[0])}] ${decoder.write(bm as any as Buffer)}`,
       );
       yield bm;
