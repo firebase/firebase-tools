@@ -1,3 +1,4 @@
+- Improved the error shown when a Hosting rewrite targets a function in the wrong region. It now names the function, the rewrite region, and the regions where the function was found. (#11289)
 - Fixed `firebase functions:shell` requiring authentication when targeting a demo project. (#4681)
 - Migrated the Firebase CLI Docker image base OS from Alpine (`musl`/`apk`) to Debian Trixie (`glibc`/`apt`, Node 24.22.2). (#11581)
 - Improved the error shown when deploying Functions or Extensions to a Google Cloud project that does not have Firebase enabled. (#10379)
