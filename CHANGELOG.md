@@ -12,3 +12,4 @@
 - Fixed SQL Connect (Data Connect) emulator export failing with `ENOENT` when run from a subdirectory of the project root. (#8612)
 - Fixed an unhandled promise rejection during Firebase Hosting deploy when hashing files fails (for example, on broken symlinks). (#1670)
 - Fixed the `firebase_deploy` MCP tool failing for Hosting configs with no `site`, and reporting success when `only` matched nothing to deploy. (#11858)
+- Web frameworks deploys now warn when the SSR function is not publicly invokable, which makes server-rendered requests through Hosting return 403. (#10690)
