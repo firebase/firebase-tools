@@ -95,14 +95,14 @@ describe("deploy ailogic", () => {
     expect(deleteTemplateStub).to.not.have.been.called;
   });
 
-  it("deploys nested files under dotted ids", async () => {
+  it("deploys nested files under hyphenated ids", async () => {
     writePrompt("agents/support.prompt", "support body");
 
     await run();
 
-    expect(updateTemplateStub).to.have.been.calledWith(PROJECT_ID, "agents.support", {
+    expect(updateTemplateStub).to.have.been.calledWith(PROJECT_ID, "agents-support", {
       templateString: "support body",
-      displayName: "agents.support",
+      displayName: "agents-support",
     });
   });
 
@@ -149,7 +149,7 @@ describe("deploy ailogic", () => {
   it("fails validation listing every bad file before any API call", async () => {
     writePrompt("empty.prompt", "");
     writePrompt("agents/x.prompt", "body");
-    writePrompt("agents.x.prompt", "duplicate id");
+    writePrompt("agents-x.prompt", "duplicate id");
 
     await expect(run()).to.be.rejectedWith(
       FirebaseError,

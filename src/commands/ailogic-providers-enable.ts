@@ -21,7 +21,7 @@ For example:
 
   firebase ailogic:providers:enable gemini-developer-api`,
   )
-  .before(requirePermissions, ["serviceusage.services.enable", "firebasevertexai.config.update"])
+  .before(requirePermissions, ["serviceusage.services.enable", "firebasevertexai.configs.update"])
   .action(async (providerType: string, options: Options) => {
     const projectId = needProjectId(options);
     const provider = ailogic.parseProviderType(providerType);

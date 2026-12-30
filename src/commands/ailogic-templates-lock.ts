@@ -19,7 +19,7 @@ For example:
   \`firebase ailogic:templates:lock my-template\``,
   )
   .before(requirePermissions, [
-    "firebasevertexai.templates.update",
+    "firebasevertexai.promptTemplates.updateLock",
     // ensureAILogicApiEnabled reads API enablement state via Service Usage.
     "serviceusage.services.get",
   ])

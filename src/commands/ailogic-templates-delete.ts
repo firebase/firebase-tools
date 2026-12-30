@@ -22,7 +22,8 @@ For example:
   )
   .option("-f, --force", "bypass confirmation prompt")
   .before(requirePermissions, [
-    "firebasevertexai.templates.delete",
+    "firebasevertexai.promptTemplates.get",
+    "firebasevertexai.promptTemplates.delete",
     // ensureAILogicApiEnabled reads API enablement state via Service Usage.
     "serviceusage.services.get",
   ])

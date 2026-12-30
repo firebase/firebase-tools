@@ -34,7 +34,7 @@ For example, to check whether requests are restricted to authenticated users:
 
   firebase ailogic:config:get security.auth-only`,
   )
-  .before(requirePermissions, ["firebasevertexai.config.get", "serviceusage.services.get"])
+  .before(requirePermissions, ["firebasevertexai.configs.get", "serviceusage.services.get"])
   .action(async (path: string | undefined, options: Options) => {
     const projectId = needProjectId(options);
 

@@ -17,7 +17,7 @@ export const command = new Command("ailogic:templates:list")
     `lists every deployed server prompt template with its id, display name, lock state, and a preview of its content. Use \`ailogic:templates:get <templateId>\` to print a template in full.`,
   )
   .before(requirePermissions, [
-    "firebasevertexai.templates.get",
+    "firebasevertexai.promptTemplates.list",
     // isAILogicApiEnabled reads API enablement state via Service Usage.
     "serviceusage.services.get",
   ])

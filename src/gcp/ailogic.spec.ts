@@ -525,13 +525,29 @@ describe("ailogic", () => {
   });
 
   describe("assertValidTemplateId", () => {
-    it("accepts URL-safe ids", () => {
-      expect(() => ailogic.assertValidTemplateId("welcome")).to.not.throw();
-      expect(() => ailogic.assertValidTemplateId("v2.greeting_A-1")).to.not.throw();
+    it("accepts ids matching the backend validator", () => {
+      for (const good of ["a", "welcome", "v2-greeting-1", `a${"b".repeat(61)}1`]) {
+        expect(() => ailogic.assertValidTemplateId(good), good).to.not.throw();
+      }
     });
 
-    it("rejects ids that would address a different REST resource", () => {
-      for (const bad of ["welcome#old", "welcome?x=1", "..", "../foo", "a/b", ".hidden", ""]) {
+    it("rejects ids that violate the backend validator or are not URL-safe", () => {
+      for (const bad of [
+        "",
+        "Upper",
+        "1leading-digit",
+        "-leading-hyphen",
+        "trailing-hyphen-",
+        "agents.support",
+        "under_score",
+        `a${"b".repeat(63)}`,
+        "welcome#old",
+        "welcome?x=1",
+        "..",
+        "../foo",
+        "a/b",
+        ".hidden",
+      ]) {
         expect(() => ailogic.assertValidTemplateId(bad), bad).to.throw(
           FirebaseError,
           /Invalid template id/,

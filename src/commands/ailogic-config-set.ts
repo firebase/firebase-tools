@@ -114,8 +114,8 @@ For example, to only allow requests from authenticated users:
   )
   .option("-f, --force", "bypass confirmation prompt")
   .before(requirePermissions, [
-    "firebasevertexai.config.update",
-    "firebasevertexai.config.get",
+    "firebasevertexai.configs.update",
+    "firebasevertexai.configs.get",
     // ensureAILogicApiEnabled reads API enablement state via Service Usage.
     "serviceusage.services.get",
   ])
