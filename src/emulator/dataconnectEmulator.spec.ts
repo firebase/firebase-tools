@@ -1,16 +1,23 @@
 import { expect } from "chai";
+import * as fs from "fs";
+import * as net from "net";
+import * as os from "os";
+import * as path from "path";
 import * as pg from "pg";
 import * as sinon from "sinon";
 
+import * as api from "../api";
 import { Config } from "../config";
+import * as dataconnectLoad from "../dataconnect/load";
 import { FirebaseError } from "../error";
 import * as experiments from "../experiments";
-import { TRUNCATE_TABLES_SQL } from "./dataconnect/pgliteServer";
+import { PostgresServer, TRUNCATE_TABLES_SQL } from "./dataconnect/pgliteServer";
 import {
   DataConnectEmulator,
   DataConnectEmulatorClient,
   getEventarcEmulatorAddress,
 } from "./dataconnectEmulator";
+import * as downloadableEmulators from "./downloadableEmulators";
 import { EventarcEmulator } from "./eventarcEmulator";
 import { EmulatorRegistry } from "./registry";
 import { Emulators } from "./types";
@@ -161,6 +168,75 @@ describe("DataConnectEmulator", () => {
       await clock.tickAsync(120000);
 
       await assertion;
+    });
+  });
+
+  describe("exportData", () => {
+    let originalCwd: string;
+    let tmpRoot: string;
+
+    beforeEach(() => {
+      originalCwd = process.cwd();
+      tmpRoot = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "dc-emulator-test-")));
+    });
+
+    afterEach(() => {
+      process.chdir(originalCwd);
+      fs.rmSync(tmpRoot, { recursive: true, force: true });
+    });
+
+    it("resolves a relative exportPath against cwd rather than config.projectDir", async () => {
+      const projectDir = path.join(tmpRoot, "project");
+      const subDir = path.join(projectDir, "functions");
+      fs.mkdirSync(subDir, { recursive: true });
+
+      sandbox.stub(DataConnectEmulator, "build").resolves({ metadata: {}, errors: [] });
+      sandbox.stub(downloadableEmulators, "start").resolves();
+      sandbox.stub(dataconnectLoad, "load").resolves({
+        serviceName: "projects/demo-test/locations/us-central1/services/my-service",
+        sourceDirectory: path.join(projectDir, "dataconnect"),
+        schemas: [],
+        connectorInfo: [],
+        dataConnectYaml: {
+          serviceId: "my-service",
+          location: "us-central1",
+          schema: {
+            source: "./schema",
+            datasource: {
+              postgresql: { database: "postgres", cloudSql: { instanceId: "my-instance" } },
+            },
+          },
+          connectorDirs: [],
+        },
+      });
+      sandbox.stub(api, "dataConnectLocalConnString").returns("");
+
+      const fakeServer = new net.Server();
+      sandbox
+        .stub(fakeServer, "address")
+        .returns({ address: "127.0.0.1", family: "IPv4", port: 5432 });
+      sandbox.stub(PostgresServer.prototype, "createPGServer").resolves(fakeServer);
+      sandbox.stub(DataConnectEmulator.prototype, "connectToPostgres").resolves(true);
+      const exportStub = sandbox.stub(PostgresServer.prototype, "exportData").resolves();
+
+      const emulator = new DataConnectEmulator({
+        projectId: "demo-test",
+        listen: [{ address: "127.0.0.1", port: 9399, family: "IPv4" }],
+        configDir: "dataconnect",
+        config: new Config({}, { projectDir }),
+        autoconnectToPostgres: true,
+        postgresListen: [{ address: "127.0.0.1", port: 5432, family: "IPv4" }],
+        enable_output_schema_extensions: false,
+        enable_output_generated_sdk: false,
+      });
+      await emulator.start();
+
+      process.chdir(subDir);
+      await emulator.exportData("relative-export");
+
+      expect(
+        exportStub.calledOnceWithExactly(path.join(subDir, "relative-export", "postgres.tar.gz")),
+      ).to.be.true;
     });
   });
 
