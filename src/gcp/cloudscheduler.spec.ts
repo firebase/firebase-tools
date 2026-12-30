@@ -76,9 +76,7 @@ describe("cloudscheduler", () => {
 
       expect(caught).to.be.instanceOf(FirebaseError);
       const fbErr = caught as FirebaseError;
-      expect(fbErr.message).to.include(
-        "Failed to list Cloud Scheduler jobs for test-project:",
-      );
+      expect(fbErr.message).to.include("Failed to list Cloud Scheduler jobs for test-project:");
       expect(fbErr.status).to.equal(403);
       expect(fbErr.exit).to.equal(1);
       expect(fbErr.context).to.exist;

@@ -94,9 +94,7 @@ describe("CloudTasks", () => {
 
       expect(caught).to.be.instanceOf(FirebaseError);
       const fbErr = caught as FirebaseError;
-      expect(fbErr.message).to.include(
-        "Failed to list Cloud Tasks queues for test-project",
-      );
+      expect(fbErr.message).to.include("Failed to list Cloud Tasks queues for test-project");
       expect(fbErr.status).to.equal(500);
       expect(fbErr.exit).to.equal(2);
       expect(fbErr.context).to.exist;
