@@ -183,13 +183,12 @@ describe("hosting github init", () => {
     it("should report the key error when the service account never becomes visible", async () => {
       mockCreateAccount();
       mockGrantRoles();
-      nock(iamOrigin()).post(KEYS_PATH).times(KEY_ATTEMPTS).reply(404, NOT_FOUND);
-      nock(iamOrigin())
-        .get(KEYS_PATH)
-        .reply(404, { error: { message: "list failed" } });
+      const attempts = nock(iamOrigin()).post(KEYS_PATH).times(KEY_ATTEMPTS).reply(404, NOT_FOUND);
+      const listKeys = nock(iamOrigin()).get(KEYS_PATH).reply(200, {});
 
       await expect(runInit()).to.be.rejectedWith(/does not exist/);
-      expect(nock.isDone()).to.be.true;
+      expect(attempts.isDone()).to.be.true;
+      expect(listKeys.isDone()).to.be.false;
       expect(confirmStub.called).to.be.false;
     });
 
@@ -279,13 +278,16 @@ describe("hosting github init", () => {
       nock(iamOrigin())
         .post(ACCOUNTS_PATH)
         .reply(403, { error: { message: "Permission denied on project app-409" } });
-      nock(iamOrigin()).get(KEYS_PATH).reply(200, {});
+      const listKeys = nock(iamOrigin())
+        .get(KEYS_PATH)
+        .reply(200, { keys: Array(10).fill(KEY) });
       const policy = nock(resourceManagerOrigin())
         .post(`/v1/projects/${PROJECT_ID}:getIamPolicy`)
         .reply(403, { error: { message: "policy failed" } });
 
       await expect(runInit()).to.be.rejectedWith(/Permission denied on project app-409/);
       expect(policy.isDone()).to.be.false;
+      expect(listKeys.isDone()).to.be.false;
     });
   });
 });

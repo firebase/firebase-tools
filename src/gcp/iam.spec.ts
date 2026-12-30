@@ -1,9 +1,11 @@
 import { expect } from "chai";
+import * as sinon from "sinon";
 import nock from "../test/helpers/nock";
 
 import { resourceManagerOrigin } from "../api";
 import { FirebaseError } from "../error";
 import * as iam from "./iam";
+import * as utils from "../utils";
 
 const BINDING = {
   role: "some/role",
@@ -255,6 +257,60 @@ describe("iam", () => {
         expect(key.name).to.equal("key-name");
         expect(nock.isDone()).to.be.true;
       });
+
+      describe("when the service account is not found", () => {
+        const KEYS_PATH = `/v1/projects/${PROJECT_ID}/serviceAccounts/${EMAIL}/keys`;
+        const NOT_FOUND = { error: { message: "Service account does not exist." } };
+
+        beforeEach(() => {
+          const origRetryWithBackoff = utils.retryWithBackoff;
+          sinon
+            .stub(utils, "retryWithBackoff")
+            .callsFake((fn, opts) => origRetryWithBackoff(fn, { ...opts, delay: 1, maxDelay: 1 }));
+        });
+
+        afterEach(() => {
+          sinon.restore();
+        });
+
+        it("should not retry by default", async () => {
+          nock("https://iam.googleapis.com").post(KEYS_PATH).reply(404, NOT_FOUND);
+          const secondAttempt = nock("https://iam.googleapis.com")
+            .post(KEYS_PATH)
+            .reply(200, { name: "key-name" });
+
+          await expect(iam.createServiceAccountKey(PROJECT_ID, ACCOUNT_ID)).to.be.rejectedWith(
+            /does not exist/,
+          );
+          expect(secondAttempt.isDone()).to.be.false;
+        });
+
+        it("should retry with retryOnNotFound", async () => {
+          nock("https://iam.googleapis.com").post(KEYS_PATH).times(2).reply(404, NOT_FOUND);
+          nock("https://iam.googleapis.com").post(KEYS_PATH).reply(200, { name: "key-name" });
+
+          const key = await iam.createServiceAccountKey(PROJECT_ID, ACCOUNT_ID, {
+            retryOnNotFound: true,
+          });
+
+          expect(key.name).to.equal("key-name");
+          expect(nock.isDone()).to.be.true;
+        });
+
+        it("should not retry other errors with retryOnNotFound", async () => {
+          nock("https://iam.googleapis.com")
+            .post(KEYS_PATH)
+            .reply(403, { error: { message: "Forbidden" } });
+          const secondAttempt = nock("https://iam.googleapis.com")
+            .post(KEYS_PATH)
+            .reply(200, { name: "key-name" });
+
+          await expect(
+            iam.createServiceAccountKey(PROJECT_ID, ACCOUNT_ID, { retryOnNotFound: true }),
+          ).to.be.rejectedWith(/Forbidden/);
+          expect(secondAttempt.isDone()).to.be.false;
+        });
+      });
     });
 
     describe("deleteServiceAccount", () => {
@@ -292,6 +348,14 @@ describe("iam", () => {
         expect(keys).to.have.lengthOf(2);
         expect(keys[0].name).to.equal("key1");
         expect(nock.isDone()).to.be.true;
+      });
+
+      it("should return an empty list when the service account has no keys", async () => {
+        nock("https://iam.googleapis.com")
+          .get(`/v1/projects/${PROJECT_ID}/serviceAccounts/${EMAIL}/keys`)
+          .reply(200, {});
+
+        expect(await iam.listServiceAccountKeys(PROJECT_ID, ACCOUNT_ID)).to.deep.equal([]);
       });
     });
 

@@ -13,19 +13,13 @@ import {
   createServiceAccountKey,
   deleteServiceAccount,
   listServiceAccountKeys,
+  ServiceAccountKey,
 } from "../../../gcp/iam";
 import { addServiceAccountToRoles, firebaseRoles } from "../../../gcp/resourceManager";
 import { ensureApiEnabled } from "../../../hosting/api";
 import { logger } from "../../../logger";
 import { input, confirm } from "../../../prompt";
-import {
-  logBullet,
-  logLabeledBullet,
-  logSuccess,
-  logWarning,
-  reject,
-  retryWithBackoff,
-} from "../../../utils";
+import { logBullet, logLabeledBullet, logSuccess, logWarning, reject } from "../../../utils";
 import { githubApiOrigin, githubClientId } from "../../../api";
 import { Client } from "../../../apiv2";
 import { FirebaseError, getErrMsg, getErrStatus } from "../../../error";
@@ -43,10 +37,6 @@ const CHECKOUT_GITHUB_ACTION_NAME = "actions/checkout@v4";
 const HOSTING_GITHUB_ACTION_NAME = "FirebaseExtended/action-hosting-deploy@v0";
 
 const SERVICE_ACCOUNT_MAX_KEY_NUMBER = 10;
-
-const SERVICE_ACCOUNT_KEY_RETRIES = 7;
-const SERVICE_ACCOUNT_KEY_RETRY_DELAY_MS = 1000;
-const SERVICE_ACCOUNT_KEY_RETRY_MAX_DELAY_MS = 5000;
 
 const githubApiClient = new Client({ urlPrefix: githubApiOrigin(), auth: false });
 
@@ -597,17 +587,6 @@ async function createServiceAccountAndKeyWithRetry(
   } catch (e: any) {
     spinnerServiceAccount.stop();
     if (getErrStatus(e) !== 429) {
-      if (await hasMaxServiceAccountKeys(options.projectId, accountId)) {
-        throw new FirebaseError(
-          `You cannot add another key because the service account ${bold(
-            accountId,
-          )} already contains the max number of keys: ${SERVICE_ACCOUNT_MAX_KEY_NUMBER}.`,
-          {
-            original: e,
-            exit: 1,
-          },
-        );
-      }
       throw e;
     }
 
@@ -625,8 +604,7 @@ async function createServiceAccountAndKeyWithRetry(
 
 async function hasMaxServiceAccountKeys(projectId: string, accountId: string): Promise<boolean> {
   try {
-    // The API leaves out `keys` when the service account has none.
-    const serviceAccountKeys = (await listServiceAccountKeys(projectId, accountId)) || [];
+    const serviceAccountKeys = await listServiceAccountKeys(projectId, accountId);
     return serviceAccountKeys.length >= SERVICE_ACCOUNT_MAX_KEY_NUMBER;
   } catch (err: unknown) {
     // This only runs to explain an earlier error, so it must not replace that error.
@@ -686,15 +664,31 @@ async function createServiceAccountAndKey(
     /* skipAccountLookup= */ true,
   );
 
-  const serviceAccountKey = await retryWithBackoff(
-    () => createServiceAccountKey(options.projectId, accountEmail),
-    {
-      retries: SERVICE_ACCOUNT_KEY_RETRIES,
-      delay: SERVICE_ACCOUNT_KEY_RETRY_DELAY_MS,
-      maxDelay: SERVICE_ACCOUNT_KEY_RETRY_MAX_DELAY_MS,
-      retryPredicate: (err) => getErrStatus(err) === 404,
-    },
-  );
+  let serviceAccountKey: ServiceAccountKey;
+  try {
+    serviceAccountKey = await createServiceAccountKey(options.projectId, accountEmail, {
+      retryOnNotFound: true,
+    });
+  } catch (e: unknown) {
+    const status = getErrStatus(e);
+    // The caller handles 429, and an account that is not found has no keys to count.
+    if (
+      status !== 429 &&
+      status !== 404 &&
+      (await hasMaxServiceAccountKeys(options.projectId, accountId))
+    ) {
+      throw new FirebaseError(
+        `You cannot add another key because the service account ${bold(
+          accountId,
+        )} already contains the max number of keys: ${SERVICE_ACCOUNT_MAX_KEY_NUMBER}.`,
+        {
+          original: e instanceof Error ? e : undefined,
+          exit: 1,
+        },
+      );
+    }
+    throw e;
+  }
   const buf = Buffer.from(serviceAccountKey.privateKeyData, "base64");
   const serviceAccountJSON = buf.toString();
   return serviceAccountJSON;
