@@ -1,3 +1,4 @@
+- Fixed `firebase deploy --only functions` requiring permission to act as the App Engine default service account. The deploy now checks the service accounts the functions will actually run as (#11227).
 - Fixed `firebase functions:shell` requiring authentication when targeting a demo project. (#4681)
 - Migrated the Firebase CLI Docker image base OS from Alpine (`musl`/`apk`) to Debian Trixie (`glibc`/`apt`, Node 24.22.2). (#11581)
 - Improved the error shown when deploying Functions or Extensions to a Google Cloud project that does not have Firebase enabled. (#10379)
