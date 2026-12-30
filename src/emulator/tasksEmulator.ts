@@ -133,6 +133,9 @@ export class TaskQueueController {
    * continuously (1ms) call their methods to handle dispatching tasks
    */
   listen(): void {
+    if (!this.running) {
+      return;
+    }
     let shouldUpdate = false;
     let nextWakeupMs = TaskQueueController.LISTEN_TIMEOUT;
     const now = Date.now();
@@ -149,7 +152,9 @@ export class TaskQueueController {
     if (shouldUpdate) {
       this.updateQueues();
     }
-    this.scheduleListen(shouldUpdate ? TaskQueueController.UPDATE_TIMEOUT : nextWakeupMs);
+    if (this.running) {
+      this.scheduleListen(shouldUpdate ? TaskQueueController.UPDATE_TIMEOUT : nextWakeupMs);
+    }
   }
 
   private scheduleListen(delayMs: number): void {

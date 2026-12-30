@@ -114,6 +114,36 @@ describe("TasksEmulator", () => {
       await clock.tickAsync(1);
       expect(scope.isDone()).to.be.true;
     });
+
+    it("should not dispatch or reschedule when listen is called while stopped", () => {
+      const clock = sinon.useFakeTimers({ now: 1_000_000 });
+      controller = new TaskQueueController();
+      const updateSpy = sinon.spy(controller, "updateQueues");
+
+      controller.listen();
+      expect(updateSpy.called).to.be.false;
+      expect(clock.countTimers()).to.equal(0);
+
+      controller.start();
+      controller.stop();
+      expect(clock.countTimers()).to.equal(0);
+
+      controller.listen();
+      expect(updateSpy.called).to.be.false;
+      expect(clock.countTimers()).to.equal(0);
+
+      controller.createQueue(queueKey, config);
+      controller.queues[queueKey].setTokens(1);
+      sinon.stub(controller.queues[queueKey], "isActive").returns(true);
+      updateSpy.restore();
+      sinon.stub(controller, "updateQueues").callsFake(() => {
+        controller?.stop();
+      });
+
+      controller.start();
+      expect(controller.isRunning()).to.be.false;
+      expect(clock.countTimers()).to.equal(0);
+    });
   });
 
   describe("enqueueTasksHandler", () => {
