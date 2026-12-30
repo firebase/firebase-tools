@@ -17,7 +17,7 @@ import { cloudschedulerOrigin, cloudTasksOrigin, pubsubOrigin, secretManagerOrig
 import * as yaml from "yaml";
 import { FirebaseError } from "../error";
 
-const EXT_IID_LABELS = ["goog-firebase-ext-iid", "goog-firebase-mod-iid"];
+const EXT_IID_LABELS = ["goog-firebase-ext-iid", "goog-firebase-mod-iid", "goog-firebase-mod"];
 
 export interface DiscoveredResource {
   type: string;
@@ -72,7 +72,6 @@ export const command = new Command("ext:resources:list <extensionInstanceId>")
     );
     const cloudTaskQueues = await cloudTaskQueuesForExtension(
       projectId,
-      instanceId,
       cloudFunctions.map((f) => f.name.split("/").pop() as string),
       fanoutRegions,
     );
@@ -172,7 +171,7 @@ async function cloudfunctionsForExtension(
  * DM always creates Topics with the instance ID stored as a label on the resource.
  */
 async function pubsubTopicsForExtension(projectId: string, instanceId: string): Promise<Topic[]> {
-  const allTopics = (await listTopics(projectId)).topics;
+  const allTopics = await listTopics(projectId);
   return allTopics.filter((t) => instanceIDInLabels(instanceId, t.labels || {}));
 }
 
@@ -189,11 +188,7 @@ async function cloudSchedulerJobsForExtension(
 ): Promise<Job[]> {
   const allTopicNamesForExt = allTopics.map((t) => t.name);
   const fanoutRes = await Promise.all(fanoutRegions.map((region) => listJobs(projectId, region)));
-  const allJobs = fanoutRes
-    .flat()
-    .map((res) => res.jobs)
-    .flat()
-    .filter((job) => job);
+  const allJobs = fanoutRes.flat(2).filter((job) => job);
   return allJobs.filter(
     (job) =>
       (job.pubsubTarget?.topicName && allTopicNamesForExt.includes(job.pubsubTarget?.topicName)) ||
@@ -210,16 +205,11 @@ async function cloudSchedulerJobsForExtension(
  */
 async function cloudTaskQueuesForExtension(
   projectId: string,
-  instanceId: string,
   allFunctionIds: string[],
   fanoutRegions: string[],
 ): Promise<Queue[]> {
   const fanoutRes = await Promise.all(fanoutRegions.map((region) => listQueues(projectId, region)));
-  const allQueues = fanoutRes
-    .flat()
-    .map((res) => res.queues)
-    .flat()
-    .filter((queue) => queue);
+  const allQueues = fanoutRes.flat(2).filter((queue) => queue);
   return allQueues.filter((queue) => allFunctionIds.includes(queue.name.split("/").pop() || ""));
 }
 
@@ -227,7 +217,10 @@ async function cloudTaskQueuesForExtension(
  * Scans for Secrets in the project associated with an extension instance.
  * Specifically relies on the "firebase-extensions-managed" label for safety.
  * Secrets that have been migrated to kits will have had that label stripped, and
- * BYO secrets will not be labelled in the first place.
+ * BYO secrets will not be labelled in the first place. Note that Secrets created
+ * via the Console flow will have "firebase-extensions-managed":true as a label
+ * instead of instance ID, so we fall back on the SecretEnvVars found in the
+ * extension's Functions for those.
  */
 async function unmigratedSecretsForExtension(
   projectId: string,

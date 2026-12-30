@@ -54,10 +54,6 @@ export interface RetryConfig {
   maxDoublings?: number;
 }
 
-export interface ListJobsResponse {
-  jobs: Job[];
-}
-
 export interface Job {
   name: string;
   schedule: string;
@@ -117,19 +113,34 @@ export function getJob(name: string): Promise<any> {
   });
 }
 
+interface ListJobsResponse {
+  jobs?: Job[];
+  nextPageToken?: string;
+}
+
 /**
- * Lists the cloudScheduler jobs for a specific project and region.
+ * Lists all Cloud Scheduler jobs for a specific project and region.
  */
-export async function listJobs(projectId: string, region: string): Promise<ListJobsResponse> {
+export async function listJobs(projectId: string, region: string): Promise<Job[]> {
+  const jobs: Job[] = [];
+  let pageToken: string | undefined;
   try {
-    const res = await apiClient.get<ListJobsResponse>(
-      "/projects/" + projectId + "/locations/" + region + "/jobs",
-    );
-    return res.body;
-  } catch (err: any) {
-    throw new FirebaseError(`Failed to list cloud scheduler jobs for ${projectId}`, {
-      original: err,
+    do {
+      const queryParams: Record<string, string> = pageToken ? { pageToken } : {};
+      const res = await apiClient.get<ListJobsResponse>(
+        `/projects/${projectId}/locations/${region}/jobs`,
+        { queryParams },
+      );
+      jobs.push(...(res.body?.jobs ?? []));
+      pageToken = res.body?.nextPageToken;
+    } while (pageToken);
+    return jobs;
+  } catch (err: unknown) {
+    throw new FirebaseError(`Failed to list Cloud Scheduler jobs for ${projectId}: ${err}`, {
+      original: err as Error,
       status: err instanceof FirebaseError ? err.status : undefined,
+      context: err instanceof FirebaseError ? err.context : undefined,
+      exit: err instanceof FirebaseError ? err.exit : undefined,
     });
   }
 }

@@ -23,6 +23,69 @@ const TEST_JOB: cloudscheduler.Job = {
 };
 
 describe("cloudscheduler", () => {
+  describe("listJobs", () => {
+    afterEach(() => {
+      nock.cleanAll();
+    });
+
+    it("follows nextPageToken until every page is read", async () => {
+      const job1: cloudscheduler.Job = {
+        ...TEST_JOB,
+        name: "projects/test-project/locations/us-east1/jobs/job-1",
+      };
+      const job2: cloudscheduler.Job = {
+        name: "projects/test-project/locations/us-east1/jobs/job-2",
+        schedule: "every 10 minutes",
+      };
+      nock(api.cloudschedulerOrigin())
+        .get(`/${VERSION}/projects/test-project/locations/us-east1/jobs`)
+        .reply(200, { jobs: [job1], nextPageToken: "page2" });
+      nock(api.cloudschedulerOrigin())
+        .get(`/${VERSION}/projects/test-project/locations/us-east1/jobs`)
+        .query({ pageToken: "page2" })
+        .reply(200, { jobs: [job2] });
+
+      expect(await cloudscheduler.listJobs("test-project", "us-east1")).to.deep.equal([job1, job2]);
+      expect(nock.isDone()).to.be.true;
+    });
+
+    it("returns an empty array when jobs is omitted", async () => {
+      nock(api.cloudschedulerOrigin())
+        .get(`/${VERSION}/projects/test-project/locations/us-east1/jobs`)
+        .reply(200, {});
+
+      expect(await cloudscheduler.listJobs("test-project", "us-east1")).to.deep.equal([]);
+      expect(nock.isDone()).to.be.true;
+    });
+
+    it("wraps HTTP errors on later pages with region and status", async () => {
+      nock(api.cloudschedulerOrigin())
+        .get(`/${VERSION}/projects/test-project/locations/us-east1/jobs`)
+        .reply(200, { jobs: [TEST_JOB], nextPageToken: "page2" });
+      nock(api.cloudschedulerOrigin())
+        .get(`/${VERSION}/projects/test-project/locations/us-east1/jobs`)
+        .query({ pageToken: "page2" })
+        .reply(403, { error: { message: "Permission denied" } });
+
+      let caught: unknown;
+      try {
+        await cloudscheduler.listJobs("test-project", "us-east1");
+      } catch (err: unknown) {
+        caught = err;
+      }
+
+      expect(caught).to.be.instanceOf(FirebaseError);
+      const fbErr = caught as FirebaseError;
+      expect(fbErr.message).to.include(
+        "Failed to list Cloud Scheduler jobs for test-project:",
+      );
+      expect(fbErr.status).to.equal(403);
+      expect(fbErr.exit).to.equal(1);
+      expect(fbErr.context).to.exist;
+      expect(nock.isDone()).to.be.true;
+    });
+  });
+
   describe("createOrUpdateJob", () => {
     afterEach(() => {
       nock.cleanAll();

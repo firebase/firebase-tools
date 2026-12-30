@@ -37,10 +37,6 @@ export interface RetryConfig {
 
 export type State = "RUNNING" | "PAUSED" | "DISABLED";
 
-export interface ListQueuesResponse {
-  queues: Queue[];
-}
-
 export interface Queue {
   name: string;
   appEngienRoutingOverride?: AppEngineRouting;
@@ -81,19 +77,34 @@ export const DEFAULT_SETTINGS: Omit<Queue, "name"> = {
   },
 };
 
+interface ListQueuesResponse {
+  queues?: Queue[];
+  nextPageToken?: string;
+}
+
 /**
- * Lists the Queues for a specific project and region.
+ * Lists all Cloud Tasks queues for a specific project and region.
  */
-export async function listQueues(projectId: string, region: string): Promise<ListQueuesResponse> {
+export async function listQueues(projectId: string, region: string): Promise<Queue[]> {
+  const queues: Queue[] = [];
+  let pageToken: string | undefined;
   try {
-    const res = await client.get<ListQueuesResponse>(
-      "/projects/" + projectId + "/locations/" + region + "/queues",
-    );
-    return res.body;
-  } catch (err: any) {
-    throw new FirebaseError(`Failed to list cloud scheduler jobs for ${projectId}`, {
-      original: err,
+    do {
+      const queryParams: Record<string, string> = pageToken ? { pageToken } : {};
+      const res = await client.get<ListQueuesResponse>(
+        `/projects/${projectId}/locations/${region}/queues`,
+        { queryParams },
+      );
+      queues.push(...(res.body?.queues ?? []));
+      pageToken = res.body?.nextPageToken;
+    } while (pageToken);
+    return queues;
+  } catch (err: unknown) {
+    throw new FirebaseError(`Failed to list Cloud Tasks queues for ${projectId}: ${err}`, {
+      original: err as Error,
       status: err instanceof FirebaseError ? err.status : undefined,
+      context: err instanceof FirebaseError ? err.context : undefined,
+      exit: err instanceof FirebaseError ? err.exit : undefined,
     });
   }
 }

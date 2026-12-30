@@ -23,7 +23,8 @@ export interface SchemaSettings {
 }
 
 export type ListTopicsResponse = {
-  topics: Topic[];
+  topics?: Topic[];
+  nextPageToken?: string;
 };
 
 export interface Topic {
@@ -51,16 +52,27 @@ export async function deleteTopic(name: string): Promise<void> {
 }
 
 /**
- * Lists the Topics for a specific project.
+ *
  */
-export async function listTopics(projectId: string): Promise<ListTopicsResponse> {
+export async function listTopics(projectId: string): Promise<Topic[]> {
+  const topics: Topic[] = [];
+  let pageToken: string | undefined;
   try {
-    const res = await client.get<ListTopicsResponse>("/projects/" + projectId + "/topics");
-    return res.body;
-  } catch (err: any) {
-    throw new FirebaseError(`Failed to list pub/sub topics for ${projectId}`, {
-      original: err,
+    do {
+      const queryParams: Record<string, string> = pageToken ? { pageToken } : {};
+      const res = await client.get<ListTopicsResponse>(`/projects/${projectId}/topics`, {
+        queryParams,
+      });
+      topics.push(...(res.body?.topics ?? []));
+      pageToken = res.body?.nextPageToken;
+    } while (pageToken);
+    return topics;
+  } catch (err: unknown) {
+    throw new FirebaseError(`Failed to list Pub/Sub topics for ${projectId}: ${err}`, {
+      original: err as Error,
       status: err instanceof FirebaseError ? err.status : undefined,
+      context: err instanceof FirebaseError ? err.context : undefined,
+      exit: err instanceof FirebaseError ? err.exit : undefined,
     });
   }
 }
