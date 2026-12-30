@@ -1,21 +1,20 @@
 import { z } from "zod";
 import { tool } from "../../tool";
-import { deploy as coreDeploy, DeployOptions } from "../../../deploy";
+import {
+  deploy as coreDeploy,
+  DeployOptions,
+  TARGETS,
+  VALID_DEPLOY_TARGETS,
+} from "../../../deploy";
+import { checkValidTargetFilters } from "../../../checkValidTargetFilters";
+import { FirebaseError, getErrMsg } from "../../../error";
+import * as experiments from "../../../experiments";
+import { filterTargets } from "../../../filterTargets";
+import { errNoDefaultSite } from "../../../getDefaultHostingSite";
+import { ensureApiEnabled } from "../../../hosting/api";
+import { requireHostingSite } from "../../../requireHostingSite";
 import { toContent } from "../../util";
 import { jobTracker } from "../../util/jobs";
-
-const TARGETS = {
-  hosting: null,
-  database: null,
-  firestore: null,
-  functions: null,
-  storage: null,
-  remoteconfig: null,
-  extensions: null,
-  dataconnect: null,
-  apphosting: null,
-  auth: null,
-};
 
 export const deploy = tool(
   "core",
@@ -30,7 +29,7 @@ export const deploy = tool(
         .string()
         .optional()
         .describe(
-          "Comma-separated list of services to deploy. Valid targets are: database, storage, firestore, functions, hosting, remoteconfig, extensions, dataconnect, apphosting, auth.",
+          `Comma-separated list of services to deploy (some targets support colon filters, e.g. 'firestore:rules'). Valid targets are: ${VALID_DEPLOY_TARGETS.join(", ")}.`,
         ),
     }),
     annotations: {
@@ -46,28 +45,47 @@ export const deploy = tool(
     },
   },
   async ({ only }, ctx) => {
-    const validTargets = Object.keys(TARGETS);
-    let targets = validTargets;
-    if (only) {
-      const parts = only.split(",").map((p) => p.trim());
-      targets = parts.filter((p) => validTargets.includes(p));
+    const normalizedOnly = only
+      ? only
+          .split(",")
+          .map((p) => p.trim())
+          .filter(Boolean)
+          .join(",")
+      : "";
+    if (only && !normalizedOnly) {
+      throw new FirebaseError(
+        "`only` does not contain any deploy targets. Omit it to deploy everything in firebase.json, " +
+          `or pass one or more of: ${VALID_DEPLOY_TARGETS.join(", ")}.`,
+        { exit: 1 },
+      );
     }
 
     const baseOptions = await ctx.host.resolveOptions();
 
-    const jobId = Date.now().toString();
-    jobTracker.createJob(jobId);
-
-    const options = {
+    const baseDeployOptions = {
       ...baseOptions,
-      only: only || "",
+      only: normalizedOnly,
       except: "",
-      filteredTargets: targets,
       project: ctx.projectId,
       projectId: ctx.projectId,
       rc: ctx.rc,
       config: ctx.config,
       nonInteractive: true,
+    };
+
+    const typedOptions = baseDeployOptions as unknown as DeployOptions;
+    await checkValidTargetFilters(typedOptions);
+    const targets = filterTargets(typedOptions, [...VALID_DEPLOY_TARGETS]);
+    if (targets.includes("run")) {
+      experiments.assertEnabled("directcloudrun", "deploy Cloud Run services");
+    }
+
+    const jobId = Date.now().toString();
+    jobTracker.createJob(jobId);
+
+    const options = {
+      ...baseDeployOptions,
+      filteredTargets: targets,
       onProgress: (progress: { phase: string; targets?: string[] }) => {
         type DeployPhase = "predeploy" | "prepare" | "deploy" | "release" | "postdeploy";
         const phaseNumbers: Record<DeployPhase, number> = {
@@ -89,6 +107,30 @@ export const deploy = tool(
     // Run in background
     void (async () => {
       try {
+        if (targets.includes("hosting")) {
+          await ensureApiEnabled(ctx.projectId);
+          try {
+            await requireHostingSite(options);
+          } catch (err: unknown) {
+            const isPermissionError =
+              err instanceof FirebaseError &&
+              err.original instanceof FirebaseError &&
+              err.original.status === 403;
+            if (isPermissionError) {
+              throw err;
+            }
+            if (err === errNoDefaultSite) {
+              throw new FirebaseError(
+                "Unable to deploy to Hosting as there is no Hosting site. Use `firebase hosting:sites:create` to create a site.",
+                { exit: 1 },
+              );
+            }
+            jobTracker.addLog(
+              jobId,
+              `Could not look up the default Hosting site: ${getErrMsg(err)}`,
+            );
+          }
+        }
         const res = await coreDeploy(
           targets as (keyof typeof TARGETS)[],
           options as unknown as DeployOptions,
