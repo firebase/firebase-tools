@@ -132,6 +132,43 @@ describe("fsAsync", () => {
       return expect(gotFileNames).to.deep.equal(expectFiles);
     });
 
+    it("keeps files inside a folder matched only by a negated path rule", async () => {
+      const results = await fsAsync.readdirRecursive({
+        path: baseDir,
+        ignoreStrings: ["!subdir/nesteddir/**"],
+      });
+
+      const gotFileNames = results.map((r) => r.name).sort();
+      const expectFiles = files
+        .filter((file) => file.startsWith("subdir/nesteddir/"))
+        .map((file) => path.join(baseDir, file))
+        .sort();
+      return expect(gotFileNames).to.deep.equal(expectFiles);
+    });
+
+    it("keeps every file listed in a negated brace rule", async () => {
+      const results = await fsAsync.readdirRecursive({
+        path: baseDir,
+        ignoreStrings: ["!{subdir/nesteddir/**,visible}"],
+      });
+
+      const gotFileNames = results.map((r) => r.name).sort();
+      const expectFiles = files
+        .filter((file) => file.startsWith("subdir/nesteddir/") || file === "visible")
+        .map((file) => path.join(baseDir, file))
+        .sort();
+      return expect(gotFileNames).to.deep.equal(expectFiles);
+    });
+
+    it("ignores a path that any rule ignores, including a negated rule", async () => {
+      const results = await fsAsync.readdirRecursive({
+        path: baseDir,
+        ignoreStrings: ["subdir/**", "!subdir/subfile"],
+      });
+
+      return expect(results).to.deep.equal([]);
+    });
+
     it("should support .gitignore rules via options", async () => {
       const results = await fsAsync.readdirRecursive({
         path: baseDir,
