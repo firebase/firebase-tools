@@ -2,6 +2,8 @@ import { expect } from "chai";
 import * as sinon from "sinon";
 import * as run from "./run";
 import { Client } from "../apiv2";
+import { FirebaseError } from "../error";
+import * as iam from "./iam";
 
 describe("run", () => {
   describe("setInvokerCreate", () => {
@@ -268,8 +270,182 @@ describe("run", () => {
         expect(apiGetStub).to.be.calledOnce;
         expect(apiPostStub).to.not.be.called;
       });
+
+      it("should request IAM policy version 3 and preserve conditional invoker bindings", async () => {
+        const conditionalBinding = {
+          role: "roles/run.invoker",
+          members: ["user:conditional@example.com"],
+          condition: {
+            title: "temp",
+            expression: "request.time < timestamp('2030-01-01T00:00:00Z')",
+          },
+        };
+        apiGetStub.onFirstCall().resolves({
+          body: {
+            bindings: [
+              { role: "roles/run.viewer", members: ["user:viewer@example.com"] },
+              conditionalBinding,
+              {
+                role: "roles/run.invoker",
+                members: ["serviceAccount:old@project.iam.gserviceaccount.com"],
+              },
+            ],
+            etag: "etag-42",
+            version: 3,
+          },
+        });
+        apiPostStub.onFirstCall().callsFake((path: string, json: { policy: iam.Policy }) => {
+          expect(json.policy).to.deep.eq({
+            bindings: [
+              { role: "roles/run.viewer", members: ["user:viewer@example.com"] },
+              conditionalBinding,
+              {
+                role: "roles/run.invoker",
+                members: [
+                  "allUsers",
+                  "serviceAccount:service-123@gcp-sa-firebasedataconnect.iam.gserviceaccount.com",
+                ],
+              },
+            ],
+            etag: "etag-42",
+            version: 3,
+          });
+          return Promise.resolve();
+        });
+
+        await run.setInvokerUpdate(
+          "project",
+          "service",
+          ["public", "service-123@gcp-sa-firebasedataconnect.iam.gserviceaccount.com"],
+          client,
+        );
+        expect(apiGetStub).to.be.calledOnceWithExactly("service:getIamPolicy", {
+          queryParams: { "options.requestedPolicyVersion": 3 },
+        });
+        expect(apiPostStub).to.be.calledOnce;
+      });
+
+      it("should no-op when unconditional invoker binding already matches alongside conditional binding", async () => {
+        const conditionalBinding = {
+          role: "roles/run.invoker",
+          members: ["user:conditional@example.com"],
+          condition: {
+            title: "temp",
+            expression: "request.time < timestamp('2030-01-01T00:00:00Z')",
+          },
+        };
+        apiGetStub.onFirstCall().resolves({
+          body: {
+            bindings: [
+              conditionalBinding,
+              {
+                role: "roles/run.invoker",
+                members: [
+                  "serviceAccount:service-123@gcp-sa-firebasedataconnect.iam.gserviceaccount.com",
+                  "allUsers",
+                ],
+              },
+            ],
+            etag: "etag-42",
+            version: 3,
+          },
+        });
+
+        await run.setInvokerUpdate(
+          "project",
+          "service",
+          ["public", "service-123@gcp-sa-firebasedataconnect.iam.gserviceaccount.com"],
+          client,
+        );
+        expect(apiGetStub).to.be.calledOnce;
+        expect(apiPostStub).to.not.be.called;
+      });
+
+      it("should add unconditional invoker binding when only conditional invoker bindings exist", async () => {
+        const conditionalBinding = {
+          role: "roles/run.invoker",
+          members: ["user:conditional@example.com"],
+          condition: {
+            title: "temp",
+            expression: "request.time < timestamp('2030-01-01T00:00:00Z')",
+          },
+        };
+        apiGetStub.onFirstCall().resolves({
+          body: {
+            bindings: [conditionalBinding],
+            etag: "etag-99",
+            version: 3,
+          },
+        });
+        apiPostStub.onFirstCall().callsFake((path: string, json: { policy: iam.Policy }) => {
+          expect(json.policy).to.deep.eq({
+            bindings: [
+              conditionalBinding,
+              {
+                role: "roles/run.invoker",
+                members: [
+                  "serviceAccount:service-123@gcp-sa-firebasedataconnect.iam.gserviceaccount.com",
+                ],
+              },
+            ],
+            etag: "etag-99",
+            version: 3,
+          });
+          return Promise.resolve();
+        });
+
+        await run.setInvokerUpdate(
+          "project",
+          "service",
+          ["service-123@gcp-sa-firebasedataconnect.iam.gserviceaccount.com"],
+          client,
+        );
+        expect(apiPostStub).to.be.calledOnce;
+      });
+
+      it("should preserve HTTP status code and original error on getIamPolicy and setIamPolicy errors", async () => {
+        const rawGetErr = new FirebaseError("Too Many Requests", {
+          status: 429,
+          context: { response: { statusCode: 429 } },
+        });
+        apiGetStub.onFirstCall().rejects(rawGetErr);
+        const getErr = (await expect(
+          run.setInvokerUpdate(
+            "project",
+            "service",
+            ["service-123@gcp-sa-firebasedataconnect.iam.gserviceaccount.com"],
+            client,
+          ),
+        ).to.be.rejectedWith(
+          FirebaseError,
+          "Failed to get the IAM Policy on the Service service",
+        )) as FirebaseError;
+        expect(getErr.status).to.equal(429);
+        expect(getErr.original).to.equal(rawGetErr);
+
+        apiGetStub.onSecondCall().resolves({ body: {} });
+        const rawSetErr = new FirebaseError(
+          "Service account service-123@gcp-sa-firebasedataconnect.iam.gserviceaccount.com does not exist.",
+          { status: 400, context: { response: { statusCode: 400 } } },
+        );
+        apiPostStub.onFirstCall().rejects(rawSetErr);
+        const setErr = (await expect(
+          run.setInvokerUpdate(
+            "project",
+            "service",
+            ["service-123@gcp-sa-firebasedataconnect.iam.gserviceaccount.com"],
+            client,
+          ),
+        ).to.be.rejectedWith(
+          FirebaseError,
+          "Failed to set the IAM Policy on the Service service",
+        )) as FirebaseError;
+        expect(setErr.status).to.equal(400);
+        expect(setErr.original).to.equal(rawSetErr);
+      });
     });
   });
+
   describe("updateService", () => {
     let service: run.Service;
     let serviceIsResolved: sinon.SinonStub;
