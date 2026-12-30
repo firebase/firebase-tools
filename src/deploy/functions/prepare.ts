@@ -40,7 +40,11 @@ import { promptForFailurePolicies, promptForMinInstances } from "./prompts";
 import { needProjectId, needProjectNumber } from "../../projectUtils";
 import { logger } from "../../logger";
 import { ensureTriggerRegions } from "./triggerRegionHelper";
-import { ensureServiceAgentRoles, ensureGenkitMonitoringRoles } from "./checkIam";
+import {
+  ensureServiceAgentRoles,
+  ensureGenkitMonitoringRoles,
+  managedRolesChange,
+} from "./checkIam";
 import { FirebaseError, getErrMsg, getErrStack } from "../../error";
 
 import {
@@ -538,12 +542,27 @@ export async function prepare(
     haveBackend,
     options.dryRun,
   );
+  // Release grants the Genkit Monitoring roles to a managed account it creates or whose roles it
+  // changes. A dry run never reaches release, so it still reports them for an existing account.
+  const accountsHandledInRelease = Object.values(payload.functions).flatMap(
+    ({ wantBackend, managedSA, existingManagedSA, haveRoles }) => {
+      if (!managedSA) {
+        return [];
+      }
+      if (!existingManagedSA) {
+        return [managedSA];
+      }
+      const rolesChange = managedRolesChange(wantBackend.requiredRoles ?? [], haveRoles ?? []);
+      return rolesChange && !options.dryRun ? [managedSA] : [];
+    },
+  );
   await ensureGenkitMonitoringRoles(
     projectId,
     projectNumber,
     matchingBackend,
     haveBackend,
     options.dryRun,
+    accountsHandledInRelease,
   );
   // Actual granting of secret access permissions has been moved to the fabricator in release because declarative security may mean that the desired service account hasn't been created
   if (options.dryRun) {

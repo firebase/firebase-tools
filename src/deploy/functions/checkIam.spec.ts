@@ -244,7 +244,76 @@ describe("checkIam", () => {
     });
   });
 
+  describe("managedRolesChange", () => {
+    it("returns false when the account has exactly the declared roles", () => {
+      expect(checkIam.managedRolesChange(["roles/a"], ["roles/a"])).to.be.false;
+    });
+
+    it("returns true when a declared role is missing", () => {
+      expect(checkIam.managedRolesChange(["roles/a", "roles/b"], ["roles/a"])).to.be.true;
+    });
+
+    it("returns true when the account has an undeclared role", () => {
+      expect(checkIam.managedRolesChange(["roles/a"], ["roles/a", "roles/b"])).to.be.true;
+    });
+
+    it("ignores Genkit Monitoring roles the account already has", () => {
+      expect(
+        checkIam.managedRolesChange(["roles/a"], ["roles/a", ...checkIam.GENKIT_MONITORING_ROLES]),
+      ).to.be.false;
+    });
+  });
+
   describe("ensureGenkitMonitoringRoles", () => {
+    const managedSA = `firebase-fn-123@${projectId}.iam.gserviceaccount.com`;
+    const managedGenkitFn: backend.Endpoint = {
+      id: "managedGenkitFn",
+      platform: "gcfv2",
+      entryPoint: "managedGenkitFn",
+      serviceAccount: managedSA,
+      callableTrigger: {
+        genkitAction: "action",
+      },
+      ...SPEC,
+    };
+
+    it("should skip a managed service account that this deploy will create", async () => {
+      await checkIam.ensureGenkitMonitoringRoles(
+        projectId,
+        projectNumber,
+        backend.of(managedGenkitFn),
+        backend.empty(),
+        false,
+        [managedSA],
+      );
+
+      expect(getIamStub).to.not.have.been.called;
+      expect(setIamStub).to.not.have.been.called;
+    });
+
+    it("should grant roles to a managed service account that already exists", async () => {
+      getIamStub.resolves({ etag: "etag", version: 3, bindings: [BINDING] });
+      setIamStub.resolves({});
+
+      await checkIam.ensureGenkitMonitoringRoles(
+        projectId,
+        projectNumber,
+        backend.of(managedGenkitFn),
+        backend.empty(),
+        false,
+        [],
+      );
+
+      expect(setIamStub).to.have.been.calledOnce;
+      const policy = setIamStub.firstCall.args[1] as {
+        bindings: { role: string; members: string[] }[];
+      };
+      for (const role of checkIam.GENKIT_MONITORING_ROLES) {
+        const binding = policy.bindings.find((b) => b.role === role);
+        expect(binding?.members).to.deep.equal([`serviceAccount:${managedSA}`]);
+      }
+    });
+
     it("should return early if we do not have new endpoints", async () => {
       const fn1: backend.Endpoint = {
         id: "genkitFn1",

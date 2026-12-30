@@ -141,7 +141,7 @@ function reduceEventsToServices(services: Array<Service>, endpoint: backend.Endp
 }
 
 /** Checks whether the given endpoint is a Genkit callable function. */
-function isGenkitEndpoint(endpoint: backend.Endpoint): boolean {
+export function isGenkitEndpoint(endpoint: backend.Endpoint): boolean {
   return (
     backend.isCallableTriggered(endpoint) && endpoint.callableTrigger.genkitAction !== undefined
   );
@@ -183,12 +183,28 @@ export async function obtainDefaultComputeServiceAgentBindings(
 }
 
 /**
+ * Whether the declared roles differ from a managed service account's current roles. The release
+ * phase grants missing Genkit Monitoring roles only when they differ, and never revokes them.
+ */
+export function managedRolesChange(
+  requiredRoles: readonly string[],
+  haveRoles: readonly string[],
+): boolean {
+  return (
+    requiredRoles.some((r) => !haveRoles.includes(r)) ||
+    haveRoles.some((r) => !requiredRoles.includes(r) && !GENKIT_MONITORING_ROLES.includes(r))
+  );
+}
+
+/**
  * Checks and sets the roles for any genkit deployed functions that are required
  * for Firebase Genkit Monitoring.
  * @param projectId human readable project id
  * @param projectNumber project number
  * @param want backend that we want to deploy
  * @param have backend that we have currently deployed
+ * @param dryRun if true, report the roles that would be granted without granting them
+ * @param accountsHandledInRelease declarative security accounts whose roles the release phase sets
  */
 export async function ensureGenkitMonitoringRoles(
   projectId: string,
@@ -196,8 +212,15 @@ export async function ensureGenkitMonitoringRoles(
   want: backend.Backend,
   have: backend.Backend,
   dryRun?: boolean,
+  accountsHandledInRelease: readonly string[] = [],
 ): Promise<void> {
-  const wantEndpoints = backend.allEndpoints(want).filter(isGenkitEndpoint);
+  const wantEndpoints = backend
+    .allEndpoints(want)
+    .filter(isGenkitEndpoint)
+    .filter(
+      (endpoint) =>
+        !endpoint.serviceAccount || !accountsHandledInRelease.includes(endpoint.serviceAccount),
+    );
   const newEndpoints = wantEndpoints.filter(backend.missingEndpoint(have));
 
   if (newEndpoints.length === 0) {
