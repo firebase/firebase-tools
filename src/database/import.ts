@@ -11,6 +11,7 @@ type JsonType = { [key: string]: JsonType } | string | number | boolean;
 
 type Data = {
   json: JsonType;
+  /** URL path of the data. Database keys in it are percent-encoded. */
   pathname: string;
 };
 
@@ -59,7 +60,8 @@ class BatchChunks extends stream.Transform {
     let json = {};
     let size = 0;
     for (const chunk of batch) {
-      const truncatedPath = chunk.pathname.substring(pathname.length + 1); // +1 to trim leading slash
+      // +1 to trim leading slash
+      const truncatedPath = decodeURIComponent(chunk.pathname.substring(pathname.length + 1));
       json = Object.assign({}, json, { [truncatedPath]: chunk.json });
       size += chunk.size;
     }
@@ -71,7 +73,7 @@ class BatchChunks extends stream.Transform {
     if (typeof json === "string" || typeof json === "number" || typeof json === "boolean") {
       const tokens = pathname.split("/");
       const lastToken = tokens.pop();
-      return { json: { [lastToken!]: json }, pathname: tokens.join("/"), size };
+      return { json: { [decodeURIComponent(lastToken!)]: json }, pathname: tokens.join("/"), size };
     }
     if (Array.isArray(json)) {
       return { json: { ...json }, pathname, size };
@@ -293,6 +295,6 @@ export default class DatabaseImporter {
   }
 
   private joinPath(root: string, key: string): string {
-    return [root, key].join("/").replace("//", "/");
+    return [root, encodeURIComponent(key)].join("/").replace("//", "/");
   }
 }
