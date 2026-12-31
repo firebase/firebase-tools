@@ -2,7 +2,7 @@
 set -e
 
 printusage() {
-  echo "publish.sh <version> [branch] [--use-oss-gate]"
+  echo "publish.sh <version> [branch] [--use-oss-gate | --no-use-oss-gate]"
   echo "REPOSITORY_ORG and REPOSITORY_NAME should be set in the environment."
   echo "e.g. REPOSITORY_ORG=user, REPOSITORY_NAME=repo"
   echo ""
@@ -11,15 +11,20 @@ printusage() {
   echo "  branch: required if version is 'preview'"
   echo ""
   echo "Options:"
-  echo "  --use-oss-gate: Publish npm package through OSS Exit Gate"
+  echo "  --use-oss-gate: Publish npm package through OSS Exit Gate (default)"
+  echo "  --no-use-oss-gate: Fall back to publishing npm package through Wombat"
 }
 
-USE_OSS_GATE=false
+USE_OSS_GATE=true
 POSITIONAL_ARGS=()
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --use-oss-gate)
       USE_OSS_GATE=true
+      shift
+      ;;
+    --no-use-oss-gate)
+      USE_OSS_GATE=false
       shift
       ;;
     -*)
