@@ -29,7 +29,7 @@ export const query_collection = tool(
             .object({
               string_value: z.string().optional().describe("The string value to compare against."),
               boolean_value: z
-                .string()
+                .boolean()
                 .optional()
                 .describe("The boolean value to compare against."),
               string_array_value: z
@@ -101,30 +101,29 @@ export const query_collection = tool(
       from: [{ collectionId: collection_path, allDescendants: false }],
     };
     if (filters) {
+      const fieldFilters: NonNullable<
+        NonNullable<StructuredQuery["where"]>["compositeFilter"]
+      >["filters"] = [];
+      for (const f of filters) {
+        const out = Object.entries(f.compare_value).filter(([, value]) => {
+          return value !== null && value !== undefined;
+        });
+        if (out.length !== 1) {
+          return mcpError("One and only one value may be specified per filters object.");
+        }
+        const [, rawValue] = out[0];
+        fieldFilters.push({
+          fieldFilter: {
+            field: { fieldPath: f.field },
+            op: f.op,
+            value: convertInputToValue(rawValue),
+          },
+        });
+      }
       structuredQuery.where = {
         compositeFilter: {
           op: "AND",
-          filters: filters.map((f) => {
-            if (
-              f.compare_value.boolean_value &&
-              f.compare_value.double_value &&
-              f.compare_value.integer_value &&
-              f.compare_value.string_array_value &&
-              f.compare_value.string_value
-            ) {
-              throw mcpError("One and only one value may be specified per filters object.");
-            }
-            const out = Object.entries(f.compare_value).filter(([, value]) => {
-              return value !== null && value !== undefined;
-            });
-            return {
-              fieldFilter: {
-                field: { fieldPath: f.field },
-                op: f.op,
-                value: convertInputToValue(out[0][1]),
-              },
-            };
-          }),
+          filters: fieldFilters,
         },
       };
     }
