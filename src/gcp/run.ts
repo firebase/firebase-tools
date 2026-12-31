@@ -265,11 +265,14 @@ export async function getIamPolicy(
   httpClient: Client = client,
 ): Promise<IamPolicy> {
   try {
-    const response = await httpClient.get<IamPolicy>(`${serviceName}:getIamPolicy`);
+    const response = await httpClient.get<IamPolicy>(`${serviceName}:getIamPolicy`, {
+      queryParams: { "options.requestedPolicyVersion": 3 },
+    });
     return response.body;
   } catch (err: any) {
     throw new FirebaseError(`Failed to get the IAM Policy on the Service ${serviceName}`, {
       original: err,
+      status: err?.context?.response?.statusCode,
     });
   }
 }
@@ -323,16 +326,19 @@ export async function setInvokerUpdate(
   const invokerRole = "roles/run.invoker";
   const currentPolicy = await getIamPolicy(serviceName, httpClient);
   const currentInvokerBinding = currentPolicy.bindings?.find(
-    (binding) => binding.role === invokerRole,
+    (binding) => binding.role === invokerRole && !binding.condition,
   );
   if (
     currentInvokerBinding &&
-    JSON.stringify(currentInvokerBinding.members.sort()) === JSON.stringify(invokerMembers.sort())
+    JSON.stringify([...(currentInvokerBinding.members ?? [])].sort()) ===
+      JSON.stringify([...invokerMembers].sort())
   ) {
     return;
   }
 
-  const bindings = (currentPolicy.bindings || []).filter((binding) => binding.role !== invokerRole);
+  const bindings = (currentPolicy.bindings || []).filter(
+    (binding) => binding.role !== invokerRole || Boolean(binding.condition),
+  );
   bindings.push({
     role: invokerRole,
     members: invokerMembers,

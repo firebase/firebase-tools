@@ -173,6 +173,25 @@ describe("proto", () => {
       expect(invokerMembers).to.deep.eq(["allUsers"]);
     });
 
+    it("should preserve explicit service accounts alongside public invoker and deduplicate members", () => {
+      const invokerMembers = proto.getInvokerMembers(
+        [
+          "public",
+          "public",
+          "sa@",
+          "sa@project.iam.gserviceaccount.com",
+          "service-123@gcp-sa-firebasedataconnect.iam.gserviceaccount.com",
+        ],
+        "project",
+      );
+
+      expect(invokerMembers).to.deep.eq([
+        "allUsers",
+        "serviceAccount:sa@project.iam.gserviceaccount.com",
+        "serviceAccount:service-123@gcp-sa-firebasedataconnect.iam.gserviceaccount.com",
+      ]);
+    });
+
     it("should return formatted service accounts with invoker array", () => {
       const invokerMembers = proto.getInvokerMembers(
         ["service-account1@", "service-account2@project.iam.gserviceaccount.com"],

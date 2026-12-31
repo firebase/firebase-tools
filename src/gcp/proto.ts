@@ -205,10 +205,11 @@ export function getInvokerMembers(invoker: string[], projectId: string): string[
   if (invoker.includes("private")) {
     return [];
   }
-  if (invoker.includes("public")) {
-    return ["allUsers"];
-  }
-  return invoker.map((inv) => formatServiceAccount(inv, projectId));
+  return Array.from(
+    new Set(
+      invoker.map((inv) => (inv === "public" ? "allUsers" : formatServiceAccount(inv, projectId))),
+    ),
+  );
 }
 
 /**
