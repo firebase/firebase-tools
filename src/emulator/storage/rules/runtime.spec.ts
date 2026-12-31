@@ -1,12 +1,23 @@
 import { expect } from "chai";
+import * as sinon from "sinon";
+import { Client } from "../../../apiv2";
+import { EmulatorRegistry } from "../../registry";
 import { createAuthExpressionValue, StorageRulesRuntime } from "./runtime";
-import { RulesetOperationMethod, RuntimeActionResponse } from "./types";
+import {
+  RulesetOperationMethod,
+  RuntimeActionBundle,
+  RuntimeActionResponse,
+  RuntimeActionVerifyResponse,
+} from "./types";
 
-// Reaches the private stdout handler and pending-request map so we can drive the
-// framing logic directly, without spawning the Java rules runtime.
+// Accesses runtime internals without spawning the Java rules runtime.
 type RuntimeInternals = {
   _requests: Record<number, { request: unknown; handler: (rap: RuntimeActionResponse) => void }>;
   handleRuntimeStdout(chunk: string): void;
+  _sendRequest(
+    request: RuntimeActionBundle,
+    overrideId?: number,
+  ): Promise<RuntimeActionVerifyResponse>;
 };
 
 function runtimeWithPendingIds(ids: number[]): {
@@ -66,6 +77,41 @@ describe("Storage Rules Runtime", () => {
       const result = createAuthExpressionValue(opts);
       expect(result.map_value?.fields.uid).to.deep.equal({ string_value: "test_user" });
       expect(result.map_value?.fields.token).to.exist;
+    });
+  });
+
+  describe("Firestore document lookups", () => {
+    const sandbox = sinon.createSandbox();
+
+    afterEach(() => sandbox.restore());
+
+    it("encodes the document ID and preserves path separators", async () => {
+      const runtime = new StorageRulesRuntime();
+      const sendRequest = sandbox.stub(runtime as unknown as RuntimeInternals, "_sendRequest");
+      const uid = "auth0|0000000000000000000000aa";
+      sendRequest.onFirstCall().resolves({
+        action: "fetch_firestore_document",
+        context: { path: `/databases/(default)/documents/users/${uid}` },
+      });
+      sendRequest.onSecondCall().resolves({ result: { permit: true } });
+      sandbox.stub(EmulatorRegistry, "url").returns(new URL("http://localhost:8080"));
+      const get = sandbox.stub(Client.prototype, "get").resolves({
+        status: 200,
+        body: { name: `users/${uid}`, fields: {} },
+      });
+
+      const result = await runtime.verifyWithRuleset("ruleset", {
+        file: {},
+        method: RulesetOperationMethod.CREATE,
+        path: `/${uid}/file.txt`,
+        projectId: "demo-test",
+      });
+
+      expect(result.permitted).to.be.true;
+      sinon.assert.calledOnceWithExactly(
+        get,
+        "projects/demo-test/databases/(default)/documents/users/auth0%7C0000000000000000000000aa",
+      );
     });
   });
 
