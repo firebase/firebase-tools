@@ -1,4 +1,5 @@
 import { expect } from "chai";
+import * as crossSpawn from "cross-spawn";
 import * as fs from "fs-extra";
 import * as os from "os";
 import * as path from "path";
@@ -27,6 +28,15 @@ describe("init tool", () => {
     sandbox.stub(server, "ready").resolves();
     sandbox.stub(server, "getProjectId").resolves("test-project");
     sandbox.stub(server, "getAuthenticatedUser").resolves("test@example.com");
+    // FirebaseMcpServer probes `firebase --version` when building the tool context.
+    sandbox.stub(crossSpawn, "sync").returns({
+      status: 0,
+      stdout: Buffer.from(""),
+      stderr: Buffer.from(""),
+      output: [],
+      pid: 0,
+      signal: null,
+    });
   });
 
   afterEach(() => {
