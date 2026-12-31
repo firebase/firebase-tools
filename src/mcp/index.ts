@@ -43,6 +43,7 @@ import { timeoutFallback } from "../timeout";
 import { trackGA4 } from "../track";
 import { mcpAuthError, NO_PROJECT_ERROR, noProjectDirectory } from "./errors";
 import { LoggingStdioServerTransport } from "./logging-transport";
+import { exitOnStdinClose } from "./exit-on-stdin-close";
 import { ServerPrompt } from "./prompt";
 import { availablePrompts } from "./prompts/index";
 import { resolveResource, resources, resourceTemplates } from "./resources";
@@ -609,6 +610,7 @@ export class FirebaseMcpServer {
       ? new LoggingStdioServerTransport(process.env.FIREBASE_MCP_DEBUG_LOG)
       : new StdioServerTransport();
     await this.server.connect(transport);
+    exitOnStdinClose(process.stdin, this.server);
   }
 
   private async safeCheckBillingEnabled(projectId: string): Promise<boolean> {
