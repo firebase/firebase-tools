@@ -1,4 +1,5 @@
 - Fixed `firebase functions:shell` requiring authentication when targeting a demo project. (#4681)
+- Fixed the `query_collection` MCP tool sending `boolean_value` filters as strings instead of booleans. (#11783)
 - Migrated the Firebase CLI Docker image base OS from Alpine (`musl`/`apk`) to Debian Trixie (`glibc`/`apt`, Node 24.22.2). (#11581)
 - Improved the error shown when deploying Functions or Extensions to a Google Cloud project that does not have Firebase enabled. (#10379)
 - Fixed Sign in with Apple display name not being populated from the `user` parameter in the Auth Emulator. (#5664)
