@@ -1,10 +1,9 @@
 import { z } from "zod";
 import { tool } from "../../tool";
 import { mcpError, toContent } from "../../util";
-import * as url from "node:url";
 import { Client } from "../../../apiv2";
 import { text } from "node:stream/consumers";
-import path from "node:path";
+import { getRtdbRequestUrl } from "./url";
 
 export const get_data = tool(
   "database",
@@ -41,14 +40,7 @@ export const get_data = tool(
       return mcpError(`paths must start with '/' (you passed ''${getPath}')`);
     }
 
-    const dbUrl = new url.URL(
-      databaseUrl
-        ? `${databaseUrl}/${getPath}.json`
-        : path.join(
-            `https://${projectId}-default-rtdb.us-central1.firebasedatabase.app`,
-            `${getPath}.json`,
-          ),
-    );
+    const dbUrl = getRtdbRequestUrl(databaseUrl, projectId, getPath);
 
     const client = new Client({
       urlPrefix: dbUrl.origin,
@@ -60,6 +52,7 @@ export const get_data = tool(
     const res = await client.request<unknown, NodeJS.ReadableStream>({
       method: "GET",
       path: dbUrl.pathname,
+      queryParams: dbUrl.searchParams,
       responseType: "stream",
       resolveOnHTTPError: true,
     });
