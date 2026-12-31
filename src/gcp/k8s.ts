@@ -51,19 +51,3 @@ export interface SecretEnvVar {
 }
 
 export type EnvVar = PlaintextEnvVar | SecretEnvVar;
-
-export type ResourceType = "cpu" | "memory" | "nvidia.com/gpu";
-
-export interface Container {
-  name?: string;
-  image: string;
-  command?: string[];
-  args?: string[];
-  env: EnvVar[];
-  workingDir?: string;
-  resources: {
-    limits: Record<ResourceType, string>;
-  };
-  cpuIdle?: boolean;
-  startupCpuBoost?: boolean;
-}
