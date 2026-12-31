@@ -54,12 +54,27 @@ export async function getPlatformsFromFolder(dirPath: string): Promise<Platform[
   return [...new Set(apps.map((app) => app.platform))];
 }
 
+const inFlightDetectApps = new Map<string, Promise<App[]>>();
+
 /**
- * Detects the apps in a given directory.
+ * Detects the apps in a given directory, coalescing concurrent in-flight scans for the same path.
  * @param dirPath The current working directory to scan.
  * @return A list of apps detected.
  */
-export async function detectApps(dirPath: string): Promise<App[]> {
+export function detectApps(dirPath: string): Promise<App[]> {
+  const key = path.resolve(dirPath);
+  const existing = inFlightDetectApps.get(key);
+  if (existing) {
+    return existing;
+  }
+  const pending = detectAppsUncached(dirPath).finally(() => {
+    inFlightDetectApps.delete(key);
+  });
+  inFlightDetectApps.set(key, pending);
+  return pending;
+}
+
+async function detectAppsUncached(dirPath: string): Promise<App[]> {
   const [packageJsonFiles, pubSpecYamlFiles, srcMainFolders, xCodeProjects, unityVersionFiles] =
     await Promise.all([
       detectFiles(dirPath, "package.json"),

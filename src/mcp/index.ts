@@ -82,6 +82,7 @@ export class FirebaseMcpServer {
   server: Server;
   activeFeatures?: ServerFeature[];
   detectedFeatures?: ServerFeature[];
+  private detectedFeaturesPromise?: Promise<ServerFeature[]>;
   enabledTools?: string[];
   clientInfo?: { name?: string; version?: string };
   emulatorHubClient?: EmulatorHubClient;
@@ -206,7 +207,24 @@ export class FirebaseMcpServer {
   }
 
   async detectActiveFeatures(): Promise<ServerFeature[]> {
-    if (this.detectedFeatures?.length) return this.detectedFeatures; // memoized
+    if (this.detectedFeatures !== undefined) return this.detectedFeatures; // memoized
+    if (this.detectedFeaturesPromise) return this.detectedFeaturesPromise;
+    const pending = this._detectActiveFeatures();
+    this.detectedFeaturesPromise = pending;
+    try {
+      const detected = await pending;
+      if (this.detectedFeaturesPromise === pending) {
+        this.detectedFeatures = detected;
+      }
+      return detected;
+    } finally {
+      if (this.detectedFeaturesPromise === pending) {
+        this.detectedFeaturesPromise = undefined;
+      }
+    }
+  }
+
+  private async _detectActiveFeatures(): Promise<ServerFeature[]> {
     this.logger.debug("detecting active features of Firebase MCP server...");
     const projectId = (await this.getProjectId()) || "";
     const accountEmail = await this.getAuthenticatedUser();
@@ -219,11 +237,11 @@ export class FirebaseMcpServer {
         return null;
       }),
     );
-    this.detectedFeatures = detected.filter((f): f is ServerFeature => !!f);
+    const active = detected.filter((f): f is ServerFeature => !!f);
     this.logger.debug(
-      `detected features of Firebase MCP server:  ${this.detectedFeatures.join(", ") || "<none>"}`,
+      `detected features of Firebase MCP server:  ${active.join(", ") || "<none>"}`,
     );
-    return this.detectedFeatures;
+    return active;
   }
 
   async getEmulatorHubClient(): Promise<EmulatorHubClient | undefined> {
@@ -289,6 +307,7 @@ export class FirebaseMcpServer {
     this.updateStoredClientConfig({ projectRoot: newRoot });
     this.cachedProjectDir = newRoot || undefined;
     this.detectedFeatures = undefined; // reset detected features
+    this.detectedFeaturesPromise = undefined;
     void this.server.sendToolListChanged();
     void this.server.sendPromptListChanged();
   }

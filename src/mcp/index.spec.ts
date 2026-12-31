@@ -4,6 +4,7 @@ import * as crossSpawn from "cross-spawn";
 import { FirebaseMcpServer } from "./index";
 import * as requireAuthModule from "../requireAuth";
 import * as trackModule from "../track";
+import * as availabilityModule from "./util/availability";
 import { ServerTool } from "./tool";
 
 describe("FirebaseMcpServer.getAuthenticatedUser", () => {
@@ -315,5 +316,121 @@ describe("FirebaseMcpServer prompts", () => {
         params: { name: "firebase:deploy" },
       }),
     ).to.be.rejectedWith("Prompt 'firebase:deploy' could not be found.");
+  });
+});
+
+describe("FirebaseMcpServer.detectActiveFeatures deduplication", () => {
+  beforeEach(() => {
+    sinon.stub(crossSpawn, "sync").returns({
+      status: 0,
+      stdout: Buffer.from("16.0.1"),
+      stderr: Buffer.from(""),
+      output: [],
+      pid: 1234,
+      signal: null,
+    });
+  });
+
+  afterEach(() => {
+    sinon.restore();
+  });
+
+  it("coalesces concurrent calls and memoizes the result", async () => {
+    const server = new FirebaseMcpServer({ projectRoot: "/test/project" });
+    server.cachedProjectDir = "/test/project";
+    const getProjectIdStub = sinon.stub(server, "getProjectId").resolves(undefined);
+    sinon.stub(server, "getAuthenticatedUser").resolves(null);
+    let resolveCheck!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      resolveCheck = resolve;
+    });
+    sinon
+      .stub(availabilityModule, "getDefaultFeatureAvailabilityCheck")
+      .callsFake((feature) => async () => {
+        await gate;
+        return feature === "core";
+      });
+
+    const p1 = server.detectActiveFeatures();
+    const p2 = server.detectActiveFeatures();
+    resolveCheck();
+    const [r1, r2] = await Promise.all([p1, p2]);
+
+    expect(r1).to.deep.equal(["core"]);
+    expect(r2).to.deep.equal(["core"]);
+    expect(getProjectIdStub.calledOnce).to.be.true;
+
+    // Memoized result is reused on subsequent calls.
+    const r3 = await server.detectActiveFeatures();
+    expect(r3).to.deep.equal(["core"]);
+    expect(getProjectIdStub.calledOnce).to.be.true;
+  });
+
+  it("discards a stale in-flight scan when setProjectRoot is called without clearing the newer scan", async () => {
+    const server = new FirebaseMcpServer({ projectRoot: "/project-a" });
+    server.cachedProjectDir = "/project-a";
+    sinon.stub(server, "getProjectId").resolves(undefined);
+    sinon.stub(server, "getAuthenticatedUser").resolves(null);
+    sinon.stub(server, "updateStoredClientConfig").returns({});
+    sinon.stub(server.server, "sendToolListChanged").resolves();
+    sinon.stub(server.server, "sendPromptListChanged").resolves();
+
+    let markFirstStarted!: () => void;
+    const firstStarted = new Promise<void>((resolve) => {
+      markFirstStarted = resolve;
+    });
+    let resolveFirst!: () => void;
+    const firstGate = new Promise<void>((resolve) => {
+      resolveFirst = resolve;
+    });
+    let resolveSecond!: () => void;
+    const secondGate = new Promise<void>((resolve) => {
+      resolveSecond = resolve;
+    });
+    let coreCallCount = 0;
+    sinon
+      .stub(availabilityModule, "getDefaultFeatureAvailabilityCheck")
+      .callsFake((feature) => async () => {
+        if (feature === "core") {
+          const callIndex = ++coreCallCount;
+          if (callIndex === 1) {
+            markFirstStarted();
+          }
+          await (callIndex === 1 ? firstGate : secondGate);
+          return callIndex === 2;
+        }
+        return false;
+      });
+
+    const stalePromise = server.detectActiveFeatures();
+    await firstStarted;
+    server.setProjectRoot("/project-b");
+    const freshPromise = server.detectActiveFeatures();
+
+    // Wait for the stale scan to settle while the fresh scan is still in flight.
+    resolveFirst();
+    expect(await stalePromise).to.deep.equal([]);
+    expect(server.detectedFeatures).to.be.undefined;
+
+    // A third caller must join the still-running fresh scan instead of starting a duplicate.
+    const joinedPromise = server.detectActiveFeatures();
+    resolveSecond();
+    expect(await Promise.all([freshPromise, joinedPromise])).to.deep.equal([["core"], ["core"]]);
+    expect(coreCallCount).to.equal(2);
+    expect(server.detectedFeatures).to.deep.equal(["core"]);
+  });
+
+  it("clears the in-flight promise on failure so the next call retries", async () => {
+    const server = new FirebaseMcpServer({ projectRoot: "/test/project" });
+    server.cachedProjectDir = "/test/project";
+    const getProjectIdStub = sinon.stub(server, "getProjectId");
+    getProjectIdStub.onFirstCall().rejects(new Error("transient failure"));
+    getProjectIdStub.onSecondCall().resolves(undefined);
+    sinon.stub(server, "getAuthenticatedUser").resolves(null);
+    sinon.stub(availabilityModule, "getDefaultFeatureAvailabilityCheck").returns(async () => false);
+
+    await expect(server.detectActiveFeatures()).to.be.rejectedWith("transient failure");
+    expect(await server.detectActiveFeatures()).to.deep.equal([]);
+    expect(getProjectIdStub.calledTwice).to.be.true;
   });
 });
