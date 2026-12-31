@@ -201,13 +201,13 @@ describe("parseTestFiles", () => {
     it("returns an empty list if no match", async () => {
       writeFile("aaa.yaml", createBasicTest(["axx", "ayy", "azz"]));
       writeFile("bbb.yaml", createBasicTest(["bxx", "byy", "bzz"]));
-      expect(await getTestCaseNames("yyy")).to.eql([]);
+      expect(await getTestCaseNames("yyy\\.yaml")).to.eql([]);
     });
 
     it("filters on filename", async () => {
       writeFile("aaa.yaml", createBasicTest(["axx", "ayy", "azz"]));
       writeFile("bbb.yaml", createBasicTest(["bxx", "byy", "bzz"]));
-      expect(await getTestCaseNames("aaa")).to.eql(["axx", "ayy", "azz"]);
+      expect(await getTestCaseNames("aaa\\.yaml")).to.eql(["axx", "ayy", "azz"]);
     });
 
     it("filters on test case name", async () => {
