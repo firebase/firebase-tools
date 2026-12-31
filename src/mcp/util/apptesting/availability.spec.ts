@@ -1,4 +1,6 @@
 import * as mockfs from "mock-fs";
+import * as os from "os";
+import * as path from "path";
 import * as sinon from "sinon";
 import { FirebaseMcpServer } from "../../index";
 import { RC } from "../../../rc";
@@ -101,4 +103,21 @@ describe("isAppTestingAvailable", () => {
     const result = await isAppTestingAvailable(mockContext("/test-dir"));
     expect(result).to.be.true;
   });
+
+  for (const [label, dir] of [
+    ["the home directory", os.homedir()],
+    ["the filesystem root", path.parse(os.homedir()).root],
+  ]) {
+    it(`returns false without scanning ${label} even when it holds an Android app`, async () => {
+      checkStub.resolves(true);
+      mockfs({
+        [path.join(os.homedir(), "code", "android")]: {
+          "build.gradle": "",
+          src: { main: {} },
+        },
+      });
+      const result = await isAppTestingAvailable(mockContext(dir));
+      expect(result).to.be.false;
+    });
+  }
 });

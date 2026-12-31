@@ -355,8 +355,7 @@ export class FirebaseMcpServer {
   }
 
   async mcpListTools(): Promise<ListToolsResult> {
-    await this.detectProjectRoot();
-    await this.detectActiveFeatures();
+    await this.detectProjectSetup();
     const hasActiveProject = !!(await this.getProjectId());
     await this.trackGA4("mcp_list_tools");
     const skipAutoAuthForStudio = isFirebaseStudio();
@@ -435,7 +434,7 @@ export class FirebaseMcpServer {
 
   async mcpListPrompts(): Promise<ListPromptsResult> {
     await this.detectProjectRoot();
-    await this.detectActiveFeatures();
+    if (!this.activeFeatures?.length) await this.detectActiveFeatures();
     const hasActiveProject = !!(await this.getProjectId());
     await this.trackGA4("mcp_list_prompts");
     const skipAutoAuthForStudio = isFirebaseStudio();

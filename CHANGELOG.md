@@ -13,4 +13,5 @@
 - Fixed SQL Connect (Data Connect) emulator export failing with `ENOENT` when run from a subdirectory of the project root. (#8612)
 - Fixed an unhandled promise rejection during Firebase Hosting deploy when hashing files fails (for example, on broken symlinks). (#1670)
 - Fixed the `firebase_deploy` MCP tool failing for Hosting configs with no `site`, and reporting success when `only` matched nothing to deploy. (#11858)
+- Fixed the MCP server scanning the whole disk or home directory for apps when started from `/` or `~`, and running feature detection even when `--only` or `--tools` is set. (#11652)
 - Fixed a startup race condition in the Data Connect emulator by configuring PostgreSQL at launch via `--local_connection_string` and `PGPASSWORD` instead of `/emulator/configure`. (#11665)

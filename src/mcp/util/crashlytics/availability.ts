@@ -4,6 +4,7 @@ import { getPlatformsFromFolder, Platform, detectFiles } from "../../../appUtils
 import * as fs from "fs-extra";
 import * as path from "path";
 import { Client } from "../../../apiv2";
+import { isTooBroadToScan } from "../scanScope";
 
 /**
  * Returns a function that detects whether Crashlytics is available.
@@ -19,6 +20,10 @@ const CRASHLYTICS_GRADLE_PATTERN =
 async function isCrashlyticsInstalled(ctx: McpContext): Promise<boolean> {
   const host = ctx.host;
   const projectDir = getProjectDir(ctx);
+  if (isTooBroadToScan(projectDir)) {
+    host.logger.debug(`Skipping Crashlytics detection in ${projectDir}.`);
+    return false;
+  }
   const platforms = await getPlatformsFromFolder(projectDir);
 
   // If this is not a supported platform, then Crashlytics will not be present
