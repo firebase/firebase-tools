@@ -88,6 +88,15 @@ export function parseFieldName(name: string): FieldName {
 }
 
 /**
+ * Percent-encodes each segment of a resource path (e.g. a document name) so it can be used in a
+ * request URL. Without this, characters such as "+", "%", "?" or "#" in a document ID are
+ * misread by the server (a "+" becomes a space), so the request targets the wrong document.
+ */
+export function encodeResourcePath(path: string): string {
+  return path.split("/").map(encodeURIComponent).join("/");
+}
+
+/**
  * Performs XOR operator between two boolean values
  */
 export function booleanXOR(a: boolean, b: boolean): boolean {

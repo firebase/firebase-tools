@@ -74,6 +74,22 @@ describe("IndexNameParsing", () => {
   });
 });
 
+describe("encodeResourcePath", () => {
+  it("should leave a plain path unchanged", () => {
+    const path = "projects/p/databases/(default)/documents/users/alice";
+    expect(util.encodeResourcePath(path)).to.equal(path);
+  });
+
+  it("should encode reserved characters in each segment but keep the slashes", () => {
+    expect(
+      util.encodeResourcePath("projects/p/databases/(default)/documents/users/test+test"),
+    ).to.equal("projects/p/databases/(default)/documents/users/test%2Btest");
+    expect(util.encodeResourcePath("users/a b/items/50%?#")).to.equal(
+      "users/a%20b/items/50%25%3F%23",
+    );
+  });
+});
+
 describe("Get current minute", () => {
   it("should be a string in ISO 8601 format with no second or millisecond component", () => {
     const currentMinuteString = util.getCurrentMinuteAsIsoString();

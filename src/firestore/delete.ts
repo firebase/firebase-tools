@@ -7,6 +7,7 @@ import { FirebaseError } from "../error";
 import { logger } from "../logger";
 import * as utils from "../utils";
 import { firestoreOriginOrEmulator } from "../api";
+import { encodeResourcePath } from "./util";
 
 // Datastore allowed numeric IDs where Firestore only allows strings. Numeric IDs are
 // exposed to Firestore as __idNUM__, so this is the lowest possible negative numeric
@@ -289,7 +290,7 @@ export class FirestoreDelete {
     batchSize: number,
     startAfter?: string,
   ): Promise<Document[]> {
-    const url = this.parent + ":runQuery";
+    const url = encodeResourcePath(this.parent) + ":runQuery";
     const body = this.isDocumentPath
       ? this.docDescendantsQuery(allDescendants, batchSize, startAfter)
       : this.collectionDescendantsQuery(allDescendants, batchSize, startAfter);
