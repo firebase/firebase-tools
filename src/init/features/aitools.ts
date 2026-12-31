@@ -20,7 +20,7 @@ export async function doSetup(setup: Setup, config: Config) {
   logger.info(
     "This command will configure AI coding assistants to work with your Firebase project by:",
   );
-  utils.logBullet("• Setting up the Firebase MCP server for direct Firebase operations");
+  utils.logBullet("• Setting up the Firebase MCP server for tools that support automatic setup");
   utils.logBullet("• Installing context files that help AI understand:");
   utils.logBullet("  - Firebase project structure and firebase.json configuration");
   utils.logBullet("  - Common Firebase CLI commands and debugging practices");
