@@ -14,3 +14,4 @@
 - Fixed an unhandled promise rejection during Firebase Hosting deploy when hashing files fails (for example, on broken symlinks). (#1670)
 - Fixed the `firebase_deploy` MCP tool failing for Hosting configs with no `site`, and reporting success when `only` matched nothing to deploy. (#11858)
 - Fixed a startup race condition in the Data Connect emulator by configuring PostgreSQL at launch via `--local_connection_string` and `PGPASSWORD` instead of `/emulator/configure`. (#11665)
+- Fixed functions deploys reporting success when the managed service account for declarative security couldn't be deleted. (#11551)
