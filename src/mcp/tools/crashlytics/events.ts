@@ -25,6 +25,12 @@ export const list_events = tool(
       filter: EventFilterSchema,
       filterExpression: FilterExpressionSchema,
       pageSize: z.number().describe("Number of rows to return").default(1),
+      pageToken: z
+        .string()
+        .optional()
+        .describe(
+          "Token from a previous response's 'nextPageToken' to fetch the next page of events",
+        ),
     }),
     annotations: {
       title: "List Crashlytics Events",
@@ -34,7 +40,7 @@ export const list_events = tool(
       requiresAuth: true,
     },
   },
-  async ({ appId, filter, filterExpression, pageSize }) => {
+  async ({ appId, filter, filterExpression, pageSize, pageToken }) => {
     const result: CallToolResult = { content: [] };
     if (!appId) {
       result.isError = true;
@@ -61,15 +67,21 @@ export const list_events = tool(
       return result;
     }
     // Otherwise continue and list events
-    const response: ListEventsResponse = await listEvents(
-      appId,
-      filter,
+    const response: ListEventsResponse = await listEvents(appId, filter, {
       pageSize,
       filterExpression,
-    );
-    return {
-      content: [{ type: "text", text: toText(response.events || []) }],
-    };
+      pageToken,
+    });
+    const content: CallToolResult["content"] = [
+      { type: "text", text: toText(response.events || []) },
+    ];
+    if (response.nextPageToken) {
+      content.push({
+        type: "text",
+        text: `nextPageToken: ${response.nextPageToken}\nPass this as 'pageToken' to fetch the next page.`,
+      });
+    }
+    return { content };
   },
 );
 

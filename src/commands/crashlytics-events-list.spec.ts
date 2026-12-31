@@ -97,12 +97,10 @@ describe("crashlytics:events:list", () => {
     });
 
     expect(
-      listEventsStub.calledOnceWithExactly(
-        appId,
-        sinon.match({ issueId: "issue_1" }),
-        10,
-        'custom_keys.env = "prod"',
-      ),
+      listEventsStub.calledOnceWithExactly(appId, sinon.match({ issueId: "issue_1" }), {
+        pageSize: 10,
+        filterExpression: 'custom_keys.env = "prod"',
+      }),
     ).to.be.true;
     expect(result).to.deep.equal(sampleResponse);
     expect(loggerInfoStub.calledOnce).to.be.true;

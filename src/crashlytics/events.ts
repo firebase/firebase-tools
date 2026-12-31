@@ -28,25 +28,38 @@ export interface EventFormatOptions {
   full?: boolean;
 }
 
+/** Options for {@link listEvents}. */
+export interface ListEventsOptions {
+  /** Number of events to return (default: 1). */
+  pageSize?: number;
+  /** AIP-160 filter expression for custom keys. */
+  filterExpression?: string;
+  /** nextPageToken from a previous response, to fetch the next page. */
+  pageToken?: string;
+}
+
 /**
  * List Crashlytics events matching the given filters.
  * @param appId Firebase app_id
  * @param filter An optional EventFilter to selectively filter the sample events.
- * @param pageSize optional, number of events to return
- * @param filterExpression optional AIP-160 filter expression for custom keys
+ * @param options optional page size, AIP-160 filter expression for custom keys, and the
+ *   nextPageToken from a previous response
  * @return A ListEventsResponse containing the most recent events matching the filters.
  */
 export async function listEvents(
   appId: string,
   filter: EventFilter,
-  pageSize = 1,
-  filterExpression?: string,
+  options: ListEventsOptions = {},
 ): Promise<ListEventsResponse> {
+  const { pageSize = 1, filterExpression, pageToken } = options;
   const requestProjectNumber = parseProjectNumber(appId);
   const queryParams = filterToUrlSearchParams(filter);
   queryParams.set("page_size", `${pageSize}`);
   if (filterExpression) {
     queryParams.set("filter_expression", filterExpression);
+  }
+  if (pageToken) {
+    queryParams.set("page_token", pageToken);
   }
   logger.debug(
     `[crashlytics] listEvents called with appId: ${appId}, filter: ${queryParams.toString()}, pageSize: ${pageSize}`,

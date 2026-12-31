@@ -142,11 +142,51 @@ describe("crashlytics events MCP tools", () => {
         listEventsStub.calledOnceWithExactly(
           WEB_APP_ID,
           { issueId: ISSUE_ID, versionDisplayNames: ["1.0.0"] },
-          2,
-          filterExpression,
+          { pageSize: 2, filterExpression, pageToken: undefined },
         ),
       ).to.be.true;
       expect((result.content[0] as { text: string }).text).to.include("evt-1");
+    });
+
+    it("forwards pageToken and returns the nextPageToken in the output", async () => {
+      listEventsStub.resolves({
+        events: [{ eventId: "evt-1", issue: { id: ISSUE_ID } }],
+        nextPageToken: "page-2",
+      });
+
+      const result = await list_events.fn(
+        { appId: APP_ID, filter: { issueId: ISSUE_ID }, pageSize: 1, pageToken: "page-1" },
+        MOCK_CONTEXT,
+      );
+
+      expect(result.isError).to.be.undefined;
+      expect(
+        listEventsStub.calledOnceWithExactly(
+          APP_ID,
+          { issueId: ISSUE_ID },
+          {
+            pageSize: 1,
+            filterExpression: undefined,
+            pageToken: "page-1",
+          },
+        ),
+      ).to.be.true;
+      expect(result.content[1]).to.deep.equal({
+        type: "text",
+        text: "nextPageToken: page-2\nPass this as 'pageToken' to fetch the next page.",
+      });
+    });
+
+    it("omits the pagination line when the response has no nextPageToken", async () => {
+      listEventsStub.resolves({ events: [{ eventId: "evt-1", issue: { id: ISSUE_ID } }] });
+
+      const result = await list_events.fn(
+        { appId: APP_ID, filter: { issueId: ISSUE_ID }, pageSize: 1 },
+        MOCK_CONTEXT,
+      );
+
+      expect(result.isError).to.be.undefined;
+      expect(result.content).to.have.length(1);
     });
 
     it("emits valid nested YAML mappings and inline scalars without block-scalar wrapping", async () => {

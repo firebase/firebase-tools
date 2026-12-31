@@ -48,7 +48,7 @@ describe("events", () => {
         })
         .reply(200, mockResponse);
 
-      const result = await listEvents(appId, { issueId: issueId }, pageSize);
+      const result = await listEvents(appId, { issueId: issueId }, { pageSize });
 
       expect(result).to.deep.equal(mockResponse);
       expect(nock.isDone()).to.be.true;
@@ -69,7 +69,7 @@ describe("events", () => {
       const result = await listEvents(
         appId,
         { issueId: issueId, issueVariantId: variantId },
-        pageSize,
+        { pageSize },
       );
 
       expect(result).to.deep.equal(mockResponse);
@@ -97,7 +97,24 @@ describe("events", () => {
         })
         .reply(200, mockResponse);
 
-      const result = await listEvents(appId, { issueId }, pageSize, filterExpression);
+      const result = await listEvents(appId, { issueId }, { pageSize, filterExpression });
+      expect(result).to.deep.equal(mockResponse);
+      expect(nock.isDone()).to.be.true;
+    });
+
+    it("should include page_token when pageToken is provided", async () => {
+      const mockResponse = { events: [{ eventId: "1" }], nextPageToken: "next-token" };
+
+      nock(crashlyticsApiOrigin())
+        .get(`/v1alpha/projects/${requestProjectNumber}/apps/${appId}/events`)
+        .query({
+          "filter.issue.id": issueId,
+          page_size: String(pageSize),
+          page_token: "page-2",
+        })
+        .reply(200, mockResponse);
+
+      const result = await listEvents(appId, { issueId }, { pageSize, pageToken: "page-2" });
       expect(result).to.deep.equal(mockResponse);
       expect(nock.isDone()).to.be.true;
     });

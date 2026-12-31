@@ -77,7 +77,7 @@ Custom Key Filtering (--filter):
 
     let response: ListEventsResponse;
     try {
-      response = await listEvents(appId, filter, limit, filterExpression);
+      response = await listEvents(appId, filter, { pageSize: limit, filterExpression });
     } catch (err: unknown) {
       const status = getErrStatus(err);
       const message = getErrMsg(err);
