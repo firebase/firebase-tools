@@ -100,6 +100,7 @@ describe("Database management", () => {
   });
 
   afterEach(() => {
+    delete process.env.FIREBASE_DATABASE_EMULATOR_HOST;
     sandbox.restore();
   });
 
@@ -136,6 +137,20 @@ describe("Database management", () => {
         `Failed to get instance details for instance: ${badInstanceName}. See firebase-debug.log for more details.`,
       );
       expect(err.original).to.be.an.instanceOf(FirebaseError, "Not Found");
+      expect(nock.isDone()).to.be.true;
+    });
+
+    it("should fall back to the emulator URL if the API call fails", async () => {
+      process.env.FIREBASE_DATABASE_EMULATOR_HOST = "127.0.0.1:9000";
+      nock(api.rtdbManagementOrigin())
+        .get(
+          `/${MGMT_API_VERSION}/projects/${PROJECT_ID}/locations/-/instances/${DATABASE_INSTANCE_NAME}`,
+        )
+        .reply(403);
+
+      const { databaseUrl } = await getDatabaseInstanceDetails(PROJECT_ID, DATABASE_INSTANCE_NAME);
+
+      expect(databaseUrl).to.equal(`http://127.0.0.1:9000/?ns=${DATABASE_INSTANCE_NAME}`);
       expect(nock.isDone()).to.be.true;
     });
   });

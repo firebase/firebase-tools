@@ -5,7 +5,7 @@ import * as url from "node:url";
 import { stringToStream } from "../../../utils";
 import { Client } from "../../../apiv2";
 import { getErrMsg } from "../../../error";
-import path from "node:path";
+import { getDefaultDatabaseRequestUrl } from "./default_database_url";
 
 export const set_data = tool(
   "database",
@@ -20,7 +20,7 @@ export const set_data = tool(
         .string()
         .optional()
         .describe(
-          "connect to the database at url. If omitted, use default database instance <project>-default-rtdb.us-central1.firebasedatabase.app. Can point to emulator URL (e.g. localhost:6000/<instance>)",
+          "connect to the database at url. If omitted, the default database instance of the active project is looked up and used, in whichever region it is. Can point to an emulator URL, including the scheme and port (e.g. http://127.0.0.1:9000)",
         ),
       path: z.string().describe("The path to the data to read. (ex: /my/cool/path)"),
       data: z.string().describe('The JSON to write. (ex: {"alphabet": ["a", "b", "c"]})'),
@@ -41,14 +41,9 @@ export const set_data = tool(
       return mcpError(`paths must start with '/' (you passed ''${setPath}')`);
     }
 
-    const dbUrl = new url.URL(
-      databaseUrl
-        ? `${databaseUrl}/${setPath}.json`
-        : path.join(
-            `https://${projectId}-default-rtdb.us-central1.firebasedatabase.app`,
-            `${setPath}.json`,
-          ),
-    );
+    const dbUrl = databaseUrl
+      ? new url.URL(`${databaseUrl}/${setPath}.json`)
+      : await getDefaultDatabaseRequestUrl(projectId, setPath);
 
     const client = new Client({
       urlPrefix: dbUrl.origin,
@@ -63,6 +58,7 @@ export const set_data = tool(
       await client.request({
         method: "PUT",
         path: dbUrl.pathname,
+        queryParams: databaseUrl ? undefined : dbUrl.searchParams,
         body: inStream,
       });
     } catch (err: unknown) {
