@@ -6,6 +6,7 @@
 - Fixed `firebase deploy --only` running `predeploy` and `postdeploy` hooks for all functions codebases when deploying multiple functions from the same codebase. (#11475)
 - Fixed an issue where clearing SQL Connect emulator data hung forever when `FIREBASE_DATACONNECT_POSTGRESQL_STRING` was set. (#10821)
 - Fixed `firebase deploy --non-interactive` failing for Functions params that have a default; non-interactive deploys now use the default. (#11523)
+- Fixed the `firebase_update_environment` MCP tool saving the active project for the previous directory when `project_dir` and `active_project` were set in one call.
 - Fixed the Eventarc emulator to honor `eventFilterPathPatterns` (wildcard path patterns) when matching custom event triggers.
 - Fixed Auth Emulator 1st Gen Cloud Functions triggers emitting `rawId` and extra provider fields in `user.providerData` instead of `uid`. (#4880)
 - Fixed Auth Emulator removing `email` and `emailVerified` from a user when unlinking the `password` provider. (#10517)
