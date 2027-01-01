@@ -4,6 +4,7 @@ import * as build from "./build";
 import { ParamValue, Param } from "./params";
 import { FirebaseError } from "../../error";
 import * as projects from "../../management/projects";
+import * as secretManager from "../../gcp/secretManager";
 
 describe("parseSecretRef", () => {
   it("can parse short form secrets", () => {
@@ -1047,5 +1048,44 @@ describe("resolveBackend", () => {
     expect(result.backend.endpoints["europe-west1"]["myFunc"].vpc?.connector).to.equal(
       "projects/test-project/locations/europe-west1/connectors/my-connector",
     );
+  });
+
+  it("only resolves secret params that pass the filter", async () => {
+    const getSecretMetadataStub = sinon.stub(secretManager, "getSecretMetadata").resolves({
+      secret: { name: "projects/test-project/secrets/USED" } as any,
+      secretVersion: { state: "ENABLED" } as any,
+    });
+    const testBuild: build.Build = {
+      requiredAPIs: [],
+      params: [
+        { name: "USED", type: "secret" },
+        { name: "UNUSED", type: "secret" },
+      ],
+      endpoints: {
+        used: {
+          platform: "gcfv2",
+          entryPoint: "used",
+          runtime: "nodejs22",
+          project: "test-project",
+          region: ["us-central1"],
+          httpsTrigger: {},
+          secretEnvironmentVariables: [{ key: "USED", secret: "USED", projectId: "test-project" }],
+        },
+      },
+    };
+
+    const result = await build.resolveBackend({
+      build: testBuild,
+      firebaseConfig: { projectId: "test-project" },
+      userEnvs: {},
+      codebase: "default",
+      nonInteractive: true,
+      secretParamFilter: (param) => param.name === "USED",
+    });
+
+    expect(Object.keys(result.secretRefs)).to.deep.equal(["USED"]);
+    expect(getSecretMetadataStub).to.have.been.calledOnce;
+    expect(getSecretMetadataStub.firstCall.args[1]).to.equal("USED");
+    getSecretMetadataStub.restore();
   });
 });

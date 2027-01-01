@@ -345,6 +345,8 @@ export interface ResolveBackendOpts {
   nonInteractive?: boolean;
   isEmulator?: boolean;
   resolveRegions?: (build: Build, paramValues: Record<string, params.ParamValue>) => Promise<void>;
+  // Only resolve secret params that are bound to an endpoint being deployed.
+  secretParamFilter?: (param: params.SecretParam) => boolean;
 }
 
 /**
@@ -356,8 +358,14 @@ export async function resolveBackend(opts: ResolveBackendOpts): Promise<{
   envs: Record<string, params.ParamValue>;
   secretRefs: Record<string, string>;
 }> {
+  const paramsToResolve = opts.secretParamFilter
+    ? opts.build.params.filter(
+        (param) => !params.isSecretParam(param) || opts.secretParamFilter!(param),
+      )
+    : opts.build.params;
+
   const { paramValues: paramValues, secretRefs: secretRefs } = await params.resolveParams({
-    params: opts.build.params,
+    params: paramsToResolve,
     firebaseConfig: opts.firebaseConfig,
     userEnvs: envWithTypes(opts.build.params, opts.userEnvs),
     codebase: opts.codebase,

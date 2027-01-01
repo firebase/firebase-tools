@@ -329,6 +329,19 @@ export async function prepare(
     );
     await build.applyEnvSecretBindingsToBuild(wantBuild, parsedSecretRefs);
 
+    // A secret param is only needed if one of the endpoints being deployed binds it.
+    // Resolving every declared secret would fail (or prompt) for secrets belonging
+    // exclusively to functions excluded by --only.
+    const boundSecretNames = new Set(
+      Object.entries(wantBuild.endpoints)
+        .filter(([id]) =>
+          endpointMatchesAnyFilter({ id, codebase } as backend.Endpoint, context.filters),
+        )
+        .flatMap(([, endpoint]) =>
+          (endpoint.secretEnvironmentVariables ?? []).map((env) => env.key),
+        ),
+    );
+
     const relevantEndpoints = backend
       .allEndpoints(existingBackend)
       .filter((e) => e.codebase === codebase || e.codebase === undefined);
@@ -346,6 +359,7 @@ export async function prepare(
       isEmulator: false,
       resolveRegions: (b, paramValues) =>
         resolveDefaultRegionsForBuild(b, backend.of(...relevantEndpoints), paramValues),
+      secretParamFilter: (param) => boundSecretNames.has(param.name),
     });
 
     // Only write values the user chose at a prompt. In non-interactive mode the
