@@ -177,6 +177,19 @@ describe("crashlytics events MCP tools", () => {
       });
     });
 
+    it("preserves the next page token even when the events array is empty", async () => {
+      listEventsStub.resolves({ events: [], nextPageToken: "page-2" });
+
+      const result = await list_events.fn(
+        { appId: APP_ID, filter: { issueId: ISSUE_ID }, pageSize: 1 },
+        MOCK_CONTEXT,
+      );
+
+      expect(result.isError).to.be.undefined;
+      expect(load((result.content[0] as { text: string }).text)).to.deep.equal([]);
+      expect((result.content[1] as { text: string }).text).to.include("nextPageToken: page-2");
+    });
+
     it("omits the pagination line when the response has no nextPageToken", async () => {
       listEventsStub.resolves({ events: [{ eventId: "evt-1", issue: { id: ISSUE_ID } }] });
 
