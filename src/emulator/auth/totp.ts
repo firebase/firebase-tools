@@ -1,4 +1,4 @@
-import { createHmac, randomBytes } from "crypto";
+import { createHmac, randomBytes, timingSafeEqual } from "crypto";
 import { MfaEnrollment } from "./types";
 
 // Second factor ID, as in the sign_in_second_factor claim and the client SDKs.
@@ -9,6 +9,9 @@ export const TOTP_FACTOR_ID = "totp";
 export const TOTP_CODE_LENGTH = 6;
 export const TOTP_PERIOD_SEC = 30;
 export const TOTP_HASHING_ALGORITHM = "SHA1";
+
+// Production accepts a config with 0 to 10 adjacent intervals, inclusive.
+export const MAX_TOTP_ADJACENT_INTERVALS = 10;
 
 // How long clients are told a TOTP enrollment session lasts. The emulator does
 // not enforce it.
@@ -56,10 +59,15 @@ export function base32Decode(encoded: string): Buffer {
  * @return true if the secret decodes to at least one byte
  */
 export function isValidTotpSecret(secret: string): boolean {
+  return !!decodeTotpSecret(secret);
+}
+
+function decodeTotpSecret(secret: string): Buffer | undefined {
   try {
-    return base32Decode(secret).length > 0;
+    const key = base32Decode(secret);
+    return key.length > 0 ? key : undefined;
   } catch {
-    return false;
+    return undefined;
   }
 }
 
@@ -70,11 +78,15 @@ export function isValidTotpSecret(secret: string): boolean {
  * @return the code as a zero padded string of TOTP_CODE_LENGTH digits
  */
 export function generateTotpCode(secret: string, timeMs: number = Date.now()): string {
+  return generateTotpCodeFromKey(base32Decode(secret), timeMs);
+}
+
+function generateTotpCodeFromKey(key: Buffer, timeMs: number): string {
   const counter = Math.floor(timeMs / 1000 / TOTP_PERIOD_SEC);
   const message = Buffer.alloc(8);
   message.writeUInt32BE(Math.floor(counter / 0x100000000), 0);
   message.writeUInt32BE(counter % 0x100000000, 4);
-  const hmac = createHmac("sha1", base32Decode(secret)).update(message).digest();
+  const hmac = createHmac("sha1", key).update(message).digest();
   // Dynamic truncation, RFC 4226 section 5.3.
   const offset = hmac[hmac.length - 1] & 0xf;
   const binary = hmac.readUInt32BE(offset) & 0x7fffffff;
@@ -86,19 +98,33 @@ export function generateTotpCode(secret: string, timeMs: number = Date.now()): s
  * to tolerate clock skew between the client and the emulator.
  * @param secret the base32 encoded shared secret
  * @param code the code entered by the user
- * @param adjacentIntervals how many intervals before and after now to accept
- * @return true if the code is valid now or within the adjacent intervals
+ * @param adjacentIntervals how many intervals before and after now to accept,
+ *     limited to between 0 and MAX_TOTP_ADJACENT_INTERVALS
+ * @return true if the code is valid now or within the adjacent intervals, false
+ *     if it is not or if the secret is not valid
  */
 export function verifyTotpCode(secret: string, code: string, adjacentIntervals: number): boolean {
+  const key = decodeTotpSecret(secret);
+  const actual = Buffer.from(code);
+  // timingSafeEqual throws if the lengths differ.
+  if (!key || actual.length !== TOTP_CODE_LENGTH) {
+    return false;
+  }
+  // NaN becomes 0, so that only the current code is accepted.
+  const intervals = Math.min(
+    Math.max(Math.trunc(adjacentIntervals) || 0, 0),
+    MAX_TOTP_ADJACENT_INTERVALS,
+  );
   const now = Date.now();
-  for (let i = -adjacentIntervals; i <= adjacentIntervals; i++) {
+  let matched = false;
+  for (let i = -intervals; i <= intervals; i++) {
     const timeMs = now + i * TOTP_PERIOD_SEC * 1000;
     // Skip intervals before the epoch, e.g. when tests fake the clock at 0.
-    if (timeMs >= 0 && generateTotpCode(secret, timeMs) === code) {
-      return true;
+    if (timeMs >= 0 && timingSafeEqual(Buffer.from(generateTotpCodeFromKey(key, timeMs)), actual)) {
+      matched = true;
     }
   }
-  return false;
+  return matched;
 }
 
 /**

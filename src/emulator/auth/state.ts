@@ -131,6 +131,11 @@ export abstract class ProjectState {
   deleteUser(user: UserInfo): void {
     this.users.delete(user.localId);
     this.removeUserFromIndex(user);
+    for (const session of this.totpEnrollmentSessions.values()) {
+      if (session.localId === user.localId) {
+        this.totpEnrollmentSessions.delete(session.sessionInfo);
+      }
+    }
     // Fire-and-forget: dispatch() catches and logs its own failures.
     void this.authCloudFunction.dispatch("delete", user);
   }
@@ -539,6 +544,9 @@ export abstract class ProjectState {
     this.localIdsForProviderEmail.clear();
     this.userIdForProviderRawId.clear();
     this.localIdForPasskeyCredentialId.clear();
+    // Unlike the codes below, a TOTP enrollment session belongs to an existing
+    // user and must not carry over to a new user with the same localId.
+    this.totpEnrollmentSessions.clear();
 
     // We do not clear OOBs / phone verification codes since some of those may
     // still be valid (e.g. email link / phone sign-in may still create a new
@@ -987,7 +995,7 @@ export interface TotpEnrollmentSession {
   localId: string;
   sharedSecretKey: string;
   // Like phone verification codes, sessions never expire in the emulator to
-  // make interactive debugging easier.
+  // make interactive debugging easier. They are deleted along with the user.
 }
 
 // TOTP is enabled by default, like phone. Production also defaults to accepting

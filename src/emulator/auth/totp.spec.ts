@@ -89,6 +89,34 @@ describe("totp", () => {
       expect(verifyTotpCode(RFC_SECRET, "000000", 5)).to.be.false;
     });
 
+    it("should reject a code of the wrong length", () => {
+      for (const code of ["", "05924", "0005924", "00592\u00e9"]) {
+        expect(verifyTotpCode(RFC_SECRET, code, 5)).to.be.false;
+      }
+    });
+
+    it("should not accept codes from more than 10 adjacent intervals away", () => {
+      const code = generateTotpCode(RFC_SECRET);
+      clock.tick(10 * 30 * 1000);
+      expect(verifyTotpCode(RFC_SECRET, code, 1000)).to.be.true;
+      clock.tick(30 * 1000);
+      expect(verifyTotpCode(RFC_SECRET, code, 1000)).to.be.false;
+    });
+
+    it("should accept only the current code if adjacentIntervals is negative or not a number", () => {
+      for (const adjacentIntervals of [-1, NaN]) {
+        const code = generateTotpCode(RFC_SECRET);
+        expect(verifyTotpCode(RFC_SECRET, code, adjacentIntervals)).to.be.true;
+        clock.tick(30 * 1000);
+        expect(verifyTotpCode(RFC_SECRET, code, adjacentIntervals)).to.be.false;
+      }
+    });
+
+    it("should return false if the secret is empty or not base32", () => {
+      expect(verifyTotpCode("", generateTotpCode(""), 0)).to.be.false;
+      expect(verifyTotpCode("not a secret!", "000000", 0)).to.be.false;
+    });
+
     it("should skip intervals before the epoch", () => {
       clock.setSystemTime(0);
       expect(verifyTotpCode(RFC_SECRET, generateTotpCode(RFC_SECRET, 0), 5)).to.be.true;

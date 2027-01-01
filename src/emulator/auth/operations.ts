@@ -39,6 +39,7 @@ import {
 } from "./state";
 import { MfaEnrollment, MfaEnrollments, Schemas } from "./types";
 import {
+  MAX_TOTP_ADJACENT_INTERVALS,
   TOTP_CODE_LENGTH,
   TOTP_FACTOR_ID,
   TOTP_HASHING_ALGORITHM,
@@ -2496,6 +2497,7 @@ function updateConfig(
       );
     }
   }
+  assertValidTotpConfig(reqBody.mfa);
   return state.updateConfig(reqBody, ctx.params.query.updateMask);
 }
 
@@ -3273,6 +3275,7 @@ function createTenant(
     throw new InternalError("INTERNAL_ERROR : Can only create tenant in agent project", "INTERNAL");
   }
 
+  assertValidTotpConfig(reqBody.mfaConfig);
   const mfaConfig = reqBody.mfaConfig ?? {};
   if (!("state" in mfaConfig)) {
     mfaConfig.state = "DISABLED";
@@ -3335,16 +3338,16 @@ function updateTenant(
   ctx: ExegesisContext,
 ): Schemas["GoogleCloudIdentitytoolkitAdminV2Tenant"] {
   assert(state instanceof TenantProjectState, "((Can only update tenant on tenant projects.))");
+  assertValidTotpConfig(reqBody.mfaConfig);
   return state.updateTenant(reqBody, ctx.params.query.updateMask);
 }
 
-function isMfaEnabled(state: ProjectState, user: UserInfo) {
-  return (
-    ((state.mfaConfig.state === "ENABLED" || state.mfaConfig.state === "MANDATORY") &&
-      user.mfaInfo?.length) ||
-    // TOTP can be enabled through providerConfigs alone, without the top level state.
-    (getEnabledTotpConfig(state) && user.mfaInfo?.some((enrollment) => enrollment.totpInfo))
-  );
+function isMfaEnabled(state: ProjectState, user: UserInfo): boolean {
+  const phoneEnabled = state.mfaConfig.state === "ENABLED" || state.mfaConfig.state === "MANDATORY";
+  // TOTP can be enabled through providerConfigs alone, without the top level
+  // state, and the top level state alone does not enable TOTP.
+  const totpEnabled = !!getEnabledTotpConfig(state);
+  return !!user.mfaInfo?.some((enrollment) => (enrollment.totpInfo ? totpEnabled : phoneEnabled));
 }
 
 function assertMfaProviderEnabled(state: ProjectState, totp: boolean): void {
@@ -3355,6 +3358,18 @@ function assertMfaProviderEnabled(state: ProjectState, totp: boolean): void {
       (state.mfaConfig.state === "ENABLED" || state.mfaConfig.state === "MANDATORY") &&
         state.mfaConfig.enabledProviders?.includes("PHONE_SMS"),
       "OPERATION_NOT_ALLOWED : SMS based MFA not enabled.",
+    );
+  }
+}
+
+function assertValidTotpConfig(
+  mfaConfig: Schemas["GoogleCloudIdentitytoolkitAdminV2MultiFactorAuthConfig"] | undefined,
+): void {
+  for (const { totpProviderConfig } of mfaConfig?.providerConfigs ?? []) {
+    const adjacentIntervals = totpProviderConfig?.adjacentIntervals ?? 0;
+    assert(
+      adjacentIntervals >= 0 && adjacentIntervals <= MAX_TOTP_ADJACENT_INTERVALS,
+      "INVALID_ADJACENT_INTERVAL_RANGE : Allowed number of adjacent intervals must be between 0 and 10, inclusive",
     );
   }
 }

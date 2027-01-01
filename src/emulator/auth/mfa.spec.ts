@@ -6,6 +6,7 @@ import {
   BEFORE_SIGN_IN_PATH,
   BEFORE_SIGN_IN_URL,
   BLOCKING_FUNCTION_HOST,
+  deleteAccount,
   DISPLAY_NAME,
   enrollPhoneMfa,
   enrollTotpMfa,
@@ -25,7 +26,7 @@ import {
   updateAccountByLocalId,
   updateConfig,
 } from "./testing/helpers";
-import { MfaEnrollment } from "./types";
+import { MfaEnrollment, Schemas } from "./types";
 import { FirebaseJwtPayload } from "./operations";
 import { generateTotpCode, verifyTotpCode } from "./totp";
 
@@ -1146,4 +1147,169 @@ describeAuthEmulator("mfa with TOTP", ({ authApi, getClock }) => {
         expect(res.body.idToken).to.be.a("string");
       });
   });
+
+  describe("when the provider of an enrolled factor is disabled", () => {
+    type MfaConfig = Schemas["GoogleCloudIdentitytoolkitAdminV2MultiFactorAuthConfig"];
+    const email = "alice@example.com";
+    const smsOnly: MfaConfig = {
+      state: "ENABLED",
+      enabledProviders: ["PHONE_SMS"],
+      providerConfigs: [{ state: "DISABLED", totpProviderConfig: {} }],
+    };
+    const totpOnly: MfaConfig = {
+      state: "DISABLED",
+      enabledProviders: [],
+      providerConfigs: [{ state: "ENABLED", totpProviderConfig: {} }],
+    };
+
+    let tenantId: string;
+    let idToken: string;
+    beforeEach(async () => {
+      const tenant = await registerTenant(authApi(), PROJECT_ID, {
+        allowPasswordSignup: true,
+        mfaConfig: { ...smsOnly, providerConfigs: totpOnly.providerConfigs },
+      });
+      tenantId = tenant.tenantId;
+      ({ idToken } = await registerVerifiedUser(email, tenantId));
+    });
+
+    async function signInWithMfaConfig(mfaConfig: MfaConfig): Promise<{
+      idToken?: string;
+      mfaPendingCredential?: string;
+      mfaInfo?: MfaEnrollment[];
+    }> {
+      await authApi()
+        .patch(`/identitytoolkit.googleapis.com/v2/projects/${PROJECT_ID}/tenants/${tenantId}`)
+        .set("Authorization", "Bearer owner")
+        .query({ updateMask: "mfaConfig" })
+        .send({ mfaConfig })
+        .then((res) => expectStatusCode(200, res));
+      const res = await authApi()
+        .post("/identitytoolkit.googleapis.com/v1/accounts:signInWithPassword")
+        .query({ key: "fake-api-key" })
+        .send({ email, password, tenantId });
+      expectStatusCode(200, res);
+      return res.body;
+    }
+
+    it("should not ask for a TOTP factor if only SMS is enabled", async () => {
+      await enrollTotpMfa(authApi(), idToken, tenantId);
+      const body = await signInWithMfaConfig(smsOnly);
+      expect(body).not.to.have.property("mfaPendingCredential");
+      expect(body.idToken).to.be.a("string");
+    });
+
+    it("should not ask for a phone factor if only TOTP is enabled", async () => {
+      await enrollPhoneMfa(authApi(), idToken, TEST_PHONE_NUMBER, tenantId);
+      const body = await signInWithMfaConfig(totpOnly);
+      expect(body).not.to.have.property("mfaPendingCredential");
+      expect(body.idToken).to.be.a("string");
+    });
+
+    it("should still ask a user who also has a factor of an enabled provider", async () => {
+      await enrollPhoneMfa(authApi(), idToken, TEST_PHONE_NUMBER, tenantId);
+      const { sharedSecretKey } = await enrollTotpMfa(authApi(), idToken, tenantId);
+
+      const sms = await signInWithMfaConfig(smsOnly);
+      expect(sms).not.to.have.property("idToken");
+      const phoneFactor = sms.mfaInfo!.find((factor) => factor.phoneInfo)!;
+      await authApi()
+        .post("/identitytoolkit.googleapis.com/v2/accounts/mfaSignIn:start")
+        .query({ key: "fake-api-key" })
+        .send({
+          tenantId,
+          mfaPendingCredential: sms.mfaPendingCredential,
+          mfaEnrollmentId: phoneFactor.mfaEnrollmentId,
+          phoneSignInInfo: {},
+        })
+        .then((res) => expectStatusCode(200, res));
+
+      const totp = await signInWithMfaConfig(totpOnly);
+      expect(totp).not.to.have.property("idToken");
+      const totpFactor = totp.mfaInfo!.find((factor) => factor.totpInfo)!;
+      await authApi()
+        .post("/identitytoolkit.googleapis.com/v2/accounts/mfaSignIn:finalize")
+        .query({ key: "fake-api-key" })
+        .send({
+          tenantId,
+          mfaPendingCredential: totp.mfaPendingCredential,
+          mfaEnrollmentId: totpFactor.mfaEnrollmentId,
+          totpVerificationInfo: { verificationCode: generateTotpCode(sharedSecretKey) },
+        })
+        .then((res) => expectStatusCode(200, res));
+    });
+  });
+
+  for (const tenantId of [undefined, "tenant-id"]) {
+    describe(`when accounts of a ${tenantId ? "tenant" : "project"} are deleted`, () => {
+      const accountsPath = `projects/${PROJECT_ID}${tenantId ? `/tenants/${tenantId}` : ""}/accounts`;
+
+      async function createUser(localId: string): Promise<string> {
+        const email = `${localId}@example.com`;
+        await authApi()
+          .post(`/identitytoolkit.googleapis.com/v1/${accountsPath}`)
+          .set("Authorization", "Bearer owner")
+          .send({ localId, email, password, emailVerified: true })
+          .then((res) => expectStatusCode(200, res));
+        const res = await authApi()
+          .post("/identitytoolkit.googleapis.com/v1/accounts:signInWithPassword")
+          .query({ key: "fake-api-key" })
+          .send({ email, password, tenantId });
+        expectStatusCode(200, res);
+        return res.body.idToken;
+      }
+
+      // Returns the request that completes a new enrollment for the user.
+      async function startEnrollment(idToken: string): Promise<Record<string, unknown>> {
+        const res = await authApi()
+          .post("/identitytoolkit.googleapis.com/v2/accounts/mfaEnrollment:start")
+          .query({ key: "fake-api-key" })
+          .send({ idToken, tenantId, totpEnrollmentInfo: {} });
+        expectStatusCode(200, res);
+        const { sessionInfo, sharedSecretKey } = res.body.totpSessionInfo;
+        return {
+          idToken,
+          tenantId,
+          totpVerificationInfo: {
+            sessionInfo,
+            verificationCode: generateTotpCode(sharedSecretKey as string),
+          },
+        };
+      }
+
+      async function expectSessionDropped(request: Record<string, unknown>): Promise<void> {
+        const res = await authApi()
+          .post("/identitytoolkit.googleapis.com/v2/accounts/mfaEnrollment:finalize")
+          .query({ key: "fake-api-key" })
+          .send(request);
+        expectStatusCode(400, res);
+        expect(res.body.error).to.have.property("message").equals("INVALID_SESSION_INFO");
+      }
+
+      it("should drop all TOTP enrollment sessions with all accounts", async () => {
+        const request = await startEnrollment(await createUser("alice"));
+        await authApi()
+          .delete(`/emulator/v1/${accountsPath}`)
+          .then((res) => expectStatusCode(200, res));
+
+        const idToken = await createUser("alice");
+        await expectSessionDropped({ ...request, idToken });
+      });
+
+      it("should drop only the TOTP enrollment sessions of a deleted user", async () => {
+        const aliceRequest = await startEnrollment(await createUser("alice"));
+        const bobToken = await createUser("bob");
+        const bobRequest = await startEnrollment(bobToken);
+        await deleteAccount(authApi(), { idToken: bobToken, tenantId });
+
+        const idToken = await createUser("bob");
+        await expectSessionDropped({ ...bobRequest, idToken });
+        await authApi()
+          .post("/identitytoolkit.googleapis.com/v2/accounts/mfaEnrollment:finalize")
+          .query({ key: "fake-api-key" })
+          .send(aliceRequest)
+          .then((res) => expectStatusCode(200, res));
+      });
+    });
+  }
 });
