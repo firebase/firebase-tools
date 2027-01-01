@@ -1,7 +1,8 @@
 import { expect } from "chai";
 import * as sinon from "sinon";
+import { PassThrough } from "stream";
 
-import { loadAllCommands } from "./cli";
+import { ignoreClosedPipe, loadAllCommands } from "./cli";
 
 interface MockCommand {
   (): void;
@@ -66,5 +67,26 @@ describe("cli loadAllCommands", () => {
     expect(open.load.calledOnce).to.be.true;
     expect(cliCommand.load.called, "cli subtree skipped").to.be.false;
     expect(arrayCommand.load.called, "array entries skipped").to.be.false;
+  });
+});
+
+describe("cli ignoreClosedPipe", () => {
+  function streamError(code: string): NodeJS.ErrnoException {
+    return Object.assign(new Error(`write ${code}`), { code });
+  }
+
+  it("ignores every EPIPE error, not only the first one", () => {
+    const stream = new PassThrough();
+    ignoreClosedPipe(stream);
+
+    expect(() => stream.emit("error", streamError("EPIPE"))).not.to.throw();
+    expect(() => stream.emit("error", streamError("EPIPE"))).not.to.throw();
+  });
+
+  it("still throws other stream errors", () => {
+    const stream = new PassThrough();
+    ignoreClosedPipe(stream);
+
+    expect(() => stream.emit("error", streamError("ENOSPC"))).to.throw("write ENOSPC");
   });
 });

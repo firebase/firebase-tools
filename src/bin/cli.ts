@@ -57,7 +57,25 @@ export function loadAllCommands(client: Record<string, unknown>): void {
   loadAll(client);
 }
 
+/**
+ * Ignores writes to an output stream whose reader has gone away, for example
+ * `firebase emulators:exec ... | head`.
+ *
+ * Without this, the resulting EPIPE is an uncaught exception that exits the
+ * process before commands can clean up, which leaves emulators running.
+ */
+export function ignoreClosedPipe(stream: NodeJS.WritableStream): void {
+  stream.on("error", (err: NodeJS.ErrnoException) => {
+    if (err.code !== "EPIPE") {
+      throw err;
+    }
+  });
+}
+
 export function cli(pkg: any) {
+  ignoreClosedPipe(process.stdout);
+  ignoreClosedPipe(process.stderr);
+
   const updateNotifier = updateNotifierPkg({ pkg });
 
   const args = process.argv.slice(2);
