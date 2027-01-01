@@ -1,3 +1,4 @@
+- Fixed `firebase functions:shell` requiring authentication when targeting a demo project. (#4681)
 - Migrated the Firebase CLI Docker image base OS from Alpine (`musl`/`apk`) to Debian Trixie (`glibc`/`apt`, Node 24.22.2). (#11581)
 - Improved the error shown when deploying Functions or Extensions to a Google Cloud project that does not have Firebase enabled. (#10379)
 - Fixed Sign in with Apple display name not being populated from the `user` parameter in the Auth Emulator. (#5664)
@@ -12,4 +13,5 @@
 - Fixed SQL Connect (Data Connect) emulator export failing with `ENOENT` when run from a subdirectory of the project root. (#8612)
 - Fixed an unhandled promise rejection during Firebase Hosting deploy when hashing files fails (for example, on broken symlinks). (#1670)
 - Fixed the `firebase_deploy` MCP tool failing for Hosting configs with no `site`, and reporting success when `only` matched nothing to deploy. (#11858)
+- Fixed a startup race condition in the Data Connect emulator by configuring PostgreSQL at launch via `--local_connection_string` and `PGPASSWORD` instead of `/emulator/configure`. (#11665)
 - App Hosting deploys now fail with a clear error when the zipped source is over the CLI's 117.6 MB upload limit, instead of `Unable to parse JSON: SyntaxError: Unexpected token '<'`. (#8740)
