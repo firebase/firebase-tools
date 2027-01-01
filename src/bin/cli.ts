@@ -65,8 +65,8 @@ export function loadAllCommands(client: Record<string, unknown>): void {
  * process before commands can clean up, which leaves emulators running.
  */
 export function ignoreClosedPipe(stream: NodeJS.WritableStream): void {
-  stream.on("error", (err: NodeJS.ErrnoException) => {
-    if (err.code !== "EPIPE") {
+  stream.on("error", (err?: NodeJS.ErrnoException) => {
+    if (err?.code !== "EPIPE") {
       throw err;
     }
   });
