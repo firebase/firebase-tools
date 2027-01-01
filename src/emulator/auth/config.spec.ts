@@ -37,6 +37,26 @@ describeAuthEmulator("config management", ({ authApi }) => {
         });
     });
 
+    it("rejects more than 10 or fewer than 0 adjacent TOTP intervals", async () => {
+      for (const adjacentIntervals of [-1, 11]) {
+        await authApi()
+          .patch(`/identitytoolkit.googleapis.com/v2/projects/${PROJECT_ID}/config`)
+          .set("Authorization", "Bearer owner")
+          .query({ updateMask: "mfa" })
+          .send({
+            mfa: {
+              providerConfigs: [{ state: "ENABLED", totpProviderConfig: { adjacentIntervals } }],
+            },
+          })
+          .then((res) => {
+            expectStatusCode(400, res);
+            expect(res.body.error.message).to.equal(
+              "INVALID_ADJACENT_INTERVAL_RANGE : Allowed number of adjacent intervals must be between 0 and 10, inclusive",
+            );
+          });
+      }
+    });
+
     it("performs a full update if the update mask is empty", async () => {
       await authApi()
         .patch(`/identitytoolkit.googleapis.com/v2/projects/${PROJECT_ID}/config`)

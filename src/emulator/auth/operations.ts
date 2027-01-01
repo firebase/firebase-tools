@@ -35,8 +35,20 @@ import {
   TenantProjectState,
   MfaConfig,
   BlockingFunctionEvents,
+  DEFAULT_TOTP_ADJACENT_INTERVALS,
 } from "./state";
-import { MfaEnrollments, Schemas } from "./types";
+import { MfaEnrollment, MfaEnrollments, Schemas } from "./types";
+import {
+  MAX_TOTP_ADJACENT_INTERVALS,
+  TOTP_CODE_LENGTH,
+  TOTP_FACTOR_ID,
+  TOTP_HASHING_ALGORITHM,
+  TOTP_PERIOD_SEC,
+  TOTP_SESSION_LIFETIME_MS,
+  isValidTotpSecret,
+  redactTotpSecrets,
+  verifyTotpCode,
+} from "./totp";
 import { FirebaseError } from "../../error";
 
 /**
@@ -323,7 +335,7 @@ function lookup(
   } else {
     assert(reqBody.idToken, "MISSING_ID_TOKEN");
     const { user } = parseIdToken(state, reqBody.idToken);
-    users.push(redactPasswordHash(user));
+    users.push(redactPasswordHash({ ...user, mfaInfo: redactTotpSecrets(user.mfaInfo) }));
   }
   return {
     kind: "identitytoolkit#GetAccountInfoResponse",
@@ -487,12 +499,26 @@ function batchCreate(
           }
         }
 
-        for (const enrollment of userInfo.mfaInfo) {
+        for (const enrollment of userInfo.mfaInfo as MfaEnrollments) {
           enrollment.mfaEnrollmentId = enrollment.mfaEnrollmentId || newRandomId(28, existingIds);
           enrollment.enrolledAt = enrollment.enrolledAt || new Date().toISOString();
-          assert(enrollment.phoneInfo, "Second factor not supported.");
-          assert(isValidPhoneNumber(enrollment.phoneInfo), "Phone number format is invalid");
-          enrollment.unobfuscatedPhoneInfo = enrollment.phoneInfo;
+          assertSingleFactorType(enrollment.phoneInfo, enrollment.totpInfo);
+          if (enrollment.totpInfo) {
+            // Only TOTP enrollments exported from the emulator have the secret.
+            assert(enrollment.emulatorTotpSecret, "Second factor not supported.");
+            assert(
+              isValidTotpSecret(enrollment.emulatorTotpSecret),
+              "TOTP shared secret is invalid",
+            );
+            // Only phone enrollments have a phone number to send codes to.
+            delete enrollment.unobfuscatedPhoneInfo;
+          } else {
+            assert(enrollment.phoneInfo, "Second factor not supported.");
+            assert(isValidPhoneNumber(enrollment.phoneInfo), "Phone number format is invalid");
+            enrollment.unobfuscatedPhoneInfo = enrollment.phoneInfo;
+            // Only TOTP enrollments have a shared secret.
+            delete enrollment.emulatorTotpSecret;
+          }
           fields.mfaInfo.push(enrollment);
         }
       }
@@ -2050,11 +2076,8 @@ function mfaEnrollmentStart(
   reqBody: Schemas["GoogleCloudIdentitytoolkitV2StartMfaEnrollmentRequest"],
 ): Schemas["GoogleCloudIdentitytoolkitV2StartMfaEnrollmentResponse"] {
   assert(!state.disableAuth, "PROJECT_DISABLED");
-  assert(
-    (state.mfaConfig.state === "ENABLED" || state.mfaConfig.state === "MANDATORY") &&
-      state.mfaConfig.enabledProviders?.includes("PHONE_SMS"),
-    "OPERATION_NOT_ALLOWED : SMS based MFA not enabled.",
-  );
+  assertSingleFactorType(reqBody.phoneEnrollmentInfo, reqBody.totpEnrollmentInfo);
+  assertMfaProviderEnabled(state, !!reqBody.totpEnrollmentInfo);
   assert(reqBody.idToken, "MISSING_ID_TOKEN");
 
   const { user, signInProvider } = parseIdToken(state, reqBody.idToken);
@@ -2066,6 +2089,22 @@ function mfaEnrollmentStart(
     user.emailVerified,
     "UNVERIFIED_EMAIL : Need to verify email first before enrolling second factors.",
   );
+
+  if (reqBody.totpEnrollmentInfo) {
+    const { sessionInfo, sharedSecretKey } = state.createTotpEnrollmentSession(user.localId);
+    return {
+      totpSessionInfo: {
+        sharedSecretKey,
+        verificationCodeLength: TOTP_CODE_LENGTH,
+        hashingAlgorithm: TOTP_HASHING_ALGORITHM,
+        periodSec: TOTP_PERIOD_SEC,
+        sessionInfo,
+        // Clients expect a deadline, but the emulator does not enforce it since
+        // enrollment sessions never expire.
+        finalizeEnrollmentTime: new Date(Date.now() + TOTP_SESSION_LIFETIME_MS).toISOString(),
+      },
+    };
+  }
 
   assert(reqBody.phoneEnrollmentInfo, "INVALID_ARGUMENT : ((Missing phoneEnrollmentInfo.))");
   // recaptchaToken, safetyNetToken, iosReceipt, and iosSecret are intentionally
@@ -2103,32 +2142,46 @@ function mfaEnrollmentFinalize(
   reqBody: Schemas["GoogleCloudIdentitytoolkitV2FinalizeMfaEnrollmentRequest"],
 ): Schemas["GoogleCloudIdentitytoolkitV2FinalizeMfaEnrollmentResponse"] {
   assert(!state.disableAuth, "PROJECT_DISABLED");
-  assert(
-    (state.mfaConfig.state === "ENABLED" || state.mfaConfig.state === "MANDATORY") &&
-      state.mfaConfig.enabledProviders?.includes("PHONE_SMS"),
-    "OPERATION_NOT_ALLOWED : SMS based MFA not enabled.",
-  );
+  assertSingleFactorType(reqBody.phoneVerificationInfo, reqBody.totpVerificationInfo);
+  assertMfaProviderEnabled(state, !!reqBody.totpVerificationInfo);
   assert(reqBody.idToken, "MISSING_ID_TOKEN");
   let { user, signInProvider } = parseIdToken(state, reqBody.idToken);
   assert(
     !MFA_INELIGIBLE_PROVIDER.has(signInProvider),
     "UNSUPPORTED_FIRST_FACTOR : MFA is not available for the given first factor.",
   );
-  assert(reqBody.phoneVerificationInfo, "INVALID_ARGUMENT : ((Missing phoneVerificationInfo.))");
 
-  if (reqBody.phoneVerificationInfo.androidVerificationProof) {
-    throw new NotImplementedError("androidVerificationProof is unsupported!");
+  let factor: MfaEnrollment;
+  if (reqBody.totpVerificationInfo) {
+    const { sessionInfo, verificationCode } = reqBody.totpVerificationInfo;
+    assert(verificationCode, "MISSING_CODE");
+    assert(sessionInfo, "MISSING_SESSION_INFO");
+    const session = state.getTotpEnrollmentSession(sessionInfo);
+    assert(session && session.localId === user.localId, "INVALID_SESSION_INFO");
+    assert(
+      verifyTotpCode(session.sharedSecretKey, verificationCode, getTotpAdjacentIntervals(state)),
+      "INVALID_CODE",
+    );
+    state.deleteTotpEnrollmentSession(sessionInfo);
+    factor = { totpInfo: {}, emulatorTotpSecret: session.sharedSecretKey };
+  } else {
+    assert(reqBody.phoneVerificationInfo, "INVALID_ARGUMENT : ((Missing phoneVerificationInfo.))");
+
+    if (reqBody.phoneVerificationInfo.androidVerificationProof) {
+      throw new NotImplementedError("androidVerificationProof is unsupported!");
+    }
+    const { code, sessionInfo } = reqBody.phoneVerificationInfo;
+
+    assert(code, "MISSING_CODE");
+    assert(sessionInfo, "MISSING_SESSION_INFO");
+
+    const phoneNumber = verifyPhoneNumber(state, sessionInfo, code);
+    assert(
+      !user.mfaInfo?.some((enrollment) => enrollment.unobfuscatedPhoneInfo === phoneNumber),
+      "SECOND_FACTOR_EXISTS : Phone number already enrolled as second factor for this account.",
+    );
+    factor = { phoneInfo: phoneNumber, unobfuscatedPhoneInfo: phoneNumber };
   }
-  const { code, sessionInfo } = reqBody.phoneVerificationInfo;
-
-  assert(code, "MISSING_CODE");
-  assert(sessionInfo, "MISSING_SESSION_INFO");
-
-  const phoneNumber = verifyPhoneNumber(state, sessionInfo, code);
-  assert(
-    !user.mfaInfo?.some((enrollment) => enrollment.unobfuscatedPhoneInfo === phoneNumber),
-    "SECOND_FACTOR_EXISTS : Phone number already enrolled as second factor for this account.",
-  );
 
   const existingFactors = user.mfaInfo || [];
   const existingIds = new Set<string>();
@@ -2141,8 +2194,7 @@ function mfaEnrollmentFinalize(
     displayName: reqBody.displayName,
     enrolledAt: new Date().toISOString(),
     mfaEnrollmentId: newRandomId(28, existingIds),
-    phoneInfo: phoneNumber,
-    unobfuscatedPhoneInfo: phoneNumber,
+    ...factor,
   };
   user = state.updateUserByLocalId(user.localId, {
     mfaInfo: [...existingFactors, enrollment],
@@ -2151,12 +2203,16 @@ function mfaEnrollmentFinalize(
   // TODO: Generate OOB code for reverting enrollment.
 
   const { idToken, refreshToken } = issueTokens(state, user, signInProvider, {
-    secondFactor: { identifier: enrollment.mfaEnrollmentId, provider: PROVIDER_PHONE },
+    secondFactor: {
+      identifier: enrollment.mfaEnrollmentId,
+      provider: factor.totpInfo ? TOTP_FACTOR_ID : PROVIDER_PHONE,
+    },
   });
 
   return {
     idToken,
     refreshToken,
+    ...(factor.totpInfo ? { totpAuthInfo: {} } : {}),
   };
 }
 
@@ -2187,11 +2243,7 @@ function mfaSignInStart(
   reqBody: Schemas["GoogleCloudIdentitytoolkitV2StartMfaSignInRequest"],
 ): Schemas["GoogleCloudIdentitytoolkitV2StartMfaSignInResponse"] {
   assert(!state.disableAuth, "PROJECT_DISABLED");
-  assert(
-    (state.mfaConfig.state === "ENABLED" || state.mfaConfig.state === "MANDATORY") &&
-      state.mfaConfig.enabledProviders?.includes("PHONE_SMS"),
-    "OPERATION_NOT_ALLOWED : SMS based MFA not enabled.",
-  );
+  assertMfaProviderEnabled(state, false);
   assert(
     reqBody.mfaPendingCredential,
     "MISSING_MFA_PENDING_CREDENTIAL : Request does not have MFA pending credential.",
@@ -2233,49 +2285,70 @@ async function mfaSignInFinalize(
   reqBody: Schemas["GoogleCloudIdentitytoolkitV2FinalizeMfaSignInRequest"],
 ): Promise<Schemas["GoogleCloudIdentitytoolkitV2FinalizeMfaSignInResponse"]> {
   assert(!state.disableAuth, "PROJECT_DISABLED");
-  assert(
-    (state.mfaConfig.state === "ENABLED" || state.mfaConfig.state === "MANDATORY") &&
-      state.mfaConfig.enabledProviders?.includes("PHONE_SMS"),
-    "OPERATION_NOT_ALLOWED : SMS based MFA not enabled.",
-  );
+  assertSingleFactorType(reqBody.phoneVerificationInfo, reqBody.totpVerificationInfo);
+  assertMfaProviderEnabled(state, !!reqBody.totpVerificationInfo);
   // Inconsistent with mfaSignInStart (where MISSING_MFA_PENDING_CREDENTIAL is
   // returned), but matches production behavior.
   assert(reqBody.mfaPendingCredential, "MISSING_CREDENTIAL : Please set MFA Pending Credential.");
-  assert(reqBody.phoneVerificationInfo, "INVALID_ARGUMENT : MFA provider not supported!");
 
-  if (reqBody.phoneVerificationInfo.androidVerificationProof) {
-    throw new NotImplementedError("androidVerificationProof is unsupported!");
+  let user: UserInfo;
+  let signInProvider: string;
+  let enrollment: MfaEnrollment | undefined;
+  if (reqBody.totpVerificationInfo) {
+    // TOTP sign in has no mfaSignIn:start step. The client sends the code with
+    // the enrollment ID directly.
+    const { verificationCode } = reqBody.totpVerificationInfo;
+    assert(
+      reqBody.mfaEnrollmentId,
+      "MISSING_MFA_ENROLLMENT_ID : No second factor identifier is provided.",
+    );
+    assert(verificationCode, "MISSING_CODE");
+    ({ user, signInProvider } = parsePendingCredential(state, reqBody.mfaPendingCredential));
+    enrollment = user.mfaInfo?.find((factor) => factor.mfaEnrollmentId === reqBody.mfaEnrollmentId);
+    const secret = enrollment?.totpInfo ? enrollment.emulatorTotpSecret : undefined;
+    assert(secret, "MFA_ENROLLMENT_NOT_FOUND");
+    assert(
+      verifyTotpCode(secret, verificationCode, getTotpAdjacentIntervals(state)),
+      "INVALID_CODE",
+    );
+  } else {
+    assert(reqBody.phoneVerificationInfo, "INVALID_ARGUMENT : MFA provider not supported!");
+
+    if (reqBody.phoneVerificationInfo.androidVerificationProof) {
+      throw new NotImplementedError("androidVerificationProof is unsupported!");
+    }
+    const { code, sessionInfo } = reqBody.phoneVerificationInfo;
+    assert(code, "MISSING_CODE");
+    assert(sessionInfo, "MISSING_SESSION_INFO");
+
+    const phoneNumber = verifyPhoneNumber(state, sessionInfo, code);
+
+    ({ user, signInProvider } = parsePendingCredential(state, reqBody.mfaPendingCredential));
+    enrollment = user.mfaInfo?.find((enrollment) => {
+      // All but firebase-ios-sdk finalize with unobfuscated phone number.
+      if (enrollment.unobfuscatedPhoneInfo === phoneNumber) {
+        return true;
+      }
+
+      // But firebase-ios-sdk finalizes with an obfuscated number. This works against
+      // cloud auth, so emulator should attempt to find enrollment obfuscated as well.
+      if (
+        !!enrollment.unobfuscatedPhoneInfo &&
+        obfuscatePhoneNumber(enrollment.unobfuscatedPhoneInfo) === phoneNumber
+      ) {
+        return true;
+      }
+
+      return false;
+    });
   }
-  const { code, sessionInfo } = reqBody.phoneVerificationInfo;
-  assert(code, "MISSING_CODE");
-  assert(sessionInfo, "MISSING_SESSION_INFO");
-
-  const phoneNumber = verifyPhoneNumber(state, sessionInfo, code);
-
-  let { user, signInProvider } = parsePendingCredential(state, reqBody.mfaPendingCredential);
-  const enrollment = user.mfaInfo?.find((enrollment) => {
-    // All but firebase-ios-sdk finalize with unobfuscated phone number.
-    if (enrollment.unobfuscatedPhoneInfo === phoneNumber) {
-      return true;
-    }
-
-    // But firebase-ios-sdk finalizes with an obfuscated number. This works against
-    // cloud auth, so emulator should attempt to find enrollment obfuscated as well.
-    if (
-      !!enrollment.unobfuscatedPhoneInfo &&
-      obfuscatePhoneNumber(enrollment.unobfuscatedPhoneInfo) === phoneNumber
-    ) {
-      return true;
-    }
-
-    return false;
-  });
+  const secondFactorProvider = enrollment?.totpInfo ? TOTP_FACTOR_ID : PROVIDER_PHONE;
 
   const { updates, extraClaims } = await fetchBlockingFunction(
     state,
     BlockingFunctionEvents.BEFORE_SIGN_IN,
     user,
-    { signInMethod: signInProvider, signInSecondFactor: "phone" },
+    { signInMethod: signInProvider, signInSecondFactor: secondFactorProvider },
   );
   user = state.updateUserByLocalId(user.localId, {
     ...updates,
@@ -2289,7 +2362,7 @@ async function mfaSignInFinalize(
 
   const { idToken, refreshToken } = issueTokens(state, user, signInProvider, {
     extraClaims,
-    secondFactor: { identifier: enrollment.mfaEnrollmentId, provider: PROVIDER_PHONE },
+    secondFactor: { identifier: enrollment.mfaEnrollmentId, provider: secondFactorProvider },
   });
   return {
     idToken,
@@ -2433,6 +2506,7 @@ function updateConfig(
       );
     }
   }
+  assertValidTotpConfig(reqBody.mfa);
   return state.updateConfig(reqBody, ctx.params.query.updateMask);
 }
 
@@ -2741,6 +2815,7 @@ function getMfaEnrollmentsFromRequest(
   const phoneNumbers: Set<string> = new Set<string>();
   const enrollmentIds: Set<string> = new Set<string>();
   for (const enrollment of request) {
+    assertSingleFactorType(enrollment.phoneInfo, enrollment.totpInfo);
     assert(
       enrollment.phoneInfo && isValidPhoneNumber(enrollment.phoneInfo),
       "INVALID_MFA_PHONE_NUMBER : Invalid format.",
@@ -2751,11 +2826,14 @@ function getMfaEnrollmentsFromRequest(
         : enrollment.mfaEnrollmentId;
       assert(mfaEnrollmentId, "INVALID_MFA_ENROLLMENT_ID : mfaEnrollmentId must be defined.");
       assert(!enrollmentIds.has(mfaEnrollmentId), "DUPLICATE_MFA_ENROLLMENT_ID");
-      enrollments.push({
+      const phoneEnrollment = {
         ...enrollment,
         mfaEnrollmentId,
         unobfuscatedPhoneInfo: enrollment.phoneInfo,
-      });
+      };
+      // Only TOTP enrollments have a shared secret.
+      delete phoneEnrollment.emulatorTotpSecret;
+      enrollments.push(phoneEnrollment);
       phoneNumbers.add(enrollment.phoneInfo);
       enrollmentIds.add(mfaEnrollmentId);
     }
@@ -3100,8 +3178,6 @@ function handleIdpSignUp(
   };
 }
 
-type MfaEnrollment = Schemas["GoogleCloudIdentitytoolkitV1MfaEnrollment"];
-
 interface MfaPendingCredential {
   _AuthEmulatorMfaPendingCredential: string;
   localId: string;
@@ -3148,6 +3224,7 @@ function redactMfaInfo(mfaInfo: MfaEnrollment): MfaEnrollment {
     phoneInfo: mfaInfo.unobfuscatedPhoneInfo
       ? obfuscatePhoneNumber(mfaInfo.unobfuscatedPhoneInfo)
       : undefined,
+    totpInfo: mfaInfo.totpInfo ? {} : undefined,
   };
 }
 
@@ -3211,6 +3288,7 @@ function createTenant(
     throw new InternalError("INTERNAL_ERROR : Can only create tenant in agent project", "INTERNAL");
   }
 
+  assertValidTotpConfig(reqBody.mfaConfig);
   const mfaConfig = reqBody.mfaConfig ?? {};
   if (!("state" in mfaConfig)) {
     mfaConfig.state = "DISABLED";
@@ -3273,14 +3351,58 @@ function updateTenant(
   ctx: ExegesisContext,
 ): Schemas["GoogleCloudIdentitytoolkitAdminV2Tenant"] {
   assert(state instanceof TenantProjectState, "((Can only update tenant on tenant projects.))");
+  assertValidTotpConfig(reqBody.mfaConfig);
   return state.updateTenant(reqBody, ctx.params.query.updateMask);
 }
 
-function isMfaEnabled(state: ProjectState, user: UserInfo) {
-  return (
-    (state.mfaConfig.state === "ENABLED" || state.mfaConfig.state === "MANDATORY") &&
-    user.mfaInfo?.length
-  );
+function isMfaEnabled(state: ProjectState, user: UserInfo): boolean {
+  const phoneEnabled = state.mfaConfig.state === "ENABLED" || state.mfaConfig.state === "MANDATORY";
+  // TOTP can be enabled through providerConfigs alone, without the top level
+  // state, and the top level state alone does not enable TOTP.
+  const totpEnabled = !!getEnabledTotpConfig(state);
+  return !!user.mfaInfo?.some((enrollment) => (enrollment.totpInfo ? totpEnabled : phoneEnabled));
+}
+
+function assertMfaProviderEnabled(state: ProjectState, totp: boolean): void {
+  if (totp) {
+    assert(getEnabledTotpConfig(state), "OPERATION_NOT_ALLOWED : TOTP based MFA not enabled.");
+  } else {
+    assert(
+      (state.mfaConfig.state === "ENABLED" || state.mfaConfig.state === "MANDATORY") &&
+        state.mfaConfig.enabledProviders?.includes("PHONE_SMS"),
+      "OPERATION_NOT_ALLOWED : SMS based MFA not enabled.",
+    );
+  }
+}
+
+// Phone and TOTP info are a union field in the API, so production rejects both.
+function assertSingleFactorType(phone: unknown, totp: unknown): void {
+  assert(!phone || !totp, "INVALID_ARGUMENT : ((Phone and TOTP info cannot both be set.))");
+}
+
+function assertValidTotpConfig(
+  mfaConfig: Schemas["GoogleCloudIdentitytoolkitAdminV2MultiFactorAuthConfig"] | undefined,
+): void {
+  for (const { totpProviderConfig } of mfaConfig?.providerConfigs ?? []) {
+    const adjacentIntervals = totpProviderConfig?.adjacentIntervals ?? 0;
+    assert(
+      adjacentIntervals >= 0 && adjacentIntervals <= MAX_TOTP_ADJACENT_INTERVALS,
+      "INVALID_ADJACENT_INTERVAL_RANGE : Allowed number of adjacent intervals must be between 0 and 10, inclusive",
+    );
+  }
+}
+
+function getEnabledTotpConfig(
+  state: ProjectState,
+): Schemas["GoogleCloudIdentitytoolkitAdminV2TotpMfaProviderConfig"] | undefined {
+  return state.mfaConfig.providerConfigs?.find(
+    (config) =>
+      config.totpProviderConfig && (config.state === "ENABLED" || config.state === "MANDATORY"),
+  )?.totpProviderConfig;
+}
+
+function getTotpAdjacentIntervals(state: ProjectState): number {
+  return getEnabledTotpConfig(state)?.adjacentIntervals ?? DEFAULT_TOTP_ADJACENT_INTERVALS;
 }
 
 // TODO: Timeout is 60s. Should we make the timeout an emulator configuration?
@@ -3531,7 +3653,7 @@ function generateBlockingFunctionJwt(
         display_name: mfaEnrollment.displayName,
         enrollment_time: mfaEnrollment.enrolledAt,
         phone_number: mfaEnrollment.phoneInfo,
-        factor_id: PROVIDER_PHONE,
+        factor_id: mfaEnrollment.totpInfo ? TOTP_FACTOR_ID : PROVIDER_PHONE,
       };
       enrolledFactors.push(enrolledFactor);
     }

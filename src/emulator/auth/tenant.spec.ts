@@ -3,6 +3,13 @@ import { Tenant } from "./state";
 import { expectStatusCode, registerTenant } from "./testing/helpers";
 import { describeAuthEmulator } from "./testing/setup";
 
+const INVALID_ADJACENT_INTERVAL_RANGE =
+  "INVALID_ADJACENT_INTERVAL_RANGE : Allowed number of adjacent intervals must be between 0 and 10, inclusive";
+
+function totpMfaConfig(adjacentIntervals: number): Partial<Tenant["mfaConfig"]> {
+  return { providerConfigs: [{ state: "ENABLED", totpProviderConfig: { adjacentIntervals } }] };
+}
+
 describeAuthEmulator("tenant management", ({ authApi }) => {
   describe("createTenant", () => {
     it("should create tenants", async () => {
@@ -57,6 +64,22 @@ describeAuthEmulator("tenant management", ({ authApi }) => {
           });
         });
     });
+
+    it("should only accept 0 to 10 adjacent TOTP intervals", async () => {
+      for (const adjacentIntervals of [0, 10]) {
+        const mfaConfig = totpMfaConfig(adjacentIntervals);
+        const tenant = await registerTenant(authApi(), "project-id", { mfaConfig });
+        expect(tenant.mfaConfig).to.deep.include(mfaConfig);
+      }
+      for (const adjacentIntervals of [-1, 11]) {
+        const res = await authApi()
+          .post("/identitytoolkit.googleapis.com/v2/projects/project-id/tenants")
+          .set("Authorization", "Bearer owner")
+          .send({ mfaConfig: totpMfaConfig(adjacentIntervals) });
+        expectStatusCode(400, res);
+        expect(res.body.error.message).to.equal(INVALID_ADJACENT_INTERVAL_RANGE);
+      }
+    });
   });
 
   describe("getTenants", () => {
@@ -95,6 +118,7 @@ describeAuthEmulator("tenant management", ({ authApi }) => {
         enableEmailLinkSignin: true,
         mfaConfig: {
           enabledProviders: ["PHONE_SMS"],
+          providerConfigs: [{ state: "ENABLED", totpProviderConfig: { adjacentIntervals: 5 } }],
           state: "ENABLED",
         },
       };
@@ -373,6 +397,29 @@ describeAuthEmulator("tenant management", ({ authApi }) => {
             state: "DISABLED",
           });
         });
+    });
+
+    it("rejects more than 10 or fewer than 0 adjacent TOTP intervals", async () => {
+      const projectId = "project-id";
+      const tenant = await registerTenant(authApi(), projectId, { mfaConfig: totpMfaConfig(1) });
+      const tenantPath = `/identitytoolkit.googleapis.com/v2/projects/${projectId}/tenants/${tenant.tenantId}`;
+
+      // An empty update mask is a full update.
+      for (const updateMask of ["mfaConfig", "mfaConfig.providerConfigs", ""]) {
+        for (const adjacentIntervals of [-1, 11]) {
+          const res = await authApi()
+            .patch(tenantPath)
+            .set("Authorization", "Bearer owner")
+            .query({ updateMask })
+            .send({ mfaConfig: totpMfaConfig(adjacentIntervals) });
+          expectStatusCode(400, res);
+          expect(res.body.error.message).to.equal(INVALID_ADJACENT_INTERVAL_RANGE);
+        }
+      }
+
+      const res = await authApi().get(tenantPath).set("Authorization", "Bearer owner");
+      expectStatusCode(200, res);
+      expect(res.body).to.eql(tenant);
     });
   });
 });
