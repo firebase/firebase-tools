@@ -10,26 +10,68 @@ import { RC } from "../rc";
 import { findOpenPort } from "../utils/port_utils";
 import { pluginLogger } from "../logger-wrapper";
 import { getSettings } from "../utils/settings";
+import { firstWhereDefined } from "../utils/signal";
 
 const DEFAULT_PORT = 50001;
+const CONFIG_DIR = "./dataconnect";
 /** FDC-specific emulator logic; Toolkit and emulator */
 export class DataConnectToolkit implements vscode.Disposable {
   constructor(readonly broker: ExtensionBrokerImpl) {
     this.subs.push(
       effect(() => {
-        if (!this.isFDCToolkitRunning()) {
-          const config = firebaseConfig.value?.tryReadValue;
-          if (config) {
-            this.startFDCToolkit("./dataconnect", config).then(() => {
-              this.connectToToolkit();
-            });
-          }
+        const config = firebaseConfig.value?.tryReadValue;
+        if (config) {
+          this.requestedConfig = config;
+          // Run one switch at a time, so that quick changes can't overlap.
+          this.pendingSwitch = this.pendingSwitch.then(() =>
+            this.switchToRequestedConfig(),
+          );
         }
       }),
       broker.on("getDocsLink", () => {
         broker.send("notifyDocksLink", this.getGeneratedDocsURL());
       }),
     );
+  }
+
+  private requestedConfig: Config | undefined;
+  private runningConfigPath: string | undefined;
+  private pendingSwitch: Promise<void> = Promise.resolve();
+  private disposed = false;
+
+  /** Starts the toolkit, or restarts it if it runs with another config folder. */
+  private async switchToRequestedConfig() {
+    const config = this.requestedConfig;
+    if (this.disposed || !config) {
+      return;
+    }
+
+    try {
+      // firebase.json is also reloaded when its content changes, which doesn't
+      // need a restart as long as the folder is the same.
+      const configPath = config.path(CONFIG_DIR);
+      if (configPath === this.runningConfigPath) {
+        return;
+      }
+
+      if (this.isFDCToolkitRunning()) {
+        await this.stopFDCToolkit();
+        this.runningConfigPath = undefined;
+      }
+      if (this.disposed) {
+        return;
+      }
+      await this.startFDCToolkit(CONFIG_DIR, config);
+      if (this.disposed) {
+        // dispose() may have run before there was anything to stop.
+        await this.stopFDCToolkit();
+        return;
+      }
+      this.runningConfigPath = configPath;
+      this.connectToToolkit();
+    } catch (e) {
+      pluginLogger.error("Failed to start the SQL Connect toolkit:", e);
+    }
   }
 
   // special function to start FDC emulator with special flags & port
@@ -74,11 +116,13 @@ export class DataConnectToolkit implements vscode.Disposable {
   private async connectToToolkit() {
     vscode.commands.executeCommand("firebase.dataConnect.executeIntrospection");
 
-    const configs = dataConnectConfigs.value?.tryReadValue!;
+    // The configs are reloaded after another firebase.json is selected.
+    const configs = (await firstWhereDefined(dataConnectConfigs)).tryReadValue!;
     runDataConnectCompiler(configs, this.getFDCToolkitURL());
   }
 
   dispose() {
+    this.disposed = true;
     for (const sub of this.subs) {
       sub();
     }

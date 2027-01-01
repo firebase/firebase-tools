@@ -14,7 +14,7 @@ export class DataConnectToolkitController {
   static isRunning = false;
 
   static async start(args: DataConnectEmulatorArgs): Promise<void> {
-    if (this.isRunning || this.instance) {
+    if (this.isRunning) {
       throw new FirebaseError(`${name} is already running!`, {});
     }
     this.instance = new DataConnectEmulator(args);
