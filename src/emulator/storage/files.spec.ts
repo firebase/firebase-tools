@@ -169,6 +169,31 @@ describe("files", () => {
           }),
         ).to.be.rejectedWith(NotFoundError);
       });
+
+      it("should throw an error if the object is deleted during the rules check", async () => {
+        let deleteOnValidate = false;
+        const storageLayer: StorageLayer = getStorageLayer({
+          validate: async () => {
+            if (deleteOnValidate) {
+              deleteOnValidate = false;
+              await storageLayer.deleteObject({
+                bucketId: "bucket",
+                decodedObjectId: "dir%2Fobject",
+              });
+            }
+            return true;
+          },
+        });
+        await uploadFile(storageLayer, "bucket", "dir/object");
+        deleteOnValidate = true;
+
+        await expect(
+          storageLayer.getObject({
+            bucketId: "bucket",
+            decodedObjectId: "dir%2Fobject",
+          }),
+        ).to.be.rejectedWith(NotFoundError);
+      });
     });
 
     const getStorageLayer = (rulesValidator: FirebaseRulesValidator) =>

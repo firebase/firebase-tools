@@ -29,6 +29,7 @@ export interface SetupWebResult {
 export interface SetupWebOptions {
   nonInteractive?: boolean;
   user?: { email?: string };
+  location?: string;
 }
 
 async function resolveAuthenticatedUserEmail(
@@ -112,7 +113,7 @@ export async function setupCrashlyticsWeb(
   }
 
   logLabeledBullet("crashlytics", "Configuring Crashlytics telemetry for web app...");
-  const config = await createOrUpdateTelemetryConfig(projectId, appId, 1);
+  const config = await createOrUpdateTelemetryConfig(projectId, appId, 1, options.location);
   logLabeledSuccess("crashlytics", "Crashlytics telemetry configured successfully.");
 
   if (options.nonInteractive) {

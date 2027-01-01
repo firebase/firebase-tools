@@ -59,6 +59,7 @@ describe("Fabricator", () => {
     scheduler.jobFromEndpoint.restore();
     tasks.queueFromEndpoint.restore();
     tasks.queueNameForEndpoint.restore();
+    tasks.isValidQueueId.restore();
     runv2.serviceFromEndpoint.restore();
     gcf.createFunction.rejects(new Error("unexpected gcf.createFunction"));
     gcf.updateFunction.rejects(new Error("unexpected gcf.updateFunction"));
@@ -113,7 +114,7 @@ describe("Fabricator", () => {
   const storage: gcfNSV2.StorageSource = {
     bucket: "bucket",
     object: "object",
-    generation: 42,
+    generation: "42",
   };
   const ctorArgs: fabricator.FabricatorArgs = {
     executor: new executor.InlineExecutor(),
@@ -949,6 +950,13 @@ describe("Fabricator", () => {
 
       await fab.createV2Function(ep, new scraper.SourceTokenScraper());
       expect(run.setInvokerCreate).to.not.have.been.called;
+      expect(gcfv2.createFunction).to.have.been.calledWithMatch({
+        buildConfig: {
+          source: {
+            storageSource: storage,
+          },
+        },
+      });
     });
   });
 
@@ -1071,6 +1079,13 @@ describe("Fabricator", () => {
 
       await fab.updateV2Function(ep, new scraper.SourceTokenScraper());
       expect(run.setInvokerUpdate).to.not.have.been.called;
+      expect(gcfv2.updateFunction).to.have.been.calledWithMatch({
+        buildConfig: {
+          source: {
+            storageSource: storage,
+          },
+        },
+      });
     });
 
     it("sets the create-time public invoker when finishing a failed create", async () => {
@@ -1129,6 +1144,13 @@ describe("Fabricator", () => {
 
       await fab.updateV2Function(ep, new scraper.SourceTokenScraper());
       expect(run.setInvokerUpdate).to.not.have.been.called;
+      expect(gcfv2.updateFunction).to.have.been.calledWithMatch({
+        buildConfig: {
+          source: {
+            storageSource: storage,
+          },
+        },
+      });
     });
 
     it("tries to grab new token on abort", async () => {
@@ -1429,6 +1451,13 @@ describe("Fabricator", () => {
       tasks.disableQueue.resolves();
       await fab.disableTaskQueue(ep);
       expect(tasks.disableQueue).to.have.been.calledWith(tasks.queueNameForEndpoint(ep));
+    });
+
+    it("skips ids that cannot be queue ids", async () => {
+      const ep = endpoint({ taskQueueTrigger: {} }, { id: "dummy_function" }) as backend.Endpoint &
+        backend.TaskQueueTriggered;
+      await fab.disableTaskQueue(ep);
+      expect(tasks.disableQueue).to.not.have.been.called;
     });
 
     it("wraps errors", async () => {
@@ -2276,6 +2305,32 @@ describe("Fabricator", () => {
 
       expect(run.setInvokerCreate).to.not.have.been.called;
     });
+
+    it("omits generation from cloudStorageSource when absent", async () => {
+      runv2.createService.resolves({ uri: "https://service", name: "service" } as any);
+      run.setInvokerCreate.resolves();
+      const fabWithoutGeneration = new fabricator.Fabricator({
+        ...ctorArgs,
+        sources: {
+          default: {
+            sourceUrl: "https://example.com",
+            storage: { bucket: "bucket", object: "object" },
+          },
+        },
+      });
+
+      const ep = endpoint({ httpsTrigger: {} }, { platform: "run" });
+      await fabWithoutGeneration.createRunFunction(ep);
+
+      const serviceArg = runv2.createService.firstCall.args[3];
+      const cloudStorageSource =
+        serviceArg.template.containers?.[0]?.sourceCode?.cloudStorageSource;
+      expect(cloudStorageSource).to.deep.equal({
+        bucket: "bucket",
+        object: "object",
+      });
+      expect(cloudStorageSource).to.not.have.property("generation");
+    });
   });
 
   describe("updateRunFunction", () => {
@@ -2304,6 +2359,13 @@ describe("Fabricator", () => {
             containers: [
               sinon.match({
                 baseImageUri: "gcr.io/base-v2",
+                sourceCode: {
+                  cloudStorageSource: {
+                    bucket: "bucket",
+                    object: "object",
+                    generation: "42",
+                  },
+                },
               }),
             ],
           },
@@ -2361,6 +2423,32 @@ describe("Fabricator", () => {
       expect(run.setInvokerUpdate).to.have.been.calledWith(ep.project, sinon.match.string, [
         "private",
       ]);
+    });
+
+    it("omits generation from cloudStorageSource when absent", async () => {
+      runv2.updateService.resolves({ uri: "https://service", name: "service" } as any);
+      run.setInvokerUpdate.resolves();
+      const fabWithoutGeneration = new fabricator.Fabricator({
+        ...ctorArgs,
+        sources: {
+          default: {
+            sourceUrl: "https://example.com",
+            storage: { bucket: "bucket", object: "object" },
+          },
+        },
+      });
+
+      const ep = endpoint({ httpsTrigger: {} }, { platform: "run" });
+      await fabWithoutGeneration.updateRunFunction({ endpoint: ep });
+
+      const serviceArg = runv2.updateService.firstCall.args[0];
+      const cloudStorageSource =
+        serviceArg.template.containers?.[0]?.sourceCode?.cloudStorageSource;
+      expect(cloudStorageSource).to.deep.equal({
+        bucket: "bucket",
+        object: "object",
+      });
+      expect(cloudStorageSource).to.not.have.property("generation");
     });
   });
 

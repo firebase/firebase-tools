@@ -114,6 +114,54 @@ describe("validate", () => {
     });
   });
 
+  describe("taskQueueFunctionNamesAreValid", () => {
+    const ENDPOINT_BASE: Omit<backend.Endpoint, "httpsTrigger"> = {
+      platform: "gcfv2",
+      id: "id",
+      region: "us-east1",
+      project: "project",
+      entryPoint: "id",
+      runtime: "nodejs16",
+    };
+
+    it("should not throw on hyphenated task queue function names", () => {
+      const endpoints: backend.Endpoint[] = [
+        { ...ENDPOINT_BASE, id: "my-task-function", taskQueueTrigger: {} },
+      ];
+      expect(() => {
+        validate.taskQueueFunctionNamesAreValid(endpoints);
+      }).to.not.throw();
+    });
+
+    it("should throw on underscores in task queue function names", () => {
+      const endpoints: backend.Endpoint[] = [
+        { ...ENDPOINT_BASE, id: "dummy_function", taskQueueTrigger: {} },
+      ];
+      expect(() => {
+        validate.taskQueueFunctionNamesAreValid(endpoints);
+      }).to.throw(FirebaseError, /dummy_function/);
+    });
+
+    it("should list each invalid task queue function name once across regions", () => {
+      const endpoints: backend.Endpoint[] = [
+        { ...ENDPOINT_BASE, id: "dummy_function", region: "us-central1", taskQueueTrigger: {} },
+        { ...ENDPOINT_BASE, id: "dummy_function", region: "europe-west1", taskQueueTrigger: {} },
+      ];
+      expect(() => {
+        validate.taskQueueFunctionNamesAreValid(endpoints);
+      }).to.throw(FirebaseError, /name\(s\) dummy_function cannot/);
+    });
+
+    it("should ignore underscores in non-task-queue function names", () => {
+      const endpoints: backend.Endpoint[] = [
+        { ...ENDPOINT_BASE, id: "dummy_function", httpsTrigger: {} },
+      ];
+      expect(() => {
+        validate.taskQueueFunctionNamesAreValid(endpoints);
+      }).to.not.throw();
+    });
+  });
+
   describe("endpointsAreValid", () => {
     const ENDPOINT_BASE: backend.Endpoint = {
       platform: "gcfv2",
@@ -133,6 +181,20 @@ describe("validate", () => {
         concurrency: 2,
       };
       expect(() => validate.endpointsAreValid(backend.of(ep))).to.throw(/GCF gen 1/);
+    });
+
+    it("rejects task queue function names that are not legal queue ids", () => {
+      // eslint-disable-next-line @typescript-eslint/no-unused-vars
+      const { httpsTrigger: _, ...base } = ENDPOINT_BASE;
+      const ep: backend.Endpoint = {
+        ...base,
+        id: "dummy_function",
+        taskQueueTrigger: {},
+      };
+      expect(() => validate.endpointsAreValid(backend.of(ep))).to.throw(
+        FirebaseError,
+        /dummy_function/,
+      );
     });
 
     it("Disallows concurrency for low-CPU gen 2", () => {
@@ -534,7 +596,10 @@ describe("validate", () => {
           },
         };
         expect(() => validate.endpointsAreValid(want)).to.throw(
-          /Target endpoint "nonexistent" not found in backend for lifecycle hook "afterFirstDeploy"/,
+          /Target endpoint "nonexistent" not found in codebase "default" for lifecycle hook "afterFirstDeploy"/,
+        );
+        expect(() => validate.endpointsAreValid(want, "my-codebase")).to.throw(
+          /Target endpoint "nonexistent" not found in codebase "my-codebase" for lifecycle hook "afterFirstDeploy"/,
         );
       });
 
@@ -602,7 +667,7 @@ describe("validate", () => {
         want.lifecycleHooks = {
           afterFirstDeploy: {
             http: {
-              url: "https://example.com/hook",
+              function: "myfunc",
             },
           },
         };

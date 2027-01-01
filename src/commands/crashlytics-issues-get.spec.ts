@@ -63,11 +63,63 @@ describe("crashlytics:issues:get", () => {
 
     expect(getIssueStub.calledOnceWithExactly(appId, "issue_123")).to.be.true;
     expect(result).to.deep.equal(sampleIssue);
-    expect(loggerInfoStub.calledOnce).to.be.true;
+    expect(loggerInfoStub.calledTwice).to.be.true;
     const output = String(loggerInfoStub.firstCall.args[0]);
     expect(output).to.include("issue_123");
     expect(output).to.include("MainActivity.kt:42");
     expect(output).to.include("SIGNAL_FRESH");
+  });
+
+  it("should show the short mobile sample event ID and an events:get hint", async () => {
+    const mobileSampleEvent = `projects/1234567890/apps/${appId}/events/69a1b2c3d4e5_abc123def456`;
+    getIssueStub.resolves({ ...sampleIssue, sampleEvent: mobileSampleEvent });
+
+    const result = (await command.runner()("issue_123", { app: appId })) as Issue;
+
+    const table = String(loggerInfoStub.firstCall.args[0]);
+    expect(table).to.include("Sample Event");
+    expect(table).to.include("69a1b2c3d4e5_abc123def456");
+    expect(table).to.not.include("projects/1234567890");
+    expect(String(loggerInfoStub.secondCall.args[0])).to.equal(
+      `Run 'firebase crashlytics:events:get --app ${appId} 69a1b2c3d4e5_abc123def456' to inspect the sample event.`,
+    );
+    // The returned value (used for --json) keeps the full resource name.
+    expect(result.sampleEvent).to.equal(mobileSampleEvent);
+  });
+
+  it("should show the short web sample event ID without the sessionEventKey query", async () => {
+    const webAppId = "1:914768189450:web:1fbe45dd73540bc6daa7f3";
+    const webSampleEvent = `projects/trace-test-project-42039/apps/${webAppId}/events/1tsuq1we3blj5?sessionEventKey=sess-abc`;
+    const webIssue: Issue = {
+      id: "CLz__7a-tdeEwAE",
+      title: "TypeError: Cannot read properties of undefined",
+      state: State.OPEN,
+      signals: [],
+      sampleEvent: webSampleEvent,
+    };
+    getIssueStub.resolves(webIssue);
+
+    const result = (await command.runner()("CLz__7a-tdeEwAE", { app: webAppId })) as Issue;
+
+    const table = String(loggerInfoStub.firstCall.args[0]);
+    expect(table).to.include("1tsuq1we3blj5");
+    expect(table).to.not.include("trace-test-project-42039");
+    expect(table).to.not.include("sessionEventKey");
+    expect(String(loggerInfoStub.secondCall.args[0])).to.equal(
+      `Run 'firebase crashlytics:events:get --app ${webAppId} 1tsuq1we3blj5' to inspect the sample event.`,
+    );
+    expect(result).to.deep.equal(webIssue);
+  });
+
+  it("should omit the Sample Event row and events:get hint when there is no sample event", async () => {
+    getIssueStub.resolves({ ...sampleIssue, sampleEvent: undefined });
+
+    await command.runner()("issue_123", { app: appId });
+
+    expect(loggerInfoStub.calledOnce).to.be.true;
+    const output = String(loggerInfoStub.firstCall.args[0]);
+    expect(output).to.not.include("Sample Event");
+    expect(output).to.not.include("crashlytics:events:get");
   });
 
   it("should write raw JSON to file and skip table output when --output is set", async () => {

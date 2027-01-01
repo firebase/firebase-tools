@@ -38,7 +38,12 @@ describe("filters", () => {
     describe("deviceDisplayNames validation", () => {
       it("should not throw for valid device display name format", () => {
         const filter: EventFilter = {
-          deviceDisplayNames: ["Samsung (Galaxy S21)", "Google (Pixel 6)", "Apple (iPhone 13)"],
+          deviceDisplayNames: [
+            "Samsung (Galaxy S21)",
+            "Google (Pixel 6)",
+            "Apple (iPhone 13)",
+            "Apple (iPhone16,2)",
+          ],
         };
         expect(() => validateEventFilters(filter)).to.not.throw();
       });

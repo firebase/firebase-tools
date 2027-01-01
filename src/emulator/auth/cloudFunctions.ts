@@ -149,19 +149,7 @@ export class AuthCloudFunction {
         createTime: this.toIsoTimestamp(user.createdAt),
         lastSignInTime: this.toIsoTimestamp(user.lastLoginAt),
       },
-      providerData: user.providerUserInfo?.map((info) =>
-        this.createV2ProviderUserInfoPayload(info),
-      ),
-    };
-  }
-
-  private createV2ProviderUserInfoPayload(info: ProviderUserInfo): ProviderUserInfoPayloadV2 {
-    return {
-      uid: info.rawId,
-      providerId: info.providerId,
-      displayName: info.displayName,
-      email: info.email,
-      photoURL: info.photoUrl,
+      providerData: user.providerUserInfo?.map((info) => this.createProviderUserInfoPayload(info)),
     };
   }
 
@@ -180,14 +168,11 @@ export class AuthCloudFunction {
 
   private createProviderUserInfoPayload(info: ProviderUserInfo): ProviderUserInfoPayload {
     return {
-      rawId: info.rawId,
+      uid: info.rawId,
       providerId: info.providerId,
       displayName: info.displayName,
       email: info.email,
-      federatedId: info.federatedId,
-      phoneNumber: info.phoneNumber,
       photoURL: info.photoUrl,
-      screenName: info.screenName,
     };
   }
 }
@@ -209,10 +194,11 @@ interface UserInfoPayloadV2 extends BaseUserInfoPayload {
     createTime?: string;
     lastSignInTime?: string;
   };
-  providerData?: ProviderUserInfoPayloadV2[];
+  providerData?: ProviderUserInfoPayload[];
 }
 
-interface ProviderUserInfoPayloadV2 {
+// Matches both google.firebase.auth.UserInfo (v1) and google.events.firebase.auth.v2.UserInfo (v2).
+interface ProviderUserInfoPayload {
   uid: string;
   displayName?: string;
   email?: string;
@@ -231,15 +217,4 @@ type UserInfoPayload = BaseUserInfoPayload & {
   providerData?: ProviderUserInfoPayload[];
   tenantId?: string;
   mfaInfo?: object;
-};
-
-type ProviderUserInfoPayload = {
-  displayName?: string;
-  email?: string;
-  federatedId?: string;
-  phoneNumber?: string;
-  photoURL?: string;
-  providerId: string;
-  rawId: string;
-  screenName?: string;
 };

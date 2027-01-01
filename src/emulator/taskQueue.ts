@@ -164,7 +164,6 @@ export interface QueueStatistics {
 export class TaskQueue {
   queue: Queue<EmulatedTask> = new Queue<EmulatedTask>();
   logger = EmulatorLogger.forEmulator(Emulators.TASKS);
-  static TASK_QUEUE_INTERVAL = 1000;
 
   // Current number of tokens the queue has
   private tokens = 0;
@@ -426,19 +425,6 @@ export class TaskQueue {
 
   delete(taskId: string): void {
     this.queue.remove(taskId);
-  }
-
-  getDebugInfo(): string {
-    return `
-    Task Queue (${this.key}): 
-    - Active: ${this.isActive().toString()}
-    - Tokens: ${this.tokens}
-    - In Queue: ${this.queue.size()}
-    - Dispatch: [
-      ${this.dispatches.map((t) => (t === null ? "empty" : t.task.name)).join(",\n")}
-    ]
-    - Open Locations: [${this.openDispatches.join(", ")}]
-    `;
   }
 
   getStatistics(): QueueStatistics {

@@ -2,22 +2,6 @@
     "$schema": "http://json-schema.org/draft-07/schema#",
     "additionalProperties": false,
     "definitions": {
-        "ActiveRuntime": {
-            "enum": [
-                "dart3",
-                "nodejs18",
-                "nodejs20",
-                "nodejs22",
-                "nodejs24",
-                "nodejs26",
-                "python310",
-                "python311",
-                "python312",
-                "python313",
-                "python314"
-            ],
-            "type": "string"
-        },
         "AiLogicConfig": {
             "additionalProperties": false,
             "properties": {
@@ -343,9 +327,6 @@
                 },
                 {
                     "$ref": "#/definitions/LocalFunctionConfig"
-                },
-                {
-                    "$ref": "#/definitions/RemoteFunctionConfig"
                 }
             ]
         },
@@ -1007,7 +988,8 @@
                         "python311",
                         "python312",
                         "python313",
-                        "python314"
+                        "python314",
+                        "python315"
                     ],
                     "type": "string"
                 },
@@ -1041,9 +1023,6 @@
             "additionalProperties": false,
             "properties": {
                 "codebase": {
-                    "type": "string"
-                },
-                "configDir": {
                     "type": "string"
                 },
                 "disallowLegacyRuntimeConfig": {
@@ -1081,9 +1060,6 @@
                         }
                     ]
                 },
-                "prefix": {
-                    "type": "string"
-                },
                 "runtime": {
                     "enum": [
                         "dart3",
@@ -1096,7 +1072,8 @@
                         "python311",
                         "python312",
                         "python313",
-                        "python314"
+                        "python314",
+                        "python315"
                     ],
                     "type": "string"
                 },
@@ -1148,79 +1125,6 @@
             },
             "required": [
                 "template"
-            ],
-            "type": "object"
-        },
-        "RemoteFunctionConfig": {
-            "additionalProperties": false,
-            "properties": {
-                "codebase": {
-                    "type": "string"
-                },
-                "configDir": {
-                    "type": "string"
-                },
-                "ignore": {
-                    "items": {
-                        "type": "string"
-                    },
-                    "type": "array"
-                },
-                "postdeploy": {
-                    "anyOf": [
-                        {
-                            "items": {
-                                "type": "string"
-                            },
-                            "type": "array"
-                        },
-                        {
-                            "type": "string"
-                        }
-                    ]
-                },
-                "predeploy": {
-                    "anyOf": [
-                        {
-                            "items": {
-                                "type": "string"
-                            },
-                            "type": "array"
-                        },
-                        {
-                            "type": "string"
-                        }
-                    ]
-                },
-                "prefix": {
-                    "type": "string"
-                },
-                "remoteSource": {
-                    "additionalProperties": false,
-                    "properties": {
-                        "dir": {
-                            "type": "string"
-                        },
-                        "ref": {
-                            "type": "string"
-                        },
-                        "repository": {
-                            "type": "string"
-                        }
-                    },
-                    "required": [
-                        "ref",
-                        "repository"
-                    ],
-                    "type": "object"
-                },
-                "runtime": {
-                    "$ref": "#/definitions/ActiveRuntime"
-                }
-            },
-            "required": [
-                "remoteSource",
-                "runtime"
             ],
             "type": "object"
         },
@@ -1502,9 +1406,6 @@
                             "type": "string"
                         },
                         "startCommand": {
-                            "type": "string"
-                        },
-                        "startCommandOverride": {
                             "type": "string"
                         }
                     },
@@ -1812,9 +1713,6 @@
                 },
                 {
                     "$ref": "#/definitions/LocalFunctionConfig"
-                },
-                {
-                    "$ref": "#/definitions/RemoteFunctionConfig"
                 },
                 {
                     "items": {

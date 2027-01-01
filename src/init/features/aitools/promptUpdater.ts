@@ -33,7 +33,7 @@ function calculateHash(content: string): string {
  * Generate Firebase prompt section with proper hash
  * @param enabledFeatures - Firebase features to include (functions, firestore, etc.)
  * @param options.customContent - Custom content to wrap instead of actual prompts (e.g., file references)
- * @returns Firebase section with hash and either actual prompts or custom content
+ * @return Firebase section with hash and either actual prompts or custom content
  */
 export function generatePromptSection(
   enabledFeatures: string[],

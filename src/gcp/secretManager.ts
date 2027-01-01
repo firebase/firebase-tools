@@ -220,6 +220,7 @@ export async function accessSecretVersion(
 ): Promise<string> {
   const res = await client.get<AccessSecretVersionResponse>(
     `projects/${projectId}/secrets/${name}/versions/${version}:access`,
+    { skipLog: { resBody: true } },
   );
   return Buffer.from(res.body.payload.data, "base64").toString();
 }
@@ -381,6 +382,7 @@ export async function addVersion(
         data: Buffer.from(payloadData).toString("base64"),
       },
     },
+    { skipLog: { body: true } },
   );
   return {
     ...parseSecretVersionResourceName(res.body.name),

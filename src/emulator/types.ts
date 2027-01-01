@@ -1,5 +1,4 @@
 import { ChildProcess } from "child_process";
-import { EventEmitter } from "events";
 
 import { getErrStack } from "../error";
 
@@ -38,12 +37,6 @@ export const DOWNLOADABLE_EMULATORS = [
   Emulators.DATACONNECT,
 ];
 
-export type ImportExportEmulators =
-  | Emulators.FIRESTORE
-  | Emulators.DATABASE
-  | Emulators.AUTH
-  | Emulators.STORAGE
-  | Emulators.DATACONNECT;
 export const IMPORT_EXPORT_EMULATORS = [
   Emulators.FIRESTORE,
   Emulators.DATABASE,
@@ -177,6 +170,7 @@ export interface EmulatorDownloadOptions {
   remoteUrl: string;
   expectedSize: number;
   expectedChecksum: string;
+  expectedChecksumSHA256: string;
   namePrefix: string;
   skipChecksumAndSize?: boolean;
   skipCache?: boolean;
@@ -187,7 +181,7 @@ export interface EmulatorUpdateDetails {
   version: string;
   expectedSize: number;
   expectedChecksum: string;
-  expectedChecksumSHA256: string; // TODO: Use this for validation within the CLI as well.
+  expectedChecksumSHA256: string;
   remoteUrl: string;
   downloadPathRelativeToCacheDir: string;
   binaryPathRelativeToCacheDir?: string;
@@ -258,29 +252,6 @@ export class EmulatorLog {
     });
   }
 
-  static waitForLog(
-    emitter: EventEmitter,
-    level: string,
-    type: string,
-    filter?: (el: EmulatorLog) => boolean,
-  ): Promise<EmulatorLog> {
-    return new Promise((resolve) => {
-      const listener = (el: EmulatorLog) => {
-        const levelTypeMatch = el.level === level && el.type === type;
-        let filterMatch = true;
-        if (filter) {
-          filterMatch = filter(el);
-        }
-
-        if (levelTypeMatch && filterMatch) {
-          emitter.removeListener("log", listener);
-          resolve(el);
-        }
-      };
-      emitter.on("log", listener);
-    });
-  }
-
   static fromJSON(json: string): EmulatorLog {
     let parsedLog;
     let isNotJSON = false;
@@ -329,11 +300,13 @@ export class EmulatorLog {
   }
 
   toString(): string {
-    return this.toStringCore(false);
-  }
-
-  toPrettyString(): string {
-    return this.toStringCore(true);
+    return JSON.stringify({
+      timestamp: this.timestamp,
+      level: this.level,
+      text: this.text,
+      data: this.data,
+      type: this.type,
+    });
   }
 
   /**
@@ -378,20 +351,6 @@ export class EmulatorLog {
         "subprocess.send() is undefined, cannot communicate with Functions Runtime.",
       );
     }
-  }
-
-  private toStringCore(pretty = false): string {
-    return JSON.stringify(
-      {
-        timestamp: this.timestamp,
-        level: this.level,
-        text: this.text,
-        data: this.data,
-        type: this.type,
-      },
-      undefined,
-      pretty ? 2 : 0,
-    );
   }
 }
 
