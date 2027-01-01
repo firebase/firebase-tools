@@ -502,6 +502,7 @@ function batchCreate(
         for (const enrollment of userInfo.mfaInfo as MfaEnrollments) {
           enrollment.mfaEnrollmentId = enrollment.mfaEnrollmentId || newRandomId(28, existingIds);
           enrollment.enrolledAt = enrollment.enrolledAt || new Date().toISOString();
+          assertSingleFactorType(enrollment.phoneInfo, enrollment.totpInfo);
           if (enrollment.totpInfo) {
             // Only TOTP enrollments exported from the emulator have the secret.
             assert(enrollment.emulatorTotpSecret, "Second factor not supported.");
@@ -509,10 +510,14 @@ function batchCreate(
               isValidTotpSecret(enrollment.emulatorTotpSecret),
               "TOTP shared secret is invalid",
             );
+            // Only phone enrollments have a phone number to send codes to.
+            delete enrollment.unobfuscatedPhoneInfo;
           } else {
             assert(enrollment.phoneInfo, "Second factor not supported.");
             assert(isValidPhoneNumber(enrollment.phoneInfo), "Phone number format is invalid");
             enrollment.unobfuscatedPhoneInfo = enrollment.phoneInfo;
+            // Only TOTP enrollments have a shared secret.
+            delete enrollment.emulatorTotpSecret;
           }
           fields.mfaInfo.push(enrollment);
         }
@@ -2071,6 +2076,7 @@ function mfaEnrollmentStart(
   reqBody: Schemas["GoogleCloudIdentitytoolkitV2StartMfaEnrollmentRequest"],
 ): Schemas["GoogleCloudIdentitytoolkitV2StartMfaEnrollmentResponse"] {
   assert(!state.disableAuth, "PROJECT_DISABLED");
+  assertSingleFactorType(reqBody.phoneEnrollmentInfo, reqBody.totpEnrollmentInfo);
   assertMfaProviderEnabled(state, !!reqBody.totpEnrollmentInfo);
   assert(reqBody.idToken, "MISSING_ID_TOKEN");
 
@@ -2136,6 +2142,7 @@ function mfaEnrollmentFinalize(
   reqBody: Schemas["GoogleCloudIdentitytoolkitV2FinalizeMfaEnrollmentRequest"],
 ): Schemas["GoogleCloudIdentitytoolkitV2FinalizeMfaEnrollmentResponse"] {
   assert(!state.disableAuth, "PROJECT_DISABLED");
+  assertSingleFactorType(reqBody.phoneVerificationInfo, reqBody.totpVerificationInfo);
   assertMfaProviderEnabled(state, !!reqBody.totpVerificationInfo);
   assert(reqBody.idToken, "MISSING_ID_TOKEN");
   let { user, signInProvider } = parseIdToken(state, reqBody.idToken);
@@ -2205,6 +2212,7 @@ function mfaEnrollmentFinalize(
   return {
     idToken,
     refreshToken,
+    ...(factor.totpInfo ? { totpAuthInfo: {} } : {}),
   };
 }
 
@@ -2277,6 +2285,7 @@ async function mfaSignInFinalize(
   reqBody: Schemas["GoogleCloudIdentitytoolkitV2FinalizeMfaSignInRequest"],
 ): Promise<Schemas["GoogleCloudIdentitytoolkitV2FinalizeMfaSignInResponse"]> {
   assert(!state.disableAuth, "PROJECT_DISABLED");
+  assertSingleFactorType(reqBody.phoneVerificationInfo, reqBody.totpVerificationInfo);
   assertMfaProviderEnabled(state, !!reqBody.totpVerificationInfo);
   // Inconsistent with mfaSignInStart (where MISSING_MFA_PENDING_CREDENTIAL is
   // returned), but matches production behavior.
@@ -2296,7 +2305,7 @@ async function mfaSignInFinalize(
     assert(verificationCode, "MISSING_CODE");
     ({ user, signInProvider } = parsePendingCredential(state, reqBody.mfaPendingCredential));
     enrollment = user.mfaInfo?.find((factor) => factor.mfaEnrollmentId === reqBody.mfaEnrollmentId);
-    const secret = enrollment?.emulatorTotpSecret;
+    const secret = enrollment?.totpInfo ? enrollment.emulatorTotpSecret : undefined;
     assert(secret, "MFA_ENROLLMENT_NOT_FOUND");
     assert(
       verifyTotpCode(secret, verificationCode, getTotpAdjacentIntervals(state)),
@@ -2806,6 +2815,7 @@ function getMfaEnrollmentsFromRequest(
   const phoneNumbers: Set<string> = new Set<string>();
   const enrollmentIds: Set<string> = new Set<string>();
   for (const enrollment of request) {
+    assertSingleFactorType(enrollment.phoneInfo, enrollment.totpInfo);
     assert(
       enrollment.phoneInfo && isValidPhoneNumber(enrollment.phoneInfo),
       "INVALID_MFA_PHONE_NUMBER : Invalid format.",
@@ -2816,11 +2826,14 @@ function getMfaEnrollmentsFromRequest(
         : enrollment.mfaEnrollmentId;
       assert(mfaEnrollmentId, "INVALID_MFA_ENROLLMENT_ID : mfaEnrollmentId must be defined.");
       assert(!enrollmentIds.has(mfaEnrollmentId), "DUPLICATE_MFA_ENROLLMENT_ID");
-      enrollments.push({
+      const phoneEnrollment = {
         ...enrollment,
         mfaEnrollmentId,
         unobfuscatedPhoneInfo: enrollment.phoneInfo,
-      });
+      };
+      // Only TOTP enrollments have a shared secret.
+      delete phoneEnrollment.emulatorTotpSecret;
+      enrollments.push(phoneEnrollment);
       phoneNumbers.add(enrollment.phoneInfo);
       enrollmentIds.add(mfaEnrollmentId);
     }
@@ -3360,6 +3373,11 @@ function assertMfaProviderEnabled(state: ProjectState, totp: boolean): void {
       "OPERATION_NOT_ALLOWED : SMS based MFA not enabled.",
     );
   }
+}
+
+// Phone and TOTP info are a union field in the API, so production rejects both.
+function assertSingleFactorType(phone: unknown, totp: unknown): void {
+  assert(!phone || !totp, "INVALID_ARGUMENT : ((Phone and TOTP info cannot both be set.))");
 }
 
 function assertValidTotpConfig(

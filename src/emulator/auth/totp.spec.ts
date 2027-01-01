@@ -130,8 +130,9 @@ describe("totp", () => {
         totpInfo: {},
         emulatorTotpSecret: RFC_SECRET,
       };
-      const redacted: unknown = JSON.parse(JSON.stringify(redactTotpSecrets([enrollment])));
-      expect(redacted).to.eql([{ mfaEnrollmentId: "enrollment-id", totpInfo: {} }]);
+      expect(redactTotpSecrets([enrollment])).to.eql([
+        { mfaEnrollmentId: "enrollment-id", totpInfo: {} },
+      ]);
       expect(enrollment.emulatorTotpSecret).to.equal(RFC_SECRET);
       expect(redactTotpSecrets(undefined)).to.be.undefined;
     });

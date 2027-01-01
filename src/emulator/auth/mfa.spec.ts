@@ -27,7 +27,7 @@ import {
   updateConfig,
 } from "./testing/helpers";
 import { MfaEnrollment, Schemas } from "./types";
-import { FirebaseJwtPayload } from "./operations";
+import { FirebaseJwtPayload, parseBlockingFunctionJwt } from "./operations";
 import { generateTotpCode, verifyTotpCode } from "./totp";
 
 describeAuthEmulator("mfa enrollment", ({ authApi, getClock }) => {
@@ -76,6 +76,7 @@ describeAuthEmulator("mfa enrollment", ({ authApi, getClock }) => {
     expectStatusCode(200, res);
     expect(res.body.idToken).to.be.a("string");
     expect(res.body.refreshToken).to.be.a("string");
+    expect(res.body).not.to.have.property("totpAuthInfo");
 
     const userInfo = await getAccountInfoByIdToken(authApi(), idToken);
     expect(userInfo.mfaInfo).to.be.an("array").with.lengthOf(1);
@@ -728,6 +729,7 @@ describeAuthEmulator("mfa with TOTP", ({ authApi, getClock }) => {
     expectStatusCode(200, res);
     expect(res.body.idToken).to.be.a("string");
     expect(res.body.refreshToken).to.be.a("string");
+    expect(res.body.totpAuthInfo).to.eql({});
 
     const userInfo = await getAccountInfoByIdToken(authApi(), res.body.idToken);
     expect(userInfo.mfaInfo).to.be.an("array").with.lengthOf(1);
@@ -1122,6 +1124,10 @@ describeAuthEmulator("mfa with TOTP", ({ authApi, getClock }) => {
     const email = "alice@example.com";
     const { idToken } = await registerVerifiedUser(email, tenantId);
     const { sharedSecretKey } = await enrollTotpMfa(authApi(), idToken, tenantId);
+    const verificationCode = generateTotpCode(sharedSecretKey);
+
+    // Codes from up to 5 intervals ago are accepted if adjacentIntervals is not set.
+    getClock().tick(5 * 30 * 1000);
 
     const { mfaPendingCredential, mfaInfo } = await authApi()
       .post("/identitytoolkit.googleapis.com/v1/accounts:signInWithPassword")
@@ -1140,12 +1146,161 @@ describeAuthEmulator("mfa with TOTP", ({ authApi, getClock }) => {
         tenantId,
         mfaPendingCredential,
         mfaEnrollmentId: mfaInfo[0].mfaEnrollmentId,
-        totpVerificationInfo: { verificationCode: generateTotpCode(sharedSecretKey) },
+        totpVerificationInfo: { verificationCode },
       })
       .then((res) => {
         expectStatusCode(200, res);
         expect(res.body.idToken).to.be.a("string");
       });
+  });
+
+  it("should reject requests and enrollments with both phone and TOTP info", async () => {
+    const message = "INVALID_ARGUMENT : ((Phone and TOTP info cannot both be set.))";
+    const { idToken, localId } = await registerVerifiedUser("alice@example.com");
+    const verificationInfo = { phoneVerificationInfo: {}, totpVerificationInfo: {} };
+    const requests: [string, Record<string, unknown>][] = [
+      [
+        "mfaEnrollment:start",
+        { phoneEnrollmentInfo: { phoneNumber: TEST_PHONE_NUMBER }, totpEnrollmentInfo: {} },
+      ],
+      ["mfaEnrollment:finalize", verificationInfo],
+      ["mfaSignIn:finalize", verificationInfo],
+    ];
+    for (const [method, body] of requests) {
+      const res = await authApi()
+        .post(`/identitytoolkit.googleapis.com/v2/accounts/${method}`)
+        .query({ key: "fake-api-key" })
+        .send({ idToken, ...body });
+      expectStatusCode(400, res);
+      expect(res.body.error).to.have.property("message").equals(message);
+    }
+
+    const enrollment = {
+      mfaEnrollmentId: "enrollment-id",
+      phoneInfo: TEST_PHONE_NUMBER,
+      totpInfo: {},
+      emulatorTotpSecret: "GEZDGNBVGY3TQOJQ",
+    };
+    const update = await authApi()
+      .post("/identitytoolkit.googleapis.com/v1/accounts:update")
+      .set("Authorization", "Bearer owner")
+      .send({ localId, mfa: { enrollments: [enrollment] } });
+    expectStatusCode(400, update);
+    expect(update.body.error).to.have.property("message").equals(message);
+
+    const batchCreate = await authApi()
+      .post(`/identitytoolkit.googleapis.com/v1/projects/${PROJECT_ID}/accounts:batchCreate`)
+      .set("Authorization", "Bearer owner")
+      .send({
+        users: [
+          { localId: "bob", email: "bob@example.com", emailVerified: true, mfaInfo: [enrollment] },
+        ],
+      });
+    expectStatusCode(200, batchCreate);
+    expect(batchCreate.body.error).to.eql([{ index: 0, message }]);
+  });
+
+  it("should not keep a TOTP shared secret on a phone enrollment", async () => {
+    const email = "alice@example.com";
+    const localId = "phone-user";
+    const sharedSecretKey = "GEZDGNBVGY3TQOJQ";
+    const mfaInfo = [
+      {
+        mfaEnrollmentId: "enrollment-id",
+        phoneInfo: TEST_PHONE_NUMBER,
+        emulatorTotpSecret: sharedSecretKey,
+      },
+    ];
+    const verifyNoSecret = async (): Promise<void> => {
+      const userInfo = await getAccountInfoByLocalId(authApi(), localId);
+      expect(userInfo.mfaInfo).to.have.lengthOf(1);
+      expect(userInfo.mfaInfo![0]).not.to.have.property("emulatorTotpSecret");
+
+      const { mfaPendingCredential, mfaEnrollmentId } = await signInWithPassword(
+        authApi(),
+        email,
+        password,
+        true,
+      );
+      const res = await authApi()
+        .post("/identitytoolkit.googleapis.com/v2/accounts/mfaSignIn:finalize")
+        .query({ key: "fake-api-key" })
+        .send({
+          mfaPendingCredential,
+          mfaEnrollmentId,
+          totpVerificationInfo: { verificationCode: generateTotpCode(sharedSecretKey) },
+        });
+      expectStatusCode(400, res);
+      expect(res.body.error).to.have.property("message").equals("MFA_ENROLLMENT_NOT_FOUND");
+    };
+
+    await authApi()
+      .post(`/identitytoolkit.googleapis.com/v1/projects/${PROJECT_ID}/accounts:batchCreate`)
+      .set("Authorization", "Bearer owner")
+      .send({ users: [{ localId, email, emailVerified: true, rawPassword: password, mfaInfo }] })
+      .then((res) => {
+        expectStatusCode(200, res);
+        expect(res.body.error || []).to.have.length(0);
+      });
+    await verifyNoSecret();
+
+    await updateAccountByLocalId(authApi(), localId, { mfa: { enrollments: mfaInfo } });
+    await verifyNoSecret();
+  });
+
+  it("should not keep a phone number on a TOTP enrollment", async () => {
+    const email = "alice@example.com";
+    const enrollment = {
+      mfaEnrollmentId: "enrollment-id",
+      totpInfo: {},
+      emulatorTotpSecret: "GEZDGNBVGY3TQOJQ",
+      unobfuscatedPhoneInfo: TEST_PHONE_NUMBER,
+    };
+    await authApi()
+      .post(`/identitytoolkit.googleapis.com/v1/projects/${PROJECT_ID}/accounts:batchCreate`)
+      .set("Authorization", "Bearer owner")
+      .send({
+        users: [
+          {
+            localId: "bob",
+            email,
+            emailVerified: true,
+            rawPassword: password,
+            mfaInfo: [enrollment],
+          },
+        ],
+      })
+      .then((res) => {
+        expectStatusCode(200, res);
+        expect(res.body.error || []).to.have.length(0);
+      });
+
+    const signIn = await authApi()
+      .post("/identitytoolkit.googleapis.com/v1/accounts:signInWithPassword")
+      .query({ key: "fake-api-key" })
+      .send({ email, password });
+    expectStatusCode(200, signIn);
+    const { mfaPendingCredential, mfaInfo } = signIn.body as {
+      mfaPendingCredential: string;
+      mfaInfo: MfaEnrollment[];
+    };
+    expect(mfaInfo).to.have.lengthOf(1);
+    expect(mfaInfo[0].totpInfo).to.eql({});
+    expect(mfaInfo[0]).not.to.have.property("phoneInfo");
+
+    // An SMS code must not complete a TOTP sign in.
+    const start = await authApi()
+      .post("/identitytoolkit.googleapis.com/v2/accounts/mfaSignIn:start")
+      .query({ key: "fake-api-key" })
+      .send({
+        mfaPendingCredential,
+        mfaEnrollmentId: mfaInfo[0].mfaEnrollmentId,
+        phoneSignInInfo: {},
+      });
+    expectStatusCode(400, start);
+    expect(start.body.error)
+      .to.have.property("message")
+      .equals("INVALID_ARGUMENT : MFA provider not supported!");
   });
 
   describe("when the provider of an enrolled factor is disabled", () => {
@@ -1199,7 +1354,7 @@ describeAuthEmulator("mfa with TOTP", ({ authApi, getClock }) => {
       expect(body.idToken).to.be.a("string");
     });
 
-    it("should not ask for a phone factor if only TOTP is enabled", async () => {
+    it("should not ask for a phone factor if the top level state is DISABLED", async () => {
       await enrollPhoneMfa(authApi(), idToken, TEST_PHONE_NUMBER, tenantId);
       const body = await signInWithMfaConfig(totpOnly);
       expect(body).not.to.have.property("mfaPendingCredential");
@@ -1312,4 +1467,62 @@ describeAuthEmulator("mfa with TOTP", ({ authApi, getClock }) => {
       });
     });
   }
+
+  describe("when blocking functions are present", () => {
+    afterEach(async () => {
+      await updateConfig(authApi(), PROJECT_ID, { blockingFunctions: {} }, "blockingFunctions");
+      expect(nock.isDone()).to.be.true;
+      nock.cleanAll();
+    });
+
+    it("mfaSignIn:finalize should pass the TOTP factor to beforeSignIn", async () => {
+      const email = "alice@example.com";
+      const { idToken } = await registerVerifiedUser(email);
+      const { sharedSecretKey } = await enrollTotpMfa(authApi(), idToken);
+      const { mfaPendingCredential, mfaEnrollmentId } = await signInWithPassword(
+        authApi(),
+        email,
+        password,
+        true,
+      );
+
+      await updateConfig(
+        authApi(),
+        PROJECT_ID,
+        { blockingFunctions: { triggers: { beforeSignIn: { functionUri: BEFORE_SIGN_IN_URL } } } },
+        "blockingFunctions",
+      );
+      let jwtStr = "";
+      nock(BLOCKING_FUNCTION_HOST)
+        .post(BEFORE_SIGN_IN_PATH, (parsedBody) => {
+          jwtStr = parsedBody.data.jwt;
+          return parsedBody;
+        })
+        .reply(200, {
+          userRecord: { updateMask: "displayName", displayName: DISPLAY_NAME },
+        });
+
+      const res = await authApi()
+        .post("/identitytoolkit.googleapis.com/v2/accounts/mfaSignIn:finalize")
+        .query({ key: "fake-api-key" })
+        .send({
+          mfaPendingCredential,
+          mfaEnrollmentId,
+          totpVerificationInfo: { verificationCode: generateTotpCode(sharedSecretKey) },
+        });
+      expectStatusCode(200, res);
+      const payload = decodeIdToken(res.body.idToken);
+      expect(payload.firebase.sign_in_second_factor).to.equal("totp");
+      expect(payload.name).to.equal(DISPLAY_NAME);
+
+      const jwt = parseBlockingFunctionJwt(jwtStr);
+      expect(jwt.sign_in_method).to.equal("password");
+      expect(jwt.sign_in_second_factor).to.equal("totp");
+      const factors = jwt.user_record.multi_factor!.enrolled_factors;
+      expect(factors).to.have.lengthOf(1);
+      expect(factors[0].uid).to.equal(mfaEnrollmentId);
+      expect(factors[0].factor_id).to.equal("totp");
+      expect(JSON.stringify(jwt)).not.to.contain(sharedSecretKey);
+    });
+  });
 });

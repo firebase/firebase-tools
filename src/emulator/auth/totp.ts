@@ -136,5 +136,9 @@ export function verifyTotpCode(secret: string, code: string, adjacentIntervals: 
 export function redactTotpSecrets(
   mfaInfo: MfaEnrollment[] | undefined,
 ): MfaEnrollment[] | undefined {
-  return mfaInfo?.map((enrollment) => ({ ...enrollment, emulatorTotpSecret: undefined }));
+  return mfaInfo?.map((enrollment) => {
+    const redacted = { ...enrollment };
+    delete redacted.emulatorTotpSecret;
+    return redacted;
+  });
 }
