@@ -102,6 +102,19 @@ describe("events", () => {
       expect(nock.isDone()).to.be.true;
     });
 
+    it("propagates an invalid page token error", async () => {
+      nock(crashlyticsApiOrigin())
+        .get(`/v1alpha/projects/${requestProjectNumber}/apps/${appId}/events`)
+        .query({ "filter.issue.id": issueId, page_size: "1", page_token: "expired" })
+        .reply(400, { error: { code: 400, message: "Invalid page token" } });
+
+      await expect(listEvents(appId, { issueId }, { pageToken: "expired" })).to.be.rejectedWith(
+        FirebaseError,
+        "Invalid page token",
+      );
+      expect(nock.isDone()).to.be.true;
+    });
+
     it("should include page_token when pageToken is provided", async () => {
       const mockResponse = { events: [{ eventId: "1" }], nextPageToken: "next-token" };
 
