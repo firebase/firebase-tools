@@ -68,7 +68,7 @@ export class DataConnectToolkit implements vscode.Disposable {
         return;
       }
       this.runningConfigPath = configPath;
-      this.connectToToolkit();
+      this.connectToToolkit(configPath);
     } catch (e) {
       pluginLogger.error("Failed to start the SQL Connect toolkit:", e);
     }
@@ -113,11 +113,18 @@ export class DataConnectToolkit implements vscode.Disposable {
   private readonly subs: Array<() => void> = [];
 
   // Commands to run after the emulator is started successfully
-  private async connectToToolkit() {
+  private async connectToToolkit(configPath: string) {
     vscode.commands.executeCommand("firebase.dataConnect.executeIntrospection");
 
     // The configs are reloaded after another firebase.json is selected.
     const configs = (await firstWhereDefined(dataConnectConfigs)).tryReadValue!;
+    if (
+      this.disposed ||
+      this.requestedConfig?.path(CONFIG_DIR) !== configPath
+    ) {
+      // The toolkit is stopping. After a switch, the restart connects again.
+      return;
+    }
     runDataConnectCompiler(configs, this.getFDCToolkitURL());
   }
 

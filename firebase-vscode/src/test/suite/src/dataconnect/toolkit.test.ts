@@ -3,6 +3,7 @@ import * as path from "path";
 import { DataConnectToolkitController } from "../../../../../../src/emulator/dataconnectToolkitController";
 import { Config } from "../../../../../../src/config";
 import { firebaseConfig } from "../../../../core/config";
+import { dataConnectConfigs } from "../../../../data-connect/config";
 import { DataConnectToolkit } from "../../../../data-connect/toolkit";
 import { ResultValue } from "../../../../result";
 import { resetGlobals } from "../../../../utils/globals";
@@ -30,6 +31,23 @@ suite("DataConnectToolkit", () => {
     await (toolkit as any).pendingSwitch;
   }
 
+  /** Runs the real connect step, which the other tests skip. */
+  function useRealConnect() {
+    delete (toolkit as any).connectToToolkit;
+  }
+
+  /** Loads configs that record when the compiler reads them. */
+  async function loadConfigs() {
+    dataConnectConfigs.value = new ResultValue({
+      get serviceIds(): string[] {
+        calls.push("compile");
+        // Ends the compiler before it sends a request.
+        throw new Error("no service in tests");
+      },
+    }) as any;
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  }
+
   setup(() => {
     calls = [];
     failNextStart = false;
@@ -52,6 +70,7 @@ suite("DataConnectToolkit", () => {
     };
     DataConnectToolkitController.getUrl = () => "http://localhost:0";
     firebaseConfig.value = undefined;
+    dataConnectConfigs.value = undefined;
     toolkit = new DataConnectToolkit(createTestBroker());
     (toolkit as any).connectToToolkit = () => undefined;
   });
@@ -62,6 +81,7 @@ suite("DataConnectToolkit", () => {
     await lastStop;
     Object.assign(DataConnectToolkitController, original);
     DataConnectToolkitController.isRunning = false;
+    dataConnectConfigs.value = undefined;
     resetGlobals();
   });
 
@@ -106,5 +126,38 @@ suite("DataConnectToolkit", () => {
     await settle();
 
     assert.deepStrictEqual(calls, ["stop", startNested]);
+  });
+
+  test("runs the compiler once the configs are loaded", async () => {
+    useRealConnect();
+    select(rootDir);
+    await settle();
+    assert.deepStrictEqual(calls, [startRoot]);
+    await loadConfigs();
+
+    assert.deepStrictEqual(calls, [startRoot, "compile"]);
+  });
+
+  test("doesn't run the compiler after it was disposed", async () => {
+    useRealConnect();
+    select(rootDir);
+    await settle();
+    toolkit.dispose();
+    await lastStop;
+    await loadConfigs();
+
+    assert.deepStrictEqual(calls, [startRoot, "stop"]);
+  });
+
+  test("runs the compiler only for the last selected config", async () => {
+    useRealConnect();
+    select(rootDir);
+    await settle();
+    select(nestedDir);
+    await loadConfigs();
+    await settle();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    assert.deepStrictEqual(calls, [startRoot, "stop", startNested, "compile"]);
   });
 });
