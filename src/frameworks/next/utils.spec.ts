@@ -4,6 +4,7 @@ import * as crossSpawn from "cross-spawn";
 import * as fsExtra from "fs-extra";
 import * as sinon from "sinon";
 import * as glob from "glob";
+import { join } from "path";
 import * as childProcess from "child_process";
 import { FirebaseError } from "../../error";
 
@@ -388,6 +389,14 @@ describe("Next.js utils", () => {
     beforeEach(() => (sandbox = sinon.createSandbox()));
     afterEach(() => sandbox.restore());
 
+    it("should search with a relative pattern in the app folder, which also works on Windows", async () => {
+      const globStub = sandbox.stub(glob, "glob").resolves([]);
+      await isUsingNextImageInClientComponent(join("C:", "app"), ".next");
+      const [pattern, options] = globStub.firstCall.args as unknown as [string, { cwd: string }];
+      expect(pattern).to.equal("**/*.html");
+      expect(options.cwd).to.equal(join("C:", "app", ".next", "server", "app"));
+    });
+
     it("should return true when prerendered HTML contains data-nimg", async () => {
       sandbox.stub(glob, "glob").resolves(["/path-to-app/.next/server/app/index.html"]);
       sandbox
@@ -485,6 +494,19 @@ describe("Next.js utils", () => {
 
         expect(await isUsingNextImageInServerComponent("", "")).to.be.false;
       });
+    });
+
+    it("should search with a relative pattern in the server folder, which also works on Windows", async () => {
+      const sandbox = sinon.createSandbox();
+      try {
+        const globStub = sandbox.stub(glob, "sync").returns([]);
+        await isUsingNextImageInServerComponent(join("C:", "app"), ".next");
+        const [pattern, options] = globStub.firstCall.args as [string, { cwd: string }];
+        expect(pattern).to.equal("**/*client-reference-manifest.js");
+        expect(options.cwd).to.equal(join("C:", "app", ".next", "server"));
+      } finally {
+        sandbox.restore();
+      }
     });
 
     describe("Next.js < 13.4.10", () => {
