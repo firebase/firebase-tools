@@ -13,6 +13,7 @@ import {
   createServiceAccountKey,
   deleteServiceAccount,
   listServiceAccountKeys,
+  ServiceAccountKey,
 } from "../../../gcp/iam";
 import { addServiceAccountToRoles, firebaseRoles } from "../../../gcp/resourceManager";
 import { ensureApiEnabled } from "../../../hosting/api";
@@ -21,7 +22,7 @@ import { input, confirm } from "../../../prompt";
 import { logBullet, logLabeledBullet, logSuccess, logWarning, reject } from "../../../utils";
 import { githubApiOrigin, githubClientId } from "../../../api";
 import { Client } from "../../../apiv2";
-import { FirebaseError } from "../../../error";
+import { FirebaseError, getErrMsg, getErrStatus } from "../../../error";
 
 let GIT_DIR: string;
 let GITHUB_DIR: string;
@@ -585,19 +586,7 @@ async function createServiceAccountAndKeyWithRetry(
     return serviceAccountJSON;
   } catch (e: any) {
     spinnerServiceAccount.stop();
-    if (!e.message.includes("429")) {
-      const serviceAccountKeys = await listServiceAccountKeys(options.projectId, accountId);
-      if (serviceAccountKeys.length >= SERVICE_ACCOUNT_MAX_KEY_NUMBER) {
-        throw new FirebaseError(
-          `You cannot add another key because the service account ${bold(
-            accountId,
-          )} already contains the max number of keys: ${SERVICE_ACCOUNT_MAX_KEY_NUMBER}.`,
-          {
-            original: e,
-            exit: 1,
-          },
-        );
-      }
+    if (getErrStatus(e) !== 429) {
       throw e;
     }
 
@@ -610,6 +599,17 @@ async function createServiceAccountAndKeyWithRetry(
     const serviceAccountJSON = await createServiceAccountAndKey(options, repo, accountId);
     spinnerServiceAccount.stop();
     return serviceAccountJSON;
+  }
+}
+
+async function hasMaxServiceAccountKeys(projectId: string, accountId: string): Promise<boolean> {
+  try {
+    const serviceAccountKeys = await listServiceAccountKeys(projectId, accountId);
+    return serviceAccountKeys.length >= SERVICE_ACCOUNT_MAX_KEY_NUMBER;
+  } catch (err: unknown) {
+    // This only runs to explain an earlier error, so it must not replace that error.
+    logger.debug(`Could not list the keys of service account ${accountId}: ${getErrMsg(err)}`);
+    return false;
   }
 }
 
@@ -627,7 +627,7 @@ async function createServiceAccountAndKey(
     );
   } catch (e: any) {
     // No need to throw if there is an existing service account
-    if (!e.message.includes("409")) {
+    if (getErrStatus(e) !== 409) {
       throw e;
     }
   }
@@ -654,9 +654,41 @@ async function createServiceAccountAndKey(
     // Required for previewing backends (Web Frameworks and pinTags)
     firebaseRoles.functionsDeveloper,
   ];
-  await addServiceAccountToRoles(options.projectId, accountId, requiredRoles);
+  // IAM is eventually consistent, so requests for the new service account can return 404 for a
+  // while. Skip the lookup, which is only needed to get the email, and retry the key request.
+  const accountEmail = `${accountId}@${options.projectId}.iam.gserviceaccount.com`;
+  await addServiceAccountToRoles(
+    options.projectId,
+    accountEmail,
+    requiredRoles,
+    /* skipAccountLookup= */ true,
+  );
 
-  const serviceAccountKey = await createServiceAccountKey(options.projectId, accountId);
+  let serviceAccountKey: ServiceAccountKey;
+  try {
+    serviceAccountKey = await createServiceAccountKey(options.projectId, accountEmail, {
+      retryOnNotFound: true,
+    });
+  } catch (e: unknown) {
+    const status = getErrStatus(e);
+    // The caller handles 429, and an account that is not found has no keys to count.
+    if (
+      status !== 429 &&
+      status !== 404 &&
+      (await hasMaxServiceAccountKeys(options.projectId, accountId))
+    ) {
+      throw new FirebaseError(
+        `You cannot add another key because the service account ${bold(
+          accountId,
+        )} already contains the max number of keys: ${SERVICE_ACCOUNT_MAX_KEY_NUMBER}.`,
+        {
+          original: e instanceof Error ? e : undefined,
+          exit: 1,
+        },
+      );
+    }
+    throw e;
+  }
   const buf = Buffer.from(serviceAccountKey.privateKeyData, "base64");
   const serviceAccountJSON = buf.toString();
   return serviceAccountJSON;

@@ -9,6 +9,10 @@ import * as crypto from "crypto";
 
 const apiClient = new Client({ urlPrefix: iamOrigin(), apiVersion: "v1" });
 
+const IAM_RETRY_COUNT = 7;
+const IAM_RETRY_INITIAL_DELAY_MS = 1000;
+const IAM_RETRY_MAX_DELAY_MS = 5000;
+
 // IAM Policy
 // https://cloud.google.com/resource-manager/reference/rest/Shared.Types/Policy
 export interface Binding {
@@ -107,24 +111,46 @@ export async function getServiceAccount(
   return response.body;
 }
 
+export interface CreateServiceAccountKeyOptions {
+  /**
+   * Retry when the service account is not found. IAM is eventually consistent, so a service
+   * account that was just created can return 404 for a while.
+   */
+  retryOnNotFound?: boolean;
+}
+
 /**
  * Creates a key for a given service account.
+ * @param projectId the id of the project containing the service account
+ * @param serviceAccountName the name or email of the service account
+ * @param options options for the request
  */
 export async function createServiceAccountKey(
   projectId: string,
   serviceAccountName: string,
+  options: CreateServiceAccountKeyOptions = {},
 ): Promise<ServiceAccountKey> {
   const email = serviceAccountName.includes("@")
     ? serviceAccountName
     : `${serviceAccountName}@${projectId}.iam.gserviceaccount.com`;
-  const response = await apiClient.post<
-    { keyAlgorithm: string; privateKeyType: string },
-    ServiceAccountKey
-  >(`/projects/${projectId}/serviceAccounts/${email}/keys`, {
-    keyAlgorithm: "KEY_ALG_UNSPECIFIED",
-    privateKeyType: "TYPE_GOOGLE_CREDENTIALS_FILE",
-  });
-  return response.body;
+  return utils.retryWithBackoff(
+    async () => {
+      const response = await apiClient.post<
+        { keyAlgorithm: string; privateKeyType: string },
+        ServiceAccountKey
+      >(`/projects/${projectId}/serviceAccounts/${email}/keys`, {
+        keyAlgorithm: "KEY_ALG_UNSPECIFIED",
+        privateKeyType: "TYPE_GOOGLE_CREDENTIALS_FILE",
+      });
+      return response.body;
+    },
+    {
+      retries: IAM_RETRY_COUNT,
+      delay: IAM_RETRY_INITIAL_DELAY_MS,
+      maxDelay: IAM_RETRY_MAX_DELAY_MS,
+      retryPredicate: (err) => !!options.retryOnNotFound && getErrStatus(err) === 404,
+    },
+  );
 }
 
 /**
@@ -144,10 +170,11 @@ export async function listServiceAccountKeys(
   projectId: string,
   serviceAccountName: string,
 ): Promise<ServiceAccountKey[]> {
-  const response = await apiClient.get<{ keys: ServiceAccountKey[] }>(
+  const response = await apiClient.get<{ keys?: ServiceAccountKey[] }>(
     `/projects/${projectId}/serviceAccounts/${serviceAccountName}@${projectId}.iam.gserviceaccount.com/keys`,
   );
-  return response.body.keys;
+  // The API leaves out `keys` when the service account has none.
+  return response.body.keys ?? [];
 }
 
 /**
