@@ -115,15 +115,40 @@ export class RuntimeWorker {
     this.state = RuntimeWorkerState.IDLE;
   }
 
+  /**
+   * Tells the runtime which function the next request is for. Resolves once the
+   * runtime has handled the message. The message and the request travel on
+   * separate channels, so a request sent any earlier could run the previous function.
+   */
   sendDebugMsg(debug: FunctionsRuntimeBundle["debug"]): Promise<void> {
     return new Promise((resolve, reject) => {
-      this.runtime.process.send(JSON.stringify(debug), (err) => {
-        if (err) {
-          reject(err);
-        } else {
+      const onLog = (log: EmulatorLog): void => {
+        if (log.level === "SYSTEM" && log.type === "debug-message-handled") {
+          stopListening();
           resolve();
         }
-      });
+      };
+      const onExit = (): void => {
+        stopListening();
+        reject(new FirebaseError("Functions runtime exited before handling the debug message."));
+      };
+      const stopListening = (): void => {
+        this.runtime.events.removeListener("log", onLog);
+        this.runtime.process.removeListener("exit", onExit);
+      };
+      this.runtime.events.on("log", onLog);
+      this.runtime.process.once("exit", onExit);
+      try {
+        this.runtime.process.send(JSON.stringify(debug), (err) => {
+          if (err) {
+            stopListening();
+            reject(err);
+          }
+        });
+      } catch (err) {
+        stopListening();
+        reject(err);
+      }
     });
   }
 
@@ -384,7 +409,17 @@ export class RuntimeWorkerPool {
       );
     }
     if (debug) {
-      await worker.sendDebugMsg(debug);
+      try {
+        await worker.sendDebugMsg(debug);
+      } catch (err) {
+        // worker.request() won't run, and nothing else closes the response.
+        if (!resp.headersSent) {
+          resp.writeHead(500);
+          resp.write(JSON.stringify(err));
+          resp.end();
+        }
+        throw err;
+      }
     }
     return worker.request(req, resp, body, !!debug);
   }

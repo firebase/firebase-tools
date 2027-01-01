@@ -32,6 +32,24 @@ class MockRuntimeInstance implements FunctionsRuntimeInstance {
       this.process.emit("exit");
       return true;
     };
+    // Like ChildProcess.send(), calls back once the message is written.
+    this.process.send = sinon
+      .stub()
+      .callsFake((message: string, callback: (err: Error | null) => void) => {
+        process.nextTick(callback, null);
+        return true;
+      });
+  }
+
+  /**
+   * Simulates the runtime reporting that it handled a debug message. The runtime
+   * sends this like its other logs: as a line of JSON over IPC.
+   */
+  handleDebugMsg(): void {
+    this.process.emit(
+      "message",
+      `${new EmulatorLog("SYSTEM", "debug-message-handled", "").toString()}\n`,
+    );
   }
 }
 
@@ -108,7 +126,11 @@ describe("FunctionsRuntimeWorker", () => {
       (mockRes as any).statusCode = statusCode;
       (mockRes as any).headers = {};
 
-      const mockReq = new PassThrough();
+      const mockReq = Object.assign(new PassThrough(), {
+        // Called on requests sent in debug mode.
+        setSocketKeepAlive: () => undefined,
+        setTimeout: () => undefined,
+      });
       if (callback) {
         process.nextTick(() => {
           callback(mockRes);
@@ -187,6 +209,77 @@ describe("FunctionsRuntimeWorker", () => {
       expect(counter.counts.FINISHING).to.eql(1);
       expect(counter.counts.FINISHED).to.eql(1);
       expect(counter.total).to.eql(5);
+    });
+
+    it("resolves sendDebugMsg only after the runtime has handled the message", async () => {
+      const runtime = new MockRuntimeInstance();
+      const worker = new RuntimeWorker(undefined, runtime, {});
+      worker.readyForWork();
+      const logListeners = runtime.events.listenerCount("log");
+      const exitListeners = runtime.process.listenerCount("exit");
+
+      let handled = false;
+      const sent = worker
+        .sendDebugMsg({ functionTarget: "fn", functionSignature: "http" })
+        .then(() => {
+          handled = true;
+        });
+      // The message has been written, but the runtime hasn't handled it yet.
+      await new Promise((resolve) => setImmediate(resolve));
+      expect(handled).to.be.false;
+
+      runtime.handleDebugMsg();
+      await sent;
+
+      expect(handled).to.be.true;
+      expect(runtime.events.listenerCount("log")).to.eql(logListeners);
+      expect(runtime.process.listenerCount("exit")).to.eql(exitListeners);
+    });
+
+    it("rejects sendDebugMsg if the runtime exits before handling the message", async () => {
+      const runtime = new MockRuntimeInstance();
+      const worker = new RuntimeWorker(undefined, runtime, {});
+      worker.readyForWork();
+      const exitListeners = runtime.process.listenerCount("exit");
+
+      const sent = worker.sendDebugMsg({ functionTarget: "fn", functionSignature: "http" });
+      await new Promise((resolve) => setImmediate(resolve));
+      runtime.process.kill();
+
+      await expect(sent).to.be.rejectedWith("exited before handling the debug message");
+      // When the runtime exits, the worker removes all log listeners, including its own.
+      expect(runtime.events.listenerCount("log")).to.eql(0);
+      expect(runtime.process.listenerCount("exit")).to.eql(exitListeners);
+    });
+
+    it("rejects sendDebugMsg if process.send calls back with an error", async () => {
+      const runtime = new MockRuntimeInstance();
+      const worker = new RuntimeWorker(undefined, runtime, {});
+      worker.readyForWork();
+      const logListeners = runtime.events.listenerCount("log");
+      const exitListeners = runtime.process.listenerCount("exit");
+      runtime.process.send = sinon.stub().callsArgWithAsync(1, new Error("Channel closed"));
+
+      const sent = worker.sendDebugMsg({ functionTarget: "fn", functionSignature: "http" });
+
+      await expect(sent).to.be.rejectedWith("Channel closed");
+      expect(runtime.events.listenerCount("log")).to.eql(logListeners);
+      expect(runtime.process.listenerCount("exit")).to.eql(exitListeners);
+    });
+
+    it("rejects sendDebugMsg if process.send throws", async () => {
+      const runtime = new MockRuntimeInstance();
+      const worker = new RuntimeWorker(undefined, runtime, {});
+      worker.readyForWork();
+      const logListeners = runtime.events.listenerCount("log");
+      const exitListeners = runtime.process.listenerCount("exit");
+      runtime.process.send = sinon.stub().throws(new Error("send failed"));
+
+      const sent = worker.sendDebugMsg({ functionTarget: "fn", functionSignature: "http" });
+
+      await expect(sent).to.be.rejectedWith("send failed");
+      expect(runtime.events.listenerCount("log")).to.eql(logListeners);
+      expect(runtime.process.listenerCount("exit")).to.eql(exitListeners);
     });
   });
 
@@ -319,6 +412,54 @@ describe("FunctionsRuntimeWorker", () => {
 
       expect(pool.readyForWork(triggerId1)).to.be.true;
       expect(pool.readyForWork(triggerId2)).to.be.true;
+    });
+
+    it("sends a request only after the runtime has handled its debug message", async () => {
+      mockSuccessfulRequest(200);
+
+      const triggerId = "region-abc";
+      const pool = new RuntimeWorkerPool(FunctionsExecutionMode.SEQUENTIAL);
+      const runtime = new MockRuntimeInstance();
+      const worker = pool.addWorker(mockTrigger(triggerId), runtime, {});
+      worker.readyForWork();
+
+      const submitted = pool.submitRequest(
+        triggerId,
+        { method: "GET", path: "/" },
+        httpMocks.createResponse({ eventEmitter: EventEmitter }),
+        undefined,
+        { functionTarget: "abc", functionSignature: "http" },
+      );
+      await new Promise((resolve) => setImmediate(resolve));
+      expect(requestStub.called).to.be.false;
+
+      runtime.handleDebugMsg();
+      await submitted;
+      expect(requestStub.calledOnce).to.be.true;
+    });
+
+    it("responds with a 500 if the runtime exits before handling the debug message", async () => {
+      const triggerId = "region-abc";
+      const pool = new RuntimeWorkerPool(FunctionsExecutionMode.SEQUENTIAL);
+      const runtime = new MockRuntimeInstance();
+      const worker = pool.addWorker(mockTrigger(triggerId), runtime, {});
+      worker.readyForWork();
+
+      const resp = httpMocks.createResponse({ eventEmitter: EventEmitter });
+      const submitted = pool.submitRequest(
+        triggerId,
+        { method: "GET", path: "/" },
+        resp,
+        undefined,
+        { functionTarget: "abc", functionSignature: "http" },
+      );
+      runtime.process.kill();
+
+      await expect(submitted).to.be.rejectedWith("exited before handling the debug message");
+      expect(resp.statusCode).to.eql(500);
+      expect(resp._getData()).to.contain("exited before handling the debug message");
+      expect(resp.writableEnded).to.be.true;
+      expect(requestStub.called).to.be.false;
     });
   });
 });
