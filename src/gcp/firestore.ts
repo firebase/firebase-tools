@@ -258,6 +258,12 @@ export async function queryCollection(
   }
 }
 
+const DELETE_RETRY_OPTIONS = {
+  retries: 10,
+  retryCodes: [429, 409, 503],
+  retryMaxTimeout: 20 * 1000,
+};
+
 /**
  * Delete a single Firestore document.
  *
@@ -268,7 +274,7 @@ export async function queryCollection(
  */
 export async function deleteDocument(doc: any, emulatorUrl?: string): Promise<any> {
   const apiClient = getClient(emulatorUrl);
-  return apiClient.delete(doc.name);
+  return apiClient.delete(doc.name, { ...DELETE_RETRY_OPTIONS });
 }
 
 /**
@@ -295,9 +301,7 @@ export async function deleteDocuments(
   const data = { writes };
 
   const res = await apiClient.post<any, { writeResults: any[] }>(url, data, {
-    retries: 10,
-    retryCodes: [429, 409, 503],
-    retryMaxTimeout: 20 * 1000,
+    ...DELETE_RETRY_OPTIONS,
   });
   return res.body.writeResults.length;
 }
