@@ -234,11 +234,9 @@ describe("hosting github init", () => {
         .post(KEYS_PATH)
         .reply(400, { error: { message: "Precondition check failed for github-action-14290." } });
       const deletion = nock(iamOrigin()).delete(`${ACCOUNTS_PATH}/${ACCOUNT_EMAIL}`).reply(200, {});
-      nock(iamOrigin())
-        .get(KEYS_PATH)
-        .reply(200, { keys: Array(10).fill(KEY) });
+      nock(iamOrigin()).get(KEYS_PATH).reply(200, {});
 
-      await expect(runInit()).to.be.rejectedWith(/already contains the max number of keys: 10/);
+      await expect(runInit()).to.be.rejectedWith(/Precondition check failed/);
       expect(deletion.isDone()).to.be.false;
     });
 
