@@ -58,12 +58,12 @@ export async function listEvents(
   if (filterExpression) {
     queryParams.set("filter_expression", filterExpression);
   }
-  if (pageToken) {
-    queryParams.set("page_token", pageToken);
-  }
   logger.debug(
     `[crashlytics] listEvents called with appId: ${appId}, filter: ${queryParams.toString()}, pageSize: ${pageSize}`,
   );
+  if (pageToken) {
+    queryParams.set("page_token", pageToken);
+  }
   const response = await crashlyticsRequest<void, ListEventsResponse>(requestProjectNumber, {
     method: "GET",
     headers: {
