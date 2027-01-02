@@ -226,6 +226,18 @@ export async function discoverSecurityDetails(
 /**
  * Prepare functions codebases for deploy.
  */
+/**
+ * Secret params are bound by an endpoint's code, not by its codebase or region.
+ * A selector like `--only functions:us-central1:myFunc` encodes the region in
+ * the codebase field, so match on the function ID alone when deciding which
+ * secrets to resolve.
+ */
+export function filtersForSecretResolution(
+  filters?: EndpointFilter[],
+): EndpointFilter[] | undefined {
+  return filters?.map(({ idChunks }) => ({ idChunks }));
+}
+
 export async function prepare(
   context: args.Context,
   options: DeployOptions,
@@ -329,6 +341,22 @@ export async function prepare(
     );
     await build.applyEnvSecretBindingsToBuild(wantBuild, parsedSecretRefs);
 
+    // A secret param is only needed if one of the endpoints being deployed binds it.
+    // Resolving every declared secret would fail (or prompt) for secrets belonging
+    // exclusively to functions excluded by --only.
+    const boundSecretNames = new Set(
+      Object.entries(wantBuild.endpoints)
+        .filter(([id]) =>
+          endpointMatchesAnyFilter(
+            { id, codebase } as backend.Endpoint,
+            filtersForSecretResolution(context.filters),
+          ),
+        )
+        .flatMap(([, endpoint]) =>
+          (endpoint.secretEnvironmentVariables ?? []).map((env) => env.key),
+        ),
+    );
+
     const relevantEndpoints = backend
       .allEndpoints(existingBackend)
       .filter((e) => e.codebase === codebase || e.codebase === undefined);
@@ -346,6 +374,7 @@ export async function prepare(
       isEmulator: false,
       resolveRegions: (b, paramValues) =>
         resolveDefaultRegionsForBuild(b, backend.of(...relevantEndpoints), paramValues),
+      secretParamFilter: (param) => boundSecretNames.has(param.name),
     });
 
     // Only write values the user chose at a prompt. In non-interactive mode the
