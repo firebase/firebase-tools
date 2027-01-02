@@ -1051,9 +1051,15 @@ describe("resolveBackend", () => {
   });
 
   it("only resolves secret params that pass the filter", async () => {
+    const usedSecret: secretManager.Secret = {
+      name: "USED",
+      projectId: "test-project",
+      labels: {},
+      replication: {},
+    };
     const getSecretMetadataStub = sinon.stub(secretManager, "getSecretMetadata").resolves({
-      secret: { name: "projects/test-project/secrets/USED" } as any,
-      secretVersion: { state: "ENABLED" } as any,
+      secret: usedSecret,
+      secretVersion: { secret: usedSecret, versionId: "latest", state: "ENABLED" },
     });
     const testBuild: build.Build = {
       requiredAPIs: [],

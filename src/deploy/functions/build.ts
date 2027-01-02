@@ -358,9 +358,10 @@ export async function resolveBackend(opts: ResolveBackendOpts): Promise<{
   envs: Record<string, params.ParamValue>;
   secretRefs: Record<string, string>;
 }> {
-  const paramsToResolve = opts.secretParamFilter
+  const { secretParamFilter } = opts;
+  const paramsToResolve = secretParamFilter
     ? opts.build.params.filter(
-        (param) => !params.isSecretParam(param) || opts.secretParamFilter!(param),
+        (param) => !params.isSecretParam(param) || secretParamFilter(param),
       )
     : opts.build.params;
 
