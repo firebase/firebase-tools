@@ -5,6 +5,36 @@ import { ProjectState, ProviderUserInfo } from "./state";
 import { BadRequestError, NotImplementedError } from "./errors";
 import { PROVIDERS_LIST_PLACEHOLDER, WIDGET_UI } from "./widget_ui";
 
+function escapeHtml(value: string): string {
+  return value
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+function safePhotoUrl(value: string): string {
+  try {
+    // Resolve against a dummy base to safely support relative URLs while blocking dangerous protocols.
+    const parsed = new URL(value, "http://localhost");
+    if (parsed.protocol === "http:" || parsed.protocol === "https:") {
+      const isRelative = !/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(value);
+      const urlString = isRelative ? value : parsed.toString();
+      const cssSafe = urlString
+        .replace(/\\/g, "%5C")
+        .replace(/'/g, "%27")
+        .replace(/"/g, "%22")
+        .replace(/\)/g, "%29")
+        .replace(/\(/g, "%28");
+      return escapeHtml(cssSafe);
+    }
+  } catch {
+    // Invalid URL; omit photo.
+  }
+  return "";
+}
+
 /**
  * Register routes for emulator-only handlers.
  * @param app the main express app
@@ -210,28 +240,27 @@ export function registerHandlers(
     const providerInfos = state.listProviderInfosByProviderId(providerId);
 
     const options = providerInfos
-      .map(
-        (
-          info,
-        ) => `<li class="js-reuse-account mdc-list-item mdc-ripple-upgraded" tabindex="0" data-id-token="${encodeURIComponent(
+      .map((info) => {
+        const photo = info.photoUrl ? safePhotoUrl(info.photoUrl) : "";
+        return `<li class="js-reuse-account mdc-list-item mdc-ripple-upgraded" tabindex="0" data-id-token="${encodeURIComponent(
           createFakeClaims(info),
         )}">
           <span class="mdc-list-item__ripple"></span>
           ${
-            info.photoUrl
+            photo
               ? `
-            <span class="mdc-list-item__graphic profile-photo" style="background-image: url('${info.photoUrl}')"></span>`
+            <span class="mdc-list-item__graphic profile-photo" style="background-image: url('${photo}')"></span>`
               : `
             <span class="mdc-list-item__graphic material-icons" aria-hidden=true>person</span>`
           }
-          <span class="mdc-list-item__text"><span class="mdc-list-item__primary-text">${
-            info.displayName || "(No display name)"
-          }</span>
-          <span class="mdc-list-item__secondary-text fallback-secondary-text" id="reuse-email">${
-            info.email || ""
-          }</span>
-      </li>`,
-      )
+          <span class="mdc-list-item__text"><span class="mdc-list-item__primary-text">${escapeHtml(
+            info.displayName || "(No display name)",
+          )}</span>
+          <span class="mdc-list-item__secondary-text fallback-secondary-text" id="reuse-email">${escapeHtml(
+            info.email || "",
+          )}</span>
+      </li>`;
+      })
       .join("\n");
 
     res.end(WIDGET_UI.replace(PROVIDERS_LIST_PLACEHOLDER, options));
@@ -259,7 +288,7 @@ export function registerHandlers(
 
   window.addEventListener('message', function (e) {
     if (typeof e.data === 'object' && e.data.eventType === 'sendAuthEvent') {
-      if (!e.data.data.storageKey === storageKey) {
+      if (!e.data.data || e.data.data.storageKey !== storageKey) {
         return alert('Auth Emulator Internal Error: Received request with mismatching storageKey');
       }
       var authEvent = e.data.data.authEvent;

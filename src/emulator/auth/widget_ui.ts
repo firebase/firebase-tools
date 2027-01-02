@@ -62,8 +62,19 @@ function saveAuthEvent(authEvent) {
     } else if (ibi) {
       redirectToIos(authEvent);
     } else if (redirectUrl) {
+      var parsedRedirect;
+      try {
+        parsedRedirect = new URL(redirectUrl, location.href);
+      } catch (err) {
+        assert(false, 'Invalid redirectUrl.');
+        return;
+      }
+      if (parsedRedirect.protocol !== 'http:' && parsedRedirect.protocol !== 'https:') {
+        assert(false, 'Unsupported redirectUrl protocol: ' + parsedRedirect.protocol);
+        return;
+      }
       saveAuthEventToStorage(authEvent);
-      window.location = redirectUrl;
+      window.location = parsedRedirect.toString();
     } else {
       assert(false, 'This feature is not implemented in Auth Emulator yet. Please use signInWithCredential for now.');
     }
