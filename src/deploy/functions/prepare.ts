@@ -226,6 +226,18 @@ export async function discoverSecurityDetails(
 /**
  * Prepare functions codebases for deploy.
  */
+/**
+ * Secret params are bound by an endpoint's code, not by its codebase or region.
+ * A selector like `--only functions:us-central1:myFunc` encodes the region in
+ * the codebase field, so match on the function ID alone when deciding which
+ * secrets to resolve.
+ */
+export function filtersForSecretResolution(
+  filters?: EndpointFilter[],
+): EndpointFilter[] | undefined {
+  return filters?.map(({ idChunks }) => ({ idChunks }));
+}
+
 export async function prepare(
   context: args.Context,
   options: DeployOptions,
@@ -335,7 +347,10 @@ export async function prepare(
     const boundSecretNames = new Set(
       Object.entries(wantBuild.endpoints)
         .filter(([id]) =>
-          endpointMatchesAnyFilter({ id, codebase } as backend.Endpoint, context.filters),
+          endpointMatchesAnyFilter(
+            { id, codebase } as backend.Endpoint,
+            filtersForSecretResolution(context.filters),
+          ),
         )
         .flatMap(([, endpoint]) =>
           (endpoint.secretEnvironmentVariables ?? []).map((env) => env.key),

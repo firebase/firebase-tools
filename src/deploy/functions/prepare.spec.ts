@@ -45,6 +45,17 @@ describe("partition env helper", () => {
   });
 });
 
+describe("filtersForSecretResolution", () => {
+  it("ignores codebase/region so region-prefixed selectors still match endpoints", () => {
+    expect(
+      prepare.filtersForSecretResolution([
+        { codebase: "us-central1", idChunks: ["myFunc"] },
+        { codebase: "default" },
+      ]),
+    ).to.deep.equal([{ idChunks: ["myFunc"] }, { idChunks: undefined }]);
+  });
+});
+
 describe("getExecutablePaths", () => {
   it("returns the dart bundle executable path for a dart runtime", () => {
     expect(prepare.getExecutablePaths(latest("dart"))).to.deep.equal([

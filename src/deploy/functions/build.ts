@@ -360,9 +360,7 @@ export async function resolveBackend(opts: ResolveBackendOpts): Promise<{
 }> {
   const { secretParamFilter } = opts;
   const paramsToResolve = secretParamFilter
-    ? opts.build.params.filter(
-        (param) => !params.isSecretParam(param) || secretParamFilter(param),
-      )
+    ? opts.build.params.filter((param) => !params.isSecretParam(param) || secretParamFilter(param))
     : opts.build.params;
 
   const { paramValues: paramValues, secretRefs: secretRefs } = await params.resolveParams({
